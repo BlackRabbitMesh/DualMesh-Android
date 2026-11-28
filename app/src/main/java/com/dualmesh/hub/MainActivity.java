@@ -69,9 +69,9 @@ public final class MainActivity extends Activity {
     private View sendButton;
     private ScrollView chatScroll;
     private WebView web;
-    private Tab tab = Tab.MESSAGES;
+    private Tab tab = Tab.MESSAGES, threadReturn = Tab.MESSAGES;
     private String radio = "USA", thread, query = "";
-    private boolean dashboard, favoritesOnly, paging, moreHistory = true, sending, active;
+    private boolean dashboard, favoritesOnly, paging, moreHistory = true, sending, active, showAllChannels;
     private boolean mapUsa = true, mapPhilly = true;
     private int historyLimit = 100;
     private int chatRevision;
@@ -110,6 +110,8 @@ public final class MainActivity extends Activity {
         if (state != null) {
             tab = Tab.valueOf(state.getString("tab", Tab.MESSAGES.name()));
             thread = state.getString("thread");
+            threadReturn = Tab.valueOf(state.getString("threadReturn", Tab.MESSAGES.name()));
+            showAllChannels = state.getBoolean("allChannels");
             dashboard = state.getBoolean("dashboard");
             query = state.getString("query", "");
             historyLimit = state.getInt("history", 100);
@@ -175,6 +177,8 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putString("tab", tab.name());
         state.putString("thread", thread);
+        state.putString("threadReturn", threadReturn.name());
+        state.putBoolean("allChannels", showAllChannels);
         state.putString("query", query);
         state.putBoolean("dashboard", dashboard);
         state.putBoolean("favorites", favoritesOnly);
@@ -198,6 +202,7 @@ public final class MainActivity extends Activity {
         } else if (thread != null) {
             hideKeyboard();
             thread = null;
+            tab = threadReturn;
             show(true);
         } else if (tab == Tab.MAP && web != null && web.canGoBack()) {
             web.goBack();
@@ -450,9 +455,12 @@ public final class MainActivity extends Activity {
             List<JSONObject> out = store.messages(key,"out",0,historyLimit);
             List<JSONObject> unread = store.unread(key);
             String signature = key + contacts + in + out + unread;
-            if (signature.equals(catalogSignature)) return;
-            catalogSignature = signature;
+            if (signature.equals(catalogSignature)) {
+                if (thread != null) renderChat(false);
+                return;
+            }
             catalog = new Conversations(contacts,in,out,unread);
+            catalogSignature = signature;
         } catch (Exception error) {
             android.util.Log.w("DualMesh", "Could not read history", error);
             catalog = null;
@@ -485,7 +493,18 @@ public final class MainActivity extends Activity {
         direct.sort((a,b) -> Long.compare(b.latest() == null ? 0 : b.latest().time, a.latest() == null ? 0 : a.latest().time));
         if (!channels.isEmpty()) {
             section(rows,"Channels");
-            for (Conversations.Thread entry : channels) conversationRow(rows,entry);
+            boolean canExpand = false;
+            for (Conversations.Thread entry : channels) {
+                boolean inactive = entry.latest() == null && entry.unread.isEmpty() && !entry.address.equals("0");
+                if (inactive) canExpand = true;
+                if (!inactive || showAllChannels || !filter.isEmpty()) conversationRow(rows,entry);
+            }
+            if (filter.isEmpty() && canExpand) {
+                rows.addView(ui.pill(showAllChannels ? "Show active channels" : "Show all channels",false,() -> {
+                    showAllChannels = !showAllChannels;
+                    renderCatalog();
+                }),margins(-2,-2,0,2,0,4));
+            }
         }
         if (!direct.isEmpty() || filter.isEmpty()) {
             section(rows,"Private conversations");
@@ -516,6 +535,7 @@ public final class MainActivity extends Activity {
 
     private void openThread(String key) {
         hideKeyboard();
+        threadReturn = tab;
         tab = Tab.MESSAGES;
         dashboard = false;
         thread = key;

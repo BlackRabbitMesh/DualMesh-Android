@@ -1,6 +1,9 @@
 plugins { id 'com.android.application' }
 android { namespace 'com.dualmesh.hub'; compileSdk 35
- testOptions.unitTests.includeAndroidResources = true
+ testOptions {
+     unitTests.includeAndroidResources = true
+     unitTests.all { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2' }
+ }
  defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 3; versionName '1.1' }
 }
 dependencies {

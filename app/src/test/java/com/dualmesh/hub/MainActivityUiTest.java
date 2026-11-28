@@ -80,9 +80,18 @@ public class MainActivityUiTest {
             assertNotNull(withText(root,"New field report"));
             assertTrue(y(withText(root,"Before the new interface")) < y(withText(root,"New field report")));
             assertTrue(y(composer)>y(withText(root,"New field report")));
+            layout(root,320,335);
+            assertTrue(composer.getHeight() > 0);
+            assertTrue(y(composer) + composer.getHeight() <= root.getHeight());
             activity.onBackPressed();
             assertNotNull(withText(root,"Private conversations"));
             assertNull(withDescription(root,"1 unread"));
+            assertNotNull(withText(root,"Show all channels"));
+            assertTrue(withText(root,"Show all channels").performClick());
+            assertNotNull(withText(root,"Channel 7"));
+            EditText search = withHint(root,"Search conversations");
+            search.setText("field report");
+            assertNull(withText(root,"Channel 7"));
             assertTrue(withDescription(root,"Public, New field report").performClick());
             assertEquals("Updates",((EditText)withDescription(root,"Message composer")).getText().toString());
         }
