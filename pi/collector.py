@@ -1,0 +1,203 @@
+import asyncio
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import time
+
+from meshcore import EventType, MeshCore
+
+from messaging import RADIOS, connect, enqueue, initialize
+
+CHANNEL = EventType.CHANNEL_MSG_RECV
+DIRECT = EventType.CONTACT_MSG_RECV
+EVENTS = (EventType.SELF_INFO, EventType.RAW_DATA, EventType.LOG_DATA,
+          EventType.STATS_RADIO, EventType.STATS_PACKETS, EventType.RX_LOG_DATA,
+          EventType.ADVERTISEMENT, EventType.NEW_CONTACT, DIRECT, CHANNEL, EventType.ACK)
+
+
+def radio_paths():
+    config = Path(os.environ.get("DUALMESH_RADIOS", Path(__file__).with_name("radios.json")))
+    paths = json.loads(config.read_text())
+    if set(paths) != set(RADIOS) or any(not path.startswith("/dev/serial/by-id/") for path in paths.values()):
+        raise ValueError("Configure one stable USB path each for USA and Philly")
+    if len({Path(path).resolve() for path in paths.values()}) != len(RADIOS):
+        raise ValueError("The radios must use separate USB devices")
+    return paths
+
+
+def encode(value):
+    return value.hex() if isinstance(value, bytes) else str(value)
+
+
+def set_online(radio, online):
+    with connect() as db:
+        db.execute("INSERT OR REPLACE INTO radio_state VALUES(?,?,?)", (radio, online, time.time()))
+
+
+def save_contact(db, radio, key, name):
+    key = encode(key).lower()
+    if re.fullmatch("[0-9a-f]{64}", key):
+        db.execute("""INSERT INTO contacts(radio,key,name) VALUES(?,?,?)
+                      ON CONFLICT(radio,key) DO UPDATE SET name=excluded.name
+                      WHERE excluded.name != ''""", (radio, key, str(name or "")))
+
+
+def run_bot(db, radio, payload, now):
+    text = str(payload.get("text", "")).strip()
+    command = text if text.startswith("!") else text.split(": ", 1)[-1]
+    channel = payload.get("channel_idx")
+    if type(channel) is not int or not 0 <= channel <= 7:
+        return
+    rule = db.execute("""SELECT reply FROM bot_rules WHERE radio=? AND trigger=? AND enabled=1
+                         AND (channel IS NULL OR channel=?)""", (radio, command, channel)).fetchone()
+    if not rule:
+        return
+    db.execute("DELETE FROM bot_seen WHERE seen<?", (now - 86400,))
+    fingerprint = hashlib.sha256(json.dumps([channel, payload.get("sender_timestamp"), text]).encode()).hexdigest()
+    if not db.execute("INSERT OR IGNORE INTO bot_seen VALUES(?,?,?)", (radio, fingerprint, now)).rowcount:
+        return
+    last = db.execute("SELECT sent FROM bot_last WHERE radio=?", (radio,)).fetchone()
+    if last and now - last["sent"] < 30:
+        return
+    enqueue(db, radio, "channel", str(channel), rule["reply"])
+    db.execute("INSERT OR REPLACE INTO bot_last VALUES(?,?)", (radio, now))
+
+
+def record(radio, event):
+    now = time.time()
+    payload = event.payload
+    with connect() as db:
+        db.execute("INSERT INTO events(timestamp,radio,event_type,payload) VALUES(?,?,?,?)",
+                   (datetime.now(timezone.utc).isoformat(), radio, event.type.value,
+                    json.dumps(payload, default=encode)))
+        if event.type == EventType.ACK and isinstance(payload, dict):
+            ack = payload.get("code")
+            if ack:
+                db.execute("""UPDATE outbox SET status='acknowledged',detail=''
+                              WHERE id=(SELECT id FROM outbox WHERE radio=? AND ack=?
+                              AND status='awaiting ACK' AND deadline>=? ORDER BY id DESC LIMIT 1)""",
+                           (radio, ack, now))
+        elif event.type == CHANNEL:
+            run_bot(db, radio, payload, now)
+        elif event.type in (EventType.ADVERTISEMENT, EventType.NEW_CONTACT, EventType.RX_LOG_DATA) and isinstance(payload, dict):
+            save_contact(db, radio, payload.get("public_key") or payload.get("adv_key"),
+                         payload.get("adv_name") or payload.get("name"))
+
+
+def claim(radio):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""UPDATE outbox SET status='ACK timed out' WHERE radio=?
+                      AND status='awaiting ACK' AND deadline<?""", (radio,time.time()))
+        job = db.execute("SELECT * FROM outbox WHERE radio=? AND status='queued' ORDER BY id LIMIT 1", (radio,)).fetchone()
+        if job:
+            db.execute("UPDATE outbox SET status='sending' WHERE id=?", (job["id"],))
+        return job
+
+
+async def dispatch(mc, radio, job):
+    started = datetime.now(timezone.utc).isoformat()
+    ack = deadline = None
+    detail = ""
+    try:
+        if job["kind"] == "channel":
+            result = await asyncio.wait_for(mc.commands.send_chan_msg(int(job["target"]), job["body"]), 15)
+        else:
+            result = await asyncio.wait_for(mc.commands.send_msg(bytes.fromhex(job["target"]), job["body"]), 15)
+        if result.type == EventType.MSG_SENT and job["kind"] == "direct":
+            ack = result.payload["expected_ack"].hex()
+            deadline = time.time() + max(5, result.payload["suggested_timeout"] * .0012)
+            state = "awaiting ACK"
+        elif result.type in (EventType.MSG_SENT, EventType.OK):
+            state = "submitted"
+        else:
+            reason = result.payload.get("reason") if isinstance(result.payload, dict) else None
+            state = "unconfirmed" if not result.payload or reason == "timeout" else "failed"
+            detail = str(result.payload)
+    except Exception as exc:
+        state, detail = "unconfirmed", str(exc) or type(exc).__name__
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if ack and db.execute("""SELECT 1 FROM events WHERE radio=? AND event_type=? AND timestamp>=?
+                                AND json_extract(payload,'$.code')=? LIMIT 1""",
+                              (radio, EventType.ACK.value, started, ack)).fetchone():
+            state = "acknowledged"
+        db.execute("UPDATE outbox SET status=?,detail=?,ack=?,deadline=? WHERE id=?",
+                   (state,detail,ack,deadline,job["id"]))
+
+
+async def monitor(radio, port):
+    delay = 1
+    while True:
+        mc = None
+        try:
+            if any(other != port and Path(other).resolve() == Path(port).resolve()
+                   for other in PORTS.values()):
+                raise ValueError("Conflicting USB device assignment")
+            mc = await MeshCore.create_serial(port, 115200)
+            if not mc:
+                raise RuntimeError("Serial connection failed")
+
+            async def receive(event):
+                record(radio, event)
+
+            for event in EVENTS:
+                mc.subscribe(event, receive)
+            info = await mc.commands.send_appstart()
+            if info.type != EventType.SELF_INFO:
+                raise RuntimeError("Companion handshake failed")
+            next_contacts = next_stats = 0
+            delay = 1
+            while mc.is_connected:
+                set_online(radio, True)
+                now = time.monotonic()
+                if now >= next_contacts:
+                    await mc.ensure_contacts(follow=True)
+                    with connect() as db:
+                        for key, contact in mc.contacts.items():
+                            save_contact(db, radio, key, contact.get("adv_name"))
+                    next_contacts = now + 30
+                if now >= next_stats:
+                    await mc.commands.get_stats_radio()
+                    await mc.commands.get_stats_packets()
+                    next_stats = now + 15
+                for _ in range(10):
+                    incoming = await mc.commands.get_msg()
+                    if incoming.type in (EventType.NO_MORE_MSGS, EventType.ERROR):
+                        break
+                job = claim(radio)
+                if job:
+                    await dispatch(mc, radio, job)
+                await asyncio.sleep(1)
+        except Exception as exc:
+            print(f"[{radio}] {type(exc).__name__}: {exc}", flush=True)
+        finally:
+            set_online(radio, False)
+            if mc:
+                try:
+                    await mc.disconnect()
+                except Exception as exc:
+                    print(f"[{radio}] Disconnect: {exc}", flush=True)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, 30)
+
+
+def recover():
+    with connect() as db:
+        db.execute("UPDATE outbox SET status='unconfirmed' WHERE status='sending'")
+        db.execute("UPDATE outbox SET status='ACK timed out' WHERE status='awaiting ACK' AND deadline<?", (time.time(),))
+        db.execute("UPDATE radio_state SET online=0")
+
+
+async def main(paths):
+    initialize()
+    recover()
+    await asyncio.gather(*(monitor(radio, port) for radio, port in paths.items()))
+
+
+if __name__ == "__main__":
+    PORTS = radio_paths()
+    asyncio.run(main(PORTS))

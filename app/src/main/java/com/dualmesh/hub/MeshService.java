@@ -1,0 +1,88 @@
+package com.dualmesh.hub;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.os.IBinder;
+
+import org.json.JSONObject;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+public final class MeshService extends Service {
+    static final String ACTION_SYNC = "com.dualmesh.hub.SYNC";
+    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
+    private volatile boolean running;
+    private long delay = 3;
+    private NotificationManager notifications;
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (running) return START_STICKY;
+        notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel("connection", "Mesh connection", NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(new NotificationChannel("messages", "Mesh messages", NotificationManager.IMPORTANCE_DEFAULT));
+        startForeground(2, notification("connection", "DualMesh HUB", "Listening for mesh messages").setOngoing(true).build());
+        running = true;
+        worker.execute(this::poll);
+        return START_STICKY;
+    }
+
+    private Notification.Builder notification(String channel, String title, String text) {
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return new Notification.Builder(this, channel).setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle(title).setContentText(text).setContentIntent(open);
+    }
+
+    private void poll() {
+        boolean success = true;
+        String origin = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
+        HubStore store = HubStore.get(this);
+        for (String radio : HubClient.NETWORKS) {
+            if (!running) return;
+            String scope = origin + "|" + radio;
+            try {
+                for (int pages = 0; running && pages < 5; pages++) {
+                    long cursor = store.cursor(scope);
+                    String path = "/api/sync/" + radio + "?watch=" + store.pendingIds(scope);
+                    if (cursor >= 0) path += "&after=" + cursor;
+                    JSONObject response = HubClient.request(origin, path, "GET", null);
+                    if (!running || !origin.equals(getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN))) break;
+                    for (JSONObject message : store.apply(scope, response, true)) {
+                        notifications.notify(scope, (int) message.getLong("id"),
+                                notification("messages", "New message · " + radio, "Open DualMesh to read")
+                                        .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build());
+                    }
+                    if (cursor < 0 || !response.getBoolean("more")) break;
+                }
+            } catch (Exception error) {
+                success = false;
+                android.util.Log.w("DualMesh", "Sync failed for " + radio, error);
+            }
+        }
+        if (running) {
+            sendBroadcast(new Intent(ACTION_SYNC).setPackage(getPackageName()));
+            getSharedPreferences("hub", 0).edit().putString("mesh_status", success ? "Connected to Pi" : "Reconnecting to Pi").apply();
+            delay = success ? 3 : Math.min(30, delay * 2);
+            try {
+                worker.schedule(this::poll, delay, TimeUnit.SECONDS);
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                // Service was stopped while the request completed.
+            }
+        }
+    }
+
+    @Override public void onDestroy() {
+        running = false;
+        worker.shutdownNow();
+        getSharedPreferences("hub", 0).edit().putString("mesh_status", "Background connection stopped").apply();
+        super.onDestroy();
+    }
+}

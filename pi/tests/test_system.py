@@ -1,0 +1,143 @@
+import asyncio
+import json
+import sqlite3
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock
+from types import SimpleNamespace
+
+from flask import Flask
+from meshcore.events import Event, EventType
+
+import collector
+import live_map
+import messaging
+
+with tempfile.TemporaryDirectory() as startup:
+    original = messaging.DB
+    messaging.DB = Path(startup) / "dualmesh.db"
+    import dashboard
+    messaging.DB = original
+
+
+class DualMeshTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.db = Path(temp.name) / "dualmesh.db"
+        for module in (dashboard, live_map, messaging):
+            old = module.DB
+            self.addCleanup(setattr, module, "DB", old)
+            module.DB = self.db
+        app = Flask(__name__)
+        messaging.install(app)
+        live_map.install_map(app)
+        app.add_url_rule("/api/gps", view_func=dashboard.save_gps, methods=["POST"])
+        self.client = app.test_client()
+
+    def send(self, radio="USA", kind="channel", target="0", body="Hello", request_id="retry"):
+        return self.client.post("/api/messages/" + radio, json=dict(kind=kind,target=target,body=body,request_id=request_id))
+
+    def sync(self, radio="USA", query=""):
+        return self.client.get("/api/sync/" + radio + query).get_json()
+
+    def test_migration_idempotency_and_network_isolation(self):
+        old = self.db.with_name("legacy.db")
+        with sqlite3.connect(old) as db:
+            db.executescript("""CREATE TABLE outbox(id INTEGER PRIMARY KEY, radio TEXT, kind TEXT, target TEXT, body TEXT, status TEXT DEFAULT 'queued', detail TEXT DEFAULT '', created REAL);
+              INSERT INTO outbox VALUES(1,'USA','channel','0','legacy','submitted','',1);
+              CREATE TABLE bots(radio TEXT PRIMARY KEY, enabled INTEGER, trigger TEXT, reply TEXT);
+              INSERT INTO bots VALUES('USA',1,'!ping','pong');""")
+        messaging.DB = old
+        messaging.initialize()
+        messaging.initialize()
+        self.assertEqual(self.sync()["outgoing"][0]["body"], "legacy")
+        self.assertEqual(self.client.get("/api/rules/USA").get_json()["rules"][0]["trigger"], "!ping")
+        self.assertEqual(self.send().json, self.send().json)
+        self.assertEqual(self.send(body="changed").status_code, 409)
+        self.assertNotEqual(self.send("Philly").json["id"], self.send().json["id"])
+        self.assertEqual(len(self.sync("Philly")["outgoing"]), 1)
+        self.assertEqual(self.send(body="é" * 61).status_code, 400)
+
+    def test_private_ack_timeout_early_ack_and_recovery(self):
+        self.send(kind="direct", target="ab" * 32)
+        job = collector.claim("USA")
+        response = Event(EventType.MSG_SENT, {"expected_ack": b"mesh", "suggested_timeout": 15_000})
+        commands = SimpleNamespace(send_msg=AsyncMock(return_value=response))
+        radio = SimpleNamespace(commands=commands)
+        asyncio.run(collector.dispatch(radio, "USA", job))
+        commands.send_msg.assert_awaited_once_with(bytes.fromhex("ab" * 32), "Hello")
+        collector.record("Philly", Event(EventType.ACK, {"code": b"mesh".hex()}))
+        collector.record("USA", Event(EventType.ACK, {"code": "deadbeef"}))
+        self.assertEqual(self.sync()["outgoing"][0]["status"], "awaiting ACK")
+        collector.record("USA", Event(EventType.ACK, {"code": b"mesh".hex()}))
+        self.assertEqual(self.sync()["outgoing"][0]["status"], "acknowledged")
+
+        self.send(kind="direct", target="ab" * 32, request_id="early")
+        async def early(*args):
+            collector.record("USA", Event(EventType.ACK, {"code": b"mesh".hex()}))
+            return response
+        commands.send_msg.side_effect = early
+        asyncio.run(collector.dispatch(radio, "USA", collector.claim("USA")))
+        self.assertEqual(self.sync()["outgoing"][0]["status"], "acknowledged")
+
+        self.send(kind="direct", target="ab" * 32, request_id="timeout")
+        commands.send_msg.side_effect = None
+        asyncio.run(collector.dispatch(radio, "USA", collector.claim("USA")))
+        with messaging.connect() as db:
+            db.execute("UPDATE outbox SET deadline=0 WHERE status='awaiting ACK'")
+        self.send(request_id="interrupted")
+        collector.claim("USA")
+        collector.recover()
+        self.assertEqual([row["status"] for row in self.sync()["outgoing"][:2]], ["unconfirmed","ACK timed out"])
+
+    def test_channel_bots_and_contacts(self):
+        result = self.client.post("/api/rules/USA", json={"rules":[{"enabled":True,"trigger":"!ping","reply":"pong","channel":2}]})
+        self.assertEqual(result.status_code, 200)
+        ping = lambda index: Event(EventType.CHANNEL_MSG_RECV, {"text":"Sender: !ping","channel_idx":index,"sender_timestamp":42})
+        collector.record("USA", ping(0))
+        collector.record("USA", ping(2))
+        collector.record("USA", ping(2))
+        collector.record("Philly", ping(2))
+        self.assertEqual([row["body"] for row in self.sync()["outgoing"]], ["pong"])
+        self.assertEqual(self.sync("Philly")["outgoing"], [])
+        self.assertEqual(len(self.sync(query="?after=1")["events"]), 2)
+        radio = SimpleNamespace(commands=SimpleNamespace(send_chan_msg=AsyncMock(return_value=Event(EventType.OK, {}))))
+        asyncio.run(collector.dispatch(radio, "USA", collector.claim("USA")))
+        radio.commands.send_chan_msg.assert_awaited_once_with(2, "pong")
+        self.assertEqual(self.sync()["outgoing"][0]["status"], "submitted")
+
+        key = "ab" * 32
+        with messaging.connect() as db:
+            collector.save_contact(db, "USA", key, "Original")
+            collector.save_contact(db, "Philly", key, "Philly contact")
+        self.assertEqual(self.client.post(f"/api/contacts/USA/{key}", json={"alias":"Friend","hidden":True}).status_code, 200)
+        with messaging.connect() as db:
+            collector.save_contact(db, "USA", key, "Updated")
+        self.assertEqual(self.sync()["contacts"][0], dict(key=key, name="Updated", alias="Friend", hidden=1))
+        self.assertEqual(self.sync("Philly")["contacts"][0]["alias"], "")
+
+    def test_live_map_gps_and_history_paging(self):
+        with messaging.connect() as db:
+            db.executescript("""CREATE TABLE gps_positions(timestamp REAL, latitude REAL, longitude REAL, accuracy REAL, speed REAL, heading REAL);
+                CREATE TABLE mapped_packets(packet_id INTEGER, timestamp REAL, radio TEXT, packet_type TEXT, node_name TEXT, latitude REAL,
+                longitude REAL, accuracy REAL, gps_age REAL, rssi REAL, snr REAL, path TEXT);""")
+            db.executemany("INSERT INTO events(timestamp,radio,event_type,payload) VALUES('2026-11-28T00:00:00Z','USA','channel_message',?)",
+                           [(json.dumps({"channel_idx": 0, "text": str(i)}),) for i in range(130)])
+        self.assertEqual(self.client.post("/api/gps", json=dict(timestamp=time.time()*1000,latitude=39,longitude=-75,accuracy=10)).status_code, 200)
+        self.assertEqual(self.client.get("/api/map").json["gps"]["latitude"], 39)
+        self.assertEqual(self.client.get("/map").status_code, 200)
+        self.assertEqual(self.client.get("/messages").status_code, 200)
+        latest = self.sync()
+        self.assertTrue(latest["more"])
+        self.assertEqual(latest["events"][0]["id"], 130)
+        self.assertEqual(len(self.sync(query="?before=31")["events"]), 30)
+        forward = self.sync(query="?after=0")
+        self.assertEqual(forward["events"][0]["id"], 1)
+        self.assertEqual(forward["events"][-1]["id"], 100)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,75 @@
+package com.dualmesh.hub;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+
+import javax.net.ssl.HttpsURLConnection;
+
+final class HubClient {
+    static final String DEFAULT_ORIGIN = "https://10.109.146.5:8080";
+    static final String[] NETWORKS = {"USA", "Philly"};
+
+    static String origin(String input) {
+        URI uri = URI.create(input.trim());
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null ||
+                uri.getRawUserInfo() != null || uri.getRawQuery() != null ||
+                uri.getRawFragment() != null || !uri.getRawPath().matches("/*") ||
+                uri.getPort() == 0 || uri.getPort() > 65535) {
+            throw new IllegalArgumentException("Enter the Pi HTTPS address and optional port.");
+        }
+        return "https://" + uri.getRawAuthority().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    static JSONObject request(String origin, String path, String method, JSONObject body) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) URI.create(origin + path).toURL().openConnection();
+        try {
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Accept", "application/json");
+            if (body != null) {
+                byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+                connection.setDoOutput(true);
+                connection.setRequestProperty("Content-Type", "application/json");
+                connection.setFixedLengthStreamingMode(payload.length);
+                try (OutputStream stream = connection.getOutputStream()) {
+                    stream.write(payload);
+                }
+            }
+            int status = connection.getResponseCode();
+            boolean success = status >= 200 && status < 300;
+            InputStream stream = success ? connection.getInputStream() : connection.getErrorStream();
+            if (stream == null) throw new IOException("Pi HTTP " + status);
+            try (InputStream input = stream; ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                byte[] chunk = new byte[8192];
+                int count;
+                while ((count = input.read(chunk)) != -1) {
+                    if (buffer.size() + count > 4_194_304) throw new IOException("Pi response is too large");
+                    buffer.write(chunk, 0, count);
+                }
+                JSONObject response;
+                try {
+                    response = new JSONObject(buffer.toString("UTF-8"));
+                } catch (org.json.JSONException invalid) {
+                    if (!success) throw new IOException("Pi HTTP " + status);
+                    throw invalid;
+                }
+                if (!success) throw new IOException(response.optString("error", "Pi HTTP " + status));
+                return response;
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    static boolean staleFix(long timestamp, long now) {
+        return timestamp < now - 29_000 || timestamp > now + 29_000;
+    }
+}

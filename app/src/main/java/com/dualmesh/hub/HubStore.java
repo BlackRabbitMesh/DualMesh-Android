@@ -1,0 +1,135 @@
+package com.dualmesh.hub;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.database.Cursor;
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteOpenHelper;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+final class HubStore extends SQLiteOpenHelper {
+    private static HubStore instance;
+
+    static synchronized HubStore get(Context context) {
+        if (instance == null) instance = new HubStore(context.getApplicationContext());
+        return instance;
+    }
+
+    private HubStore(Context context) {
+        super(context, "dualmesh-history.db", null, 1);
+    }
+
+    @Override public void onCreate(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE messages(scope TEXT, direction TEXT, id INTEGER, body TEXT, PRIMARY KEY(scope,direction,id))");
+        db.execSQL("CREATE TABLE sync(scope TEXT PRIMARY KEY, cursor INTEGER, online INTEGER, checked INTEGER, contacts TEXT)");
+    }
+
+    @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
+        throw new IllegalStateException("Missing DualMesh history migration");
+    }
+
+    long cursor(String scope) {
+        try (Cursor rows = getReadableDatabase().rawQuery("SELECT cursor FROM sync WHERE scope=?", new String[]{scope})) {
+            return rows.moveToFirst() ? rows.getLong(0) : -1;
+        }
+    }
+
+    boolean online(String scope) {
+        try (Cursor rows = getReadableDatabase().rawQuery("SELECT online,checked FROM sync WHERE scope=?", new String[]{scope})) {
+            return rows.moveToFirst() && rows.getInt(0) != 0 && System.currentTimeMillis() - rows.getLong(1) < 25_000;
+        }
+    }
+
+    JSONArray contacts(String scope) throws JSONException {
+        try (Cursor rows = getReadableDatabase().rawQuery("SELECT contacts FROM sync WHERE scope=?", new String[]{scope})) {
+            return rows.moveToFirst() ? new JSONArray(rows.getString(0)) : new JSONArray();
+        }
+    }
+
+    List<JSONObject> messages(String scope, String direction, long before, int limit) throws JSONException {
+        List<JSONObject> messages = new ArrayList<>();
+        SQLiteDatabase db = getReadableDatabase();
+        try (Cursor rows = db.rawQuery("SELECT body FROM messages WHERE scope=? AND direction=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?",
+                new String[]{scope, direction, Long.toString(before), Long.toString(before), Integer.toString(limit)})) {
+            while (rows.moveToNext()) messages.add(new JSONObject(rows.getString(0)));
+        }
+        return messages;
+    }
+
+    String pendingIds(String scope) throws JSONException {
+        StringBuilder ids = new StringBuilder();
+        try (Cursor rows = getReadableDatabase().rawQuery("SELECT body FROM messages WHERE scope=? AND direction='out' ORDER BY id DESC", new String[]{scope})) {
+            int pending = 0;
+            while (rows.moveToNext() && pending < 100) {
+                JSONObject message = new JSONObject(rows.getString(0));
+                String status = message.getString("status");
+                if (status.equals("queued") || status.equals("sending") || status.equals("awaiting ACK")) {
+                    if (pending++ > 0) ids.append(',');
+                    ids.append(message.getLong("id"));
+                }
+            }
+        }
+        return ids.toString();
+    }
+
+    void applyPreview(String scope, JSONObject response) throws JSONException {
+        apply(scope, response, false, true);
+    }
+
+    List<JSONObject> apply(String scope, JSONObject response, boolean forward) throws JSONException {
+        return apply(scope, response, forward, false);
+    }
+
+    private List<JSONObject> apply(String scope, JSONObject response, boolean forward, boolean preview) throws JSONException {
+        List<JSONObject> notices = new ArrayList<>();
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            long previous = cursor(scope);
+            long next = Math.max(0, previous);
+            JSONArray events = response.getJSONArray("events");
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject event = events.getJSONObject(i);
+                long id = event.getLong("id");
+                if (forward) next = Math.max(next, id);
+                if (!preview && put(db, scope, "in", event, SQLiteDatabase.CONFLICT_IGNORE) && forward && previous >= 0 && id > previous) {
+                    notices.add(event);
+                }
+            }
+            for (String array : new String[]{"outgoing", "pending"}) {
+                JSONArray outgoing = response.getJSONArray(array);
+                for (int i = 0; i < outgoing.length(); i++) {
+                    put(db, scope, "out", outgoing.getJSONObject(i), SQLiteDatabase.CONFLICT_REPLACE);
+                }
+            }
+            if (forward || preview) {
+                ContentValues sync = new ContentValues();
+                sync.put("scope", scope);
+                sync.put("cursor", preview ? previous : next);
+                sync.put("checked", System.currentTimeMillis());
+                sync.put("online", response.getBoolean("online"));
+                sync.put("contacts", response.getJSONArray("contacts").toString());
+                db.insertWithOnConflict("sync", null, sync, SQLiteDatabase.CONFLICT_REPLACE);
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return notices;
+    }
+
+    private boolean put(SQLiteDatabase db, String scope, String direction, JSONObject message, int conflict) throws JSONException {
+        ContentValues values = new ContentValues();
+        values.put("scope", scope);
+        values.put("direction", direction);
+        values.put("id", message.getLong("id"));
+        values.put("body", message.toString());
+        return db.insertWithOnConflict("messages", null, values, conflict) != -1;
+    }
+}

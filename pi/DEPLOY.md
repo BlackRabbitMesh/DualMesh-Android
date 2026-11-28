@@ -1,0 +1,29 @@
+# DualMesh integration build
+
+## Raspberry Pi
+
+This is an in-place update for the existing DualMesh Pi deployment exported with the project. Keep the existing MeshCore companion firmware, local HTTPS certificate, and the service that writes mapped packets. Use a private LAN or VPN as before. The supplied dashboard and messaging endpoints are reachable by clients that can reach the Pi server.
+
+1. From a temporary directory on the Pi, extract the update with `tar -xzf dualmesh-pi-update.tar.gz`.
+2. Run `python3 update.py --check`. The updater expects the two existing systemd units, the existing database and TLS files, and MeshCore 2.3.19 in the Pi virtual environment. If you need to restore the dependencies from the supplied export, run `/home/pi/dualmesh/.venv/bin/python -m pip install -r requirements.txt` as the deployment owner.
+3. Run `sudo python3 update.py --apply`. Record the printed backup directory. The updater takes a consistent SQLite backup, retains current data and certificates, and reads the deployed USA and Philly USB assignments into `radios.json`.
+4. Verify the dashboard, map, and both network statuses. Use `journalctl -u dualmesh.service -u dualmesh-dashboard.service -n 100` for startup and serial errors. Keep both devices in MeshCore companion USB mode with their existing per-network radio settings.
+
+## Android
+
+Install `DualMesh-HUB.apk`, set the Pi HTTPS address in Settings, and allow notifications for background messages. If HTTPS uses a local CA, install the trusted CA on Android and use the address listed in the server certificate. Grant precise location and tap Start GPS when mapping.
+
+The CI APK is debug-signed. Android requires a matching signer for in-place app updates. If Android reports a signature conflict, retain the previous APK and export any data you need before uninstalling the old app and installing this one. Messages and bot rules live on the Pi.
+
+## Rollback
+
+Run `sudo python3 update.py --rollback /home/pi/dualmesh/.dualmesh-backup-<timestamp>` using the exact directory printed by the updater. This restores the previous files and restarts the original units. The database changes are additive and the rollback keeps newly collected history. If recovering from a damaged database, stop both DualMesh units and any other database writers, save the current database with SQLite's backup command, and restore the snapshot from the backup directory while all writers stay stopped. Preserve the original database ownership and restart the services. On Android, reinstall the previously saved APK after removing the new app if the signer or Android version check requires it.
+
+## Hardware checklist
+
+- With both Heltec V4 units connected, verify their physical USB identities match USA and Philly. Reboot and verify the assignments persist.
+- With a peer on each network, send and receive channel messages and private messages. Verify private ACK and timeout, and channel submission status. Confirm no cross-network messages or contacts.
+- Advertise a peer, rename it locally, hide and restore it. Configure a bot per network and trigger it with the phone disconnected. Test repeats and a channel restriction.
+- Unplug one radio and confirm the other stays online. Plug it back in and verify it reconnects and handles queued messages.
+- Lock the Android screen and verify message notifications. Interrupt Wi-Fi and verify reconnect and history without duplicate notifications. Start GPS and confirm fresh fixes appear on the map after internet or LAN loss.
+- Confirm mapped packet markers, network filters, and the dashboard still work. Rehearse rollback on a staging Pi where possible.
