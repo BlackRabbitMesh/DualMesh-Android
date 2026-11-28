@@ -12,7 +12,7 @@ def adb(*args, output=None):
     return subprocess.run(["adb", *args], check=True, stdout=output, timeout=55)
 
 
-def tap(label):
+def find(label, click=False):
     for _ in range(6):
         adb("shell", "uiautomator", "dump", "/sdcard/dualmesh-window.xml", output=subprocess.DEVNULL)
         result = adb("shell", "cat", "/sdcard/dualmesh-window.xml", output=subprocess.PIPE)
@@ -24,11 +24,16 @@ def tap(label):
             left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
             if right <= left or bottom <= top:
                 continue
-            adb("shell", "input", "tap", str((left+right)//2), str((top+bottom)//2))
-            time.sleep(.65)
+            if click:
+                adb("shell", "input", "tap", str((left+right)//2), str((top+bottom)//2))
+                time.sleep(.65)
             return
         time.sleep(.7)
     raise RuntimeError(f"Missing visible control: {label}")
+
+
+def tap(label):
+    return find(label,click=True)
 
 
 def shot(folder, name):
@@ -48,7 +53,7 @@ def capture(name, size):
     adb("shell","wm","size",size)
     adb("shell","am","force-stop",PACKAGE)
     adb("shell","am","start","-n",PACKAGE + "/.MainActivity")
-    time.sleep(2.5)
+    find("Frequency")
     shot(folder,"01-home")
     tap("Chats")
     shot(folder,"02-chats")
@@ -62,6 +67,7 @@ def capture(name, size):
     tap("More")
     shot(folder,"06-more")
     tap("Bots")
+    find("Could not load rules")
     shot(folder,"07-bots")
     back()
     tap("Radio configuration")
@@ -74,6 +80,12 @@ def capture(name, size):
 if __name__ == "__main__":
     adb("install","-r","emulator-app/emulator.apk")
     adb("shell","pm","grant",PACKAGE,"android.permission.POST_NOTIFICATIONS")
+    # Force a fast connection refusal for an offline screenshot session.
+    adb("shell","run-as",PACKAGE,"mkdir","-p","shared_prefs")
+    prefs = b'<?xml version="1.0" encoding="utf-8"?><map><string name="url">https://127.0.0.1:1</string></map>'
+    subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],
+                   input=prefs,check=True,timeout=15)
+    adb("shell","cmd","uimode","night","no")
     capture("compact-light","320x640")
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")

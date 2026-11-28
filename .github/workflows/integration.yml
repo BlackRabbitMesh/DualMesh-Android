@@ -129,6 +129,14 @@ jobs:
           [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES
           if gh release view "dualmesh-hub-build-4" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Refresh screenshot evidence while keeping the original APK and Pi bundle intact.
+            published=$(mktemp -d)
+            gh release download "dualmesh-hub-build-4" --repo "$GITHUB_REPOSITORY" --dir "$published" \
+              --pattern 'DualMesh-HUB.apk' --pattern 'dualmesh-pi-update.tar.gz'
+            cp DualMesh-screenshots.zip "$published/"
+            (cd "$published" && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip > SHA256SUMS)
+            gh release upload "dualmesh-hub-build-4" --repo "$GITHUB_REPOSITORY" --clobber \
+              "$published/DualMesh-screenshots.zip" "$published/SHA256SUMS"
             exit 0
           fi
           gh release create "dualmesh-hub-build-4" \
