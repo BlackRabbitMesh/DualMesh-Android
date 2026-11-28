@@ -51,7 +51,8 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private enum Tab {
-        MESSAGES("Messages", "messages"), CONTACTS("Contacts", "person"), MAP("Map", "map"),
+        HOME("Home","brand"), MESSAGES("Chats", "messages"), CONTACTS("Nodes", "person"), MAP("Map", "map"), MORE("More","settings"),
+        RADIO("Radio configuration","tower"),
         BOTS("Bots", "bot"), SETTINGS("Settings", "settings");
         final String title, icon;
         Tab(String title, String icon) { this.title = title; this.icon = icon; }
@@ -69,7 +70,7 @@ public final class MainActivity extends Activity {
     private View sendButton;
     private ScrollView chatScroll;
     private WebView web;
-    private Tab tab = Tab.MESSAGES, threadReturn = Tab.MESSAGES;
+    private Tab tab = Tab.HOME, threadReturn = Tab.MESSAGES;
     private String radio = "USA", thread, query = "";
     private boolean dashboard, favoritesOnly, paging, moreHistory = true, sending, active, showAllChannels;
     private boolean mapUsa = true, mapPhilly = true;
@@ -77,12 +78,17 @@ public final class MainActivity extends Activity {
     private int chatRevision;
     private String displayedMessages;
     private Conversations catalog;
+    private JSONObject telemetry = new JSONObject();
+    private boolean combined, followMap, darkMap, showTraffic = true;
+    private String mapNode = "", mapSearch = "", nodeRole = "All types", nodeSort = "Name";
+    private LinearLayout homeContent;
     private String catalogSignature;
     private boolean refreshing;
     private long refreshAt;
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
             paintStatus();
+            if (tab == Tab.HOME) updateHome();
             if (!prefs.getBoolean("mesh_enabled", true) && !dashboard &&
                     (tab == Tab.MESSAGES || tab == Tab.CONTACTS) &&
                     android.os.SystemClock.elapsedRealtime() >= refreshAt) refresh(false);
@@ -92,6 +98,7 @@ public final class MainActivity extends Activity {
     private final BroadcastReceiver changes = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             paintStatus();
+            if (tab == Tab.HOME) updateHome();
             if (!dashboard && (tab == Tab.MESSAGES || tab == Tab.CONTACTS)) updateCatalog();
         }
     };
@@ -107,8 +114,10 @@ public final class MainActivity extends Activity {
         ui = new HubUi(this, dark);
         store = HubStore.get(this);
         radio = prefs.getString("radio", "USA");
+        combined = prefs.getBoolean("combined_inbox",false);
+        darkMap = prefs.getBoolean("dark_map",dark);
         if (state != null) {
-            tab = Tab.valueOf(state.getString("tab", Tab.MESSAGES.name()));
+            tab = Tab.valueOf(state.getString("tab", Tab.HOME.name()));
             thread = state.getString("thread");
             threadReturn = Tab.valueOf(state.getString("threadReturn", Tab.MESSAGES.name()));
             showAllChannels = state.getBoolean("allChannels");
@@ -206,8 +215,10 @@ public final class MainActivity extends Activity {
             show(true);
         } else if (tab == Tab.MAP && web != null && web.canGoBack()) {
             web.goBack();
-        } else if (tab != Tab.MESSAGES) {
-            selectTab(Tab.MESSAGES);
+        } else if (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO) {
+            selectTab(Tab.MORE);
+        } else if (tab != Tab.HOME && query.isEmpty()) {
+            selectTab(Tab.HOME);
         } else if (!query.isEmpty()) {
             query = "";
             show(false);
@@ -249,6 +260,7 @@ public final class MainActivity extends Activity {
         destroyWeb();
         content.removeAllViews();
         rows = null;
+        homeContent = null;
         status = null;
         gpsStatus = null;
         composer = null;
@@ -274,6 +286,9 @@ public final class MainActivity extends Activity {
                     if (thread == null) inbox(); else chat();
                     break;
                 case CONTACTS: contacts(); break;
+                case HOME: home(); break;
+                case MORE: more(); break;
+                case RADIO: radioSettings(); break;
                 case BOTS: bots(); break;
                 case SETTINGS: settings(); break;
                 default: break;
@@ -360,8 +375,8 @@ public final class MainActivity extends Activity {
         nav.setBackgroundColor(ui.surface);
         nav.setPadding(dp(3), dp(3), dp(3), dp(4));
         nav.setVisibility(thread != null || dashboard ? View.GONE : View.VISIBLE);
-        for (Tab option : Tab.values()) {
-            boolean selected = tab == option;
+        for (Tab option : new Tab[]{Tab.HOME,Tab.MESSAGES,Tab.CONTACTS,Tab.MAP,Tab.MORE}) {
+            boolean selected = tab == option || option == Tab.MORE && (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO);
             LinearLayout button = ui.column();
             button.setMinimumHeight(dp(63));
             button.setGravity(Gravity.CENTER);
@@ -386,7 +401,7 @@ public final class MainActivity extends Activity {
         row.setPadding(dp(18), dp(8), dp(14), dp(6));
         TextView title = ui.strong(caption, 29);
         row.addView(title, new LinearLayout.LayoutParams(0,-2,1));
-        if (caption.equals("Messages")) {
+        if (caption.equals("Chats")) {
             row.addView(ui.iconButton("refresh","Refresh messages",Color.TRANSPARENT,ui.muted,() -> refresh(true)),lp(44,48));
         }
         if (action != null) row.addView(ui.iconButton(action, a11y, ui.tint, ui.accent, onClick), lp(48,48));
@@ -430,19 +445,31 @@ public final class MainActivity extends Activity {
     }
 
     private void inbox() {
-        title("Messages", "plus", "New conversation", this::newConversation);
+        title("Chats", "plus", "New conversation", this::newConversation);
+        LinearLayout options = ui.row();
+        options.addView(ui.pill(combined ? "Both networks" : radio + " inbox",combined,() -> {
+            combined = !combined;
+            prefs.edit().putBoolean("combined_inbox",combined).apply();
+            show(false);
+            if (combined && !prefs.getBoolean("mesh_enabled",true)) refreshOtherNetwork();
+        }),margins(-2,-2,0,0,8,0));
+        options.addView(ui.pill("Channels",false,() -> channelList(radio)),lp(-2,-2));
+        screen.addView(options,margins(-1,-2,16,4,16,0));
         search("Search conversations");
         rows = pageScroll();
         updateCatalog();
     }
 
     private void contacts() {
-        title("Contacts", "refresh", "Refresh contacts", () -> { refresh(true); loadNodeTypes(); });
+        title("Nodes", "refresh", "Refresh contacts", () -> { refresh(true); loadNodeTypes(); });
         search("Search contacts");
-        screen.addView(ui.pill(favoritesOnly ? "★  Favorites only" : "☆  Favorites", favoritesOnly, () -> {
+        LinearLayout filters = ui.row();
+        filters.addView(ui.pill(favoritesOnly ? "★ Favorites" : "☆ Favorites", favoritesOnly, () -> {
             favoritesOnly = !favoritesOnly;
-            show(false);
-        }), margins(-2,-2,16,0,16,4));
+            contactsRerender();
+        }),margins(-2,-2,0,0,5,0));
+        filters.addView(ui.pill("Filter / Sort",false,this::nodeFilters),lp(-2,-2));
+        screen.addView(filters,margins(-1,-2,16,0,16,4));
         rows = pageScroll();
         updateCatalog();
     }
@@ -457,6 +484,7 @@ public final class MainActivity extends Activity {
             String signature = key + contacts + in + out + unread;
             if (signature.equals(catalogSignature)) {
                 if (thread != null) renderChat(false);
+                else if (combined && tab == Tab.MESSAGES) renderCatalog();
                 return;
             }
             catalog = new Conversations(contacts,in,out,unread);
@@ -477,13 +505,19 @@ public final class MainActivity extends Activity {
             return;
         }
         if (tab == Tab.CONTACTS) renderContacts();
-        else renderInbox();
+        else if (combined) {
+            for (String network : HubClient.NETWORKS) {
+                section(rows,network);
+                try { renderInbox(network.equals(radio) ? catalog : readCatalog(network),network); }
+                catch (Exception error) { empty(rows,"History unavailable",network); }
+            }
+        } else renderInbox(catalog,radio);
     }
 
-    private void renderInbox() {
+    private void renderInbox(Conversations data,String network) {
         String filter = query.trim().toLowerCase(Locale.ROOT);
         ArrayList<Conversations.Thread> channels = new ArrayList<>(), direct = new ArrayList<>();
-        for (Conversations.Thread entry : catalog.threads.values()) {
+        for (Conversations.Thread entry : data.threads.values()) {
             Conversations.Message latest = entry.latest();
             boolean matches = Conversations.matches(filter, entry.title, entry.address,
                     entry.channel ? "channel " + entry.address : "private", latest == null ? "" : latest.body)
@@ -497,7 +531,7 @@ public final class MainActivity extends Activity {
             for (Conversations.Thread entry : channels) {
                 boolean inactive = entry.latest() == null && entry.unread.isEmpty() && !entry.address.equals("0");
                 if (inactive) canExpand = true;
-                if (!inactive || showAllChannels || !filter.isEmpty()) conversationRow(rows,entry);
+                if (!inactive || showAllChannels || !filter.isEmpty()) conversationRow(rows,entry,network);
             }
             if (filter.isEmpty() && canExpand) {
                 rows.addView(ui.pill(showAllChannels ? "Show active channels" : "Show all channels",false,() -> {
@@ -508,21 +542,26 @@ public final class MainActivity extends Activity {
         }
         if (!direct.isEmpty() || filter.isEmpty()) {
             section(rows,"Private conversations");
-            for (Conversations.Thread entry : direct) conversationRow(rows,entry);
+            for (Conversations.Thread entry : direct) conversationRow(rows,entry,network);
             if (direct.isEmpty()) empty(rows,"No private conversations","Open a contact or enter a public key to start one.");
         }
         if (!filter.isEmpty() && direct.isEmpty() && channels.isEmpty()) empty(rows,"No matching conversations","Try a name, channel, or message.");
-        if (moreHistory && (catalog.incoming.size() >= historyLimit || catalog.outgoing.size() >= historyLimit)) {
+        if (network.equals(radio) && moreHistory && (data.incoming.size() >= historyLimit || data.outgoing.size() >= historyLimit)) {
             rows.addView(ui.pill("Load older conversations",false,this::older),margins(-2,-2,0,8,0,8));
         }
     }
 
-    private void conversationRow(LinearLayout parent, Conversations.Thread entry) {
+    private void conversationRow(LinearLayout parent, Conversations.Thread entry,String network) {
         Conversations.Message latest = entry.latest();
         String description = latest == null ? entry.channel ? "Channel " + entry.address : "Private message" : latest.body;
         String trailing = latest == null ? "" : shortTime(latest.time);
         LinearLayout row = item(parent, entry.channel ? "channel" : "person", entry.title, description,
-                trailing, () -> openThread(entry.key()));
+                trailing, () -> { switchForThread(network); openThread(entry.key()); });
+        if (combined) {
+            TextView tag = ui.label(network,11,ui.accent);
+            tag.setPadding(dp(6),0,0,0);
+            row.addView(tag);
+        }
         if (!entry.unread.isEmpty()) {
             TextView badge = ui.label(Integer.toString(entry.unread.size()),12,ui.onAccent);
             badge.setGravity(Gravity.CENTER);
@@ -589,7 +628,7 @@ public final class MainActivity extends Activity {
         chatScroll.setContentDescription("Message history");
         rows = ui.column();
         rows.setGravity(Gravity.BOTTOM);
-        rows.setPadding(dp(15),dp(10),dp(15),dp(10));
+        rows.setPadding(dp(12),dp(7),dp(12),dp(7));
         chatScroll.addView(rows,new ScrollView.LayoutParams(-1,-2));
         screen.addView(chatScroll,new LinearLayout.LayoutParams(-1,0,1));
         chatScroll.addOnLayoutChangeListener((view,l,t,r,b,oldL,oldT,oldR,oldB) -> {
@@ -679,10 +718,13 @@ public final class MainActivity extends Activity {
         LinearLayout bubble = ui.column();
         int fill = message.outgoing ? ui.tint : ui.surface;
         bubble.setBackground(ui.shape(fill, 18, message.outgoing ? Color.TRANSPARENT : ui.stroke));
-        bubble.setPadding(dp(13),dp(10),dp(13),dp(8));
+        bubble.setPadding(dp(10),dp(7),dp(10),dp(5));
+        String sender = !message.bot.isEmpty() ? "Bot · " + message.bot : message.sender;
+        if (!sender.isEmpty()) bubble.addView(ui.label(sender,12,ui.accent),margins(-1,-2,0,0,0,3));
+        bubble.setOnLongClickListener(view -> { messageOptions(message); return true; });
         TextView body = ui.label(message.body,16,ui.text);
         body.setMaxWidth(Math.min(dp(480),getResources().getDisplayMetrics().widthPixels - dp(106)));
-        body.setTextIsSelectable(true);
+        body.setOnLongClickListener(view -> { messageOptions(message); return true; });
         bubble.addView(body);
         LinearLayout meta = ui.row();
         meta.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -694,7 +736,7 @@ public final class MainActivity extends Activity {
         }
         if (!note.isEmpty()) meta.addView(ui.label(note,11,color));
         bubble.addView(meta,margins(-1,-2,0,4,0,0));
-        LinearLayout.LayoutParams placement = margins(-2,-2,message.outgoing ? 55 : 0,3,message.outgoing ? 0 : 55,3);
+        LinearLayout.LayoutParams placement = margins(-2,-2,message.outgoing ? 48 : 0,2,message.outgoing ? 0 : 48,2);
         placement.gravity = message.outgoing ? Gravity.END : Gravity.START;
         rows.addView(bubble,placement);
     }
@@ -760,13 +802,18 @@ public final class MainActivity extends Activity {
         ArrayList<JSONObject> list = new ArrayList<>();
         for (int i = 0; i < catalog.contacts.length(); i++) {
             JSONObject node = catalog.contacts.optJSONObject(i);
-            if (node != null && (!favoritesOnly || favorite(node.optString("key"))) &&
+            if (node != null && (!favoritesOnly || favorite(node.optString("key"))) && (nodeRole.equals("All types") || nodeRole.equals(nodeType(node.optString("key")))) &&
                     Conversations.matches(needle,Conversations.contactName(node),node.optString("name"),
                             node.optString("key"),nodeType(node.optString("key")))) list.add(node);
         }
         list.sort((a,b) -> {
             int favorites = Boolean.compare(favorite(b.optString("key")),favorite(a.optString("key")));
-            return favorites != 0 ? favorites : Conversations.contactName(a).compareToIgnoreCase(Conversations.contactName(b));
+            if (favorites != 0) return favorites;
+            if (nodeSort.equals("Last heard")) {
+                int newest = Long.compare(lastHeard(b),lastHeard(a));
+                if (newest != 0) return newest;
+            }
+            return Conversations.contactName(a).compareToIgnoreCase(Conversations.contactName(b));
         });
         if (list.isEmpty()) {
             empty(rows, "No contacts found", needle.isEmpty() && !favoritesOnly ?
@@ -786,7 +833,7 @@ public final class MainActivity extends Activity {
                 default: glyph = "brand";
             }
             LinearLayout line = item(rows,glyph,Conversations.contactName(node),
-                    role + "  ·  " + Conversations.shortKey(key) + (node.optInt("hidden") != 0 ? "  ·  Hidden" : ""),
+                    role + "  ·  " + (lastHeard(node)>0 ? shortTime(lastHeard(node)*1000) : Conversations.shortKey(key)) + (node.optInt("hidden") != 0 ? "  ·  Hidden" : ""),
                     "", () -> contactDialog(node));
             TextView star = ui.label(favorite(key) ? "★" : "☆",21,ui.accent);
             star.setGravity(Gravity.CENTER);
@@ -802,7 +849,12 @@ public final class MainActivity extends Activity {
     private boolean favorite(String key) { return prefs.getBoolean("favorite:" + scope() + "|" + key,false); }
 
     private String nodeType(String key) {
-        switch (prefs.getInt("node:" + scope() + "|" + key,0)) {
+        int type = prefs.getInt("node:" + scope() + "|" + key,0);
+        if (catalog != null) for (int i=0;i<catalog.contacts.length();i++) {
+            JSONObject entry = catalog.contacts.optJSONObject(i);
+            if (entry != null && key.equals(entry.optString("key"))) type = entry.optInt("type",type);
+        }
+        switch (type) {
             case 1: return "Companion";
             case 2: return "Repeater";
             case 3: return "Room server";
@@ -840,13 +892,21 @@ public final class MainActivity extends Activity {
         LinearLayout form = dialogFields();
         TextView address = ui.label(key,13,ui.muted);
         address.setTextIsSelectable(true);
-        form.addView(address,margins(-1,-2,0,0,0,12));
+        form.addView(address,margins(-1,-2,0,0,0,8));
+        form.addView(ui.label(nodeSummary(contact),13,ui.muted),margins(-1,-2,0,0,0,8));
+        AlertDialog[] detailDialog = new AlertDialog[1];
+        if (hasNodeLocation(contact)) form.addView(ui.pill("Show on map",false,() -> {
+            detailDialog[0].dismiss();
+            mapNode = key;
+            if (radio.equals("USA")) mapUsa = true; else mapPhilly = true;
+            selectTab(Tab.MAP);
+        }),margins(-2,-2,0,0,0,8));
         form.addView(ui.label("Contact alias",13,ui.muted));
         EditText alias = field("Alias",contact.optString("alias"),true);
         form.addView(alias,margins(-1,-2,0,5,0,8));
         Switch hidden = toggle("Hide from new conversation picker",contact.optInt("hidden") != 0);
         form.addView(hidden);
-        new AlertDialog.Builder(this).setTitle(Conversations.contactName(contact)).setView(form)
+        detailDialog[0] = new AlertDialog.Builder(this).setTitle(Conversations.contactName(contact)).setView(form)
                 .setNeutralButton("Message",(dialog,id) -> openThread("direct:" + key))
                 .setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,id) -> {
                     String value = alias.getText().toString();
@@ -859,84 +919,108 @@ public final class MainActivity extends Activity {
 
     private void bots() {
         title("Bots",null,"",null);
-        LinearLayout body = pageScroll();
-        body.addView(ui.label("Automatic replies run on the Pi for " + radio + ".",14,ui.muted),
-                margins(-1,-2,2,3,0,13));
-        TextView progress = ui.label("Loading rules…",14,ui.muted);
-        body.addView(progress);
-        String endpoint = origin(), network = radio;
-        submit(() -> HubClient.request(endpoint,"/api/rules/" + network,"GET",null), response -> {
-            if (!isVisible(body) || tab != Tab.BOTS || !radio.equals(network) || !origin().equals(endpoint)) return;
-            body.removeView(progress);
-            LinearLayout editors = ui.column();
-            body.addView(editors);
-            JSONArray rules = response.optJSONArray("rules");
-            if (rules != null) for (int i = 0; i < rules.length(); i++) {
-                JSONObject rule = rules.optJSONObject(i);
-                if (rule != null) ruleEditor(editors,rule);
+        LinearLayout body=pageScroll();
+        section(body,radio+" automatic replies");
+        TextView status=ui.label("Loading rules…",14,ui.muted);
+        body.addView(status);
+        String endpoint=origin(),network=radio;
+        submit(() -> {
+            JSONObject data=HubClient.request(endpoint,"/api/rules/"+network,"GET",null);
+            try { data.put("activity",HubClient.request(endpoint,"/api/bot-activity/"+network,"GET",null)); }
+            catch (Exception noActivity) { /* Build 2 continues to support rule editing. */ }
+            return data;
+        },data -> {
+            if (!isVisible(body)||tab!=Tab.BOTS||!radio.equals(network)||!origin().equals(endpoint)) return;
+            body.removeView(status);
+            JSONArray rules=data.optJSONArray("rules");
+            JSONObject activity=object(data,"activity");
+            JSONArray totals=activity.optJSONArray("totals"), recent=activity.optJSONArray("recent");
+            if (rules==null) return;
+            for (int i=0;i<rules.length();i++) {
+                JSONObject rule=rules.optJSONObject(i);
+                if (rule==null) continue;
+                int index=i;
+                String trigger=rule.optString("trigger");
+                String caption="Activity unavailable";
+                if (totals!=null) {
+                    caption="0 responses";
+                    for(int j=0;j<totals.length();j++) {
+                        JSONObject total=totals.optJSONObject(j);
+                        if (total==null||!trigger.equals(total.optString("trigger"))) continue;
+                        caption=total.optInt("count")+" responses · last "+shortTime(Math.round(total.optDouble("last",0)*1000));
+                    }
+                }
+                LinearLayout line=item(body,"bot",trigger,caption,"",() -> editBot(endpoint,network,rules,index));
+                Switch enabled=toggle("",rule.optInt("enabled")!=0);
+                enabled.setContentDescription("Enable "+trigger);
+                enabled.setOnCheckedChangeListener((view,checked) -> {
+                    try {
+                        rule.put("enabled",checked?1:0);
+                        persistBots(endpoint,network,rules);
+                    } catch (org.json.JSONException error) { toast("Unable to change rule"); }
+                });
+                line.addView(enabled,lp(-2,44));
             }
-            LinearLayout actions = ui.row();
-            TextView add = ui.pill("＋  Add rule",false,() -> {
-                if (editors.getChildCount() < 30) ruleEditor(editors,new JSONObject());
-            });
-            actions.addView(add, new LinearLayout.LayoutParams(0,-2,1));
-            TextView save = ui.pill("Save rules",true,() -> saveRules(editors,endpoint,network));
-            LinearLayout.LayoutParams position = new LinearLayout.LayoutParams(0,-2,1);
-            position.setMarginStart(dp(10));
-            actions.addView(save,position);
-            body.addView(actions,margins(-1,-2,0,8,0,12));
-        }, () -> {
-            if (!isVisible(body)) return;
-            progress.setText("Could not load rules");
+            body.addView(ui.pill("Add rule",true,() -> editBot(endpoint,network,rules,-1)),margins(-2,-2,0,4,0,8));
+            section(body,"Recent activity");
+            if (recent==null || recent.length()==0) empty(body,"No recorded activity",
+                    recent==null?"This Pi does not report bot history.":"Triggered responses will appear here.");
+            else for(int i=0;i<Math.min(15,recent.length());i++) {
+                JSONObject event=recent.optJSONObject(i);
+                if (event==null) continue;
+                TextView row=ui.label(shortTime(Math.round(event.optDouble("at",0)*1000))+" · "+event.optString("trigger")+
+                        " · Channel "+event.optInt("channel")+" · "+event.optString("status"),13,ui.muted);
+                body.addView(row,margins(-1,-2,4,5,0,6));
+            }
+        },() -> { if (isVisible(body)) {
+            status.setText("Could not load rules");
             body.addView(ui.pill("Retry",false,() -> show(false)),margins(-2,-2,0,10,0,0));
-        },true);
+        }},false);
     }
 
-    private void ruleEditor(LinearLayout editors, JSONObject rule) {
-        LinearLayout card = card(editors);
-        Switch enabled = toggle("Rule enabled", !rule.has("enabled") || rule.optInt("enabled") != 0);
-        EditText trigger = field("!command",rule.optString("trigger"),true);
-        EditText reply = field("Reply message",rule.optString("reply"),false);
-        reply.setMaxLines(3);
-        EditText channel = field("Any channel · optional 0–7",rule.isNull("channel") ? "" : rule.optString("channel"),true);
+    private void editBot(String endpoint,String network,JSONArray rules,int index) {
+        if (index<0&&rules.length()>=30) { toast("Up to 30 rules per network."); return; }
+        JSONObject rule=index<0?new JSONObject():rules.optJSONObject(index);
+        LinearLayout form=dialogFields();
+        Switch enabled=toggle("Rule enabled",index<0||rule.optInt("enabled")!=0);
+        EditText trigger=field("!command",rule.optString("trigger"),true);
+        EditText reply=field("Reply message",rule.optString("reply"),false);
+        EditText channel=field("Optional channel 0–7",rule.isNull("channel")?"":rule.optString("channel"),true);
         channel.setInputType(InputType.TYPE_CLASS_NUMBER);
-        card.addView(enabled);
-        card.addView(trigger,margins(-1,-2,0,6,0,5));
-        card.addView(reply,margins(-1,-2,0,0,0,5));
-        card.addView(channel);
-        card.setTag(new RuleFields(enabled,trigger,reply,channel));
-        card.addView(ui.pill("Remove rule",false,() -> editors.removeView(card)),margins(-2,-2,0,9,0,0));
-    }
-
-    private void saveRules(LinearLayout editors, String endpoint, String network) {
-        JSONArray rules = new JSONArray();
-        try {
-            for (int i = 0; i < editors.getChildCount(); i++) {
-                RuleFields fields = (RuleFields) editors.getChildAt(i).getTag();
-                String channel = fields.channel.getText().toString().trim();
-                rules.put(new JSONObject().put("enabled",fields.enabled.isChecked())
-                        .put("trigger",fields.trigger.getText().toString())
-                        .put("reply",fields.reply.getText().toString())
-                        .put("channel",channel.isEmpty() ? JSONObject.NULL : Integer.valueOf(channel)));
+        form.addView(enabled);
+        for(EditText input:new EditText[]{trigger,reply,channel}) form.addView(input,margins(-1,-2,0,4,0,5));
+        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(index<0?"New "+network+" rule":"Edit "+network+" rule")
+                .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null);
+        if(index>=0) builder.setNeutralButton("Remove",(dialog,id) -> {rules.remove(index);persistBots(endpoint,network,rules);});
+        AlertDialog editor=builder.create();
+        editor.setOnShowListener(ignored -> editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            String command=trigger.getText().toString().trim(),text=reply.getText().toString().trim(),slot=channel.getText().toString();
+            if (!command.matches("![\\p{L}\\p{N}_-]{1,40}")||text.isEmpty()||text.startsWith("!")||
+                    text.getBytes(StandardCharsets.UTF_8).length>120||(!slot.isEmpty()&&!slot.matches("[0-7]"))) {
+                toast("Enter a !command, a non-command reply of up to 120 bytes, and an optional channel 0–7.");
+                return;
             }
-        } catch (Exception error) {
-            toast("Enter a channel from 0 to 7 or leave it empty.");
-            return;
-        }
-        hideKeyboard();
-        submit(() -> HubClient.request(endpoint,"/api/rules/" + network,"POST",new JSONObject().put("rules",rules)),
-                response -> toast(network + " rules saved"),null,true);
+            try {
+                rules.put(index<0?rules.length():index,new JSONObject().put("trigger",command).put("reply",text)
+                        .put("enabled",enabled.isChecked()?1:0).put("channel",slot.isEmpty()?JSONObject.NULL:Integer.valueOf(slot)));
+                editor.dismiss(); persistBots(endpoint,network,rules);
+            } catch (org.json.JSONException error) { toast("Invalid rule"); }
+        }));
+        editor.show();
     }
 
-    private static final class RuleFields {
-        final Switch enabled;
-        final EditText trigger, reply, channel;
-        RuleFields(Switch enabled, EditText trigger, EditText reply, EditText channel) {
-            this.enabled = enabled;
-            this.trigger = trigger;
-            this.reply = reply;
-            this.channel = channel;
-        }
+    private void persistBots(String endpoint,String network,JSONArray rules) {
+        JSONArray payload=new JSONArray();
+        try {
+            for(int i=0;i<rules.length();i++) {
+                JSONObject rule=rules.getJSONObject(i);
+                payload.put(new JSONObject().put("trigger",rule.getString("trigger")).put("reply",rule.getString("reply"))
+                    .put("enabled",rule.optInt("enabled")!=0).put("channel",rule.opt("channel")));
+            }
+        } catch (org.json.JSONException error) { toast("Invalid rule"); return; }
+        submit(() -> HubClient.request(endpoint,"/api/rules/"+network,"POST",new JSONObject().put("rules",payload)),
+                result -> {if (tab==Tab.BOTS&&radio.equals(network)&&origin().equals(endpoint))show(false);},
+                () -> {if (tab==Tab.BOTS&&radio.equals(network)&&origin().equals(endpoint))show(false);},true);
     }
 
     private void settings() {
@@ -1009,6 +1093,8 @@ public final class MainActivity extends Activity {
         map.addView(status,radioPlacement);
         LinearLayout actions = ui.column();
         floating(actions,"pin","Center phone GPS",() -> mapAction("centerGPS()"));
+        floating(actions,"search","Find map node",this::mapNodeSearch);
+        floating(actions,"map","Fit all markers",() -> mapAction("if(typeof fitMesh==='function')fitMesh()"));
         floating(actions,"settings","Map layers",this::mapFilters);
         floating(actions,"refresh","Reload map",() -> { if (web != null) web.reload(); });
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.BOTTOM);
@@ -1030,17 +1116,26 @@ public final class MainActivity extends Activity {
     }
 
     private void mapFilters() {
-        boolean[] choices = {mapUsa,mapPhilly};
+        boolean[] choices = {mapUsa,mapPhilly,showTraffic,followMap,darkMap};
         new AlertDialog.Builder(this).setTitle("Map layers")
-                .setMultiChoiceItems(HubClient.NETWORKS,choices,(dialog,index,checked) -> {
-                    if (index == 0) mapUsa = checked; else mapPhilly = checked;
+                .setMultiChoiceItems(new String[]{"USA","Philly","Observed packet traffic","Follow phone","Dark basemap"},choices,(dialog,index,checked) -> {
+                    switch(index) {
+                        case 0: mapUsa=checked; break;
+                        case 1: mapPhilly=checked; break;
+                        case 2: showTraffic=checked; break;
+                        case 3: followMap=checked; break;
+                        default: darkMap=checked; prefs.edit().putBoolean("dark_map",checked).apply();
+                    }
                     applyMapLayers();
                 }).setPositiveButton("Done",null).show();
     }
 
     private void applyMapLayers() {
         mapAction("(function(){var u=document.getElementById('usa'),p=document.getElementById('philly');"
-                + "if(u&&p){u.checked=" + mapUsa + ";p.checked=" + mapPhilly + ";refresh();}})()");
+                + "if(u&&p){u.checked=" + mapUsa + ";p.checked=" + mapPhilly + ";refresh();}"
+                + "if(typeof setMapDark==='function')setMapDark(" + darkMap + ");"
+                + "if(typeof showTraffic==='function')showTraffic(" + showTraffic + ");"
+                + "if(typeof followGPS==='function')followGPS(" + followMap + ");})()");
     }
 
     private void mapAction(String script) {
@@ -1077,6 +1172,11 @@ public final class MainActivity extends Activity {
                             }
                         });
                 applyMapLayers();
+                if (!mapSearch.isEmpty()) mapAction("if(typeof findNodes==='function')findNodes(" + JSONObject.quote(mapSearch) + ")");
+                if (!mapNode.isEmpty()) {
+                    mapAction("if(typeof locateNode==='function')locateNode(" + JSONObject.quote(mapNode) + "," + JSONObject.quote(radio) + ")");
+                    mapNode = "";
+                }
             }
         });
         parent.addView(web,new android.view.ViewGroup.LayoutParams(-1,-1));
@@ -1097,6 +1197,325 @@ public final class MainActivity extends Activity {
         if (web.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup)web.getParent()).removeView(web);
         web.destroy();
         web = null;
+    }
+
+    private void home() {
+        title("Home","refresh","Refresh radio status",this::updateHome);
+        homeContent = pageScroll();
+        paintHome();
+        updateHome();
+    }
+
+    private void updateHome() {
+        if (homeContent == null || loadingHome || android.os.SystemClock.elapsedRealtime() < nextHomeUpdate) return;
+        loadingHome = true;
+        nextHomeUpdate = android.os.SystemClock.elapsedRealtime()+5000;
+        String endpoint = origin();
+        submit(() -> {
+            try { return HubClient.request(endpoint,"/api/monitor","GET",null).getJSONObject("radios"); }
+            catch (Exception missing) { return HubClient.request(endpoint,"/api/status","GET",null).getJSONObject("radios"); }
+        },data -> {
+            loadingHome = false;
+            if (!origin().equals(endpoint) || homeContent == null) return;
+            telemetry = data;
+            paintHome();
+        }, () -> { loadingHome = false; if (homeContent != null) paintHome(); },false);
+    }
+
+    private boolean loadingHome;
+    private long nextHomeUpdate;
+
+    private void paintHome() {
+        if (homeContent == null) return;
+        homeContent.removeAllViews();
+        section(homeContent,"Radios");
+        for (String network : HubClient.NETWORKS) {
+            JSONObject data = object(telemetry,network);
+            JSONObject identity = object(data,"info"), core = object(data,"core"),
+                    signal = object(data,"signal"), packets = object(data,"packets");
+            LinearLayout radioCard = card(homeContent);
+            boolean online = store.online(origin()+"|"+network);
+            String name = identity.optString("name","");
+            LinearLayout header = ui.row();
+            TextView main = ui.strong(name.isEmpty() ? network : name,17);
+            header.addView(main,new LinearLayout.LayoutParams(0,-2,1));
+            header.addView(ui.label(network + " · " + (online ? "Online" : "Offline"),12,online ? ui.accent : ui.muted));
+            radioCard.addView(header);
+            metricRow(radioCard,"Frequency",value(identity,"radio_freq"," MHz"),"Bandwidth",value(identity,"radio_bw"," kHz"));
+            metricRow(radioCard,"Spreading factor",value(identity,"radio_sf",""),"Coding rate",
+                    identity.has("radio_cr") ? "4/" + identity.optInt("radio_cr") : "—");
+            metricRow(radioCard,"Battery",online && core.optInt("battery_mv")>0 ?
+                            String.format(Locale.US,"%.2f V",core.optInt("battery_mv")/1000d) : "—",
+                    "Noise floor",online ? value(signal,"noise_floor"," dBm") : "—");
+            metricRow(radioCard,"RSSI",online && signal.optInt("last_rssi")!=0 ? value(signal,"last_rssi"," dBm") : "—",
+                    "SNR",online ? value(signal,"last_snr"," dB") : "—");
+            metricRow(radioCard,"Packets RX / TX",online && packets.has("recv") ?
+                            value(packets,"recv","") + " / " + value(packets,"sent","") : "—",
+                    "Uptime",online ? value(core,"uptime_secs"," s") : "—");
+            metricRow(radioCard,"Known nodes",value(data,"nodes",""),"Link",online ? "USB online" : "Unavailable");
+        }
+        section(homeContent,"Quick access");
+        item(homeContent,"messages","Open chats","Channels and private messages","",() -> selectTab(Tab.MESSAGES));
+        item(homeContent,"bot","Bot activity","Automatic replies and history","",() -> selectTab(Tab.BOTS));
+        item(homeContent,"map","Network traffic","Live map and observed packet paths","",() -> selectTab(Tab.MAP));
+        item(homeContent,"pin","GPS tracking",prefs.getString("status","Tracking stopped"),"",() -> selectTab(Tab.SETTINGS));
+    }
+
+    private JSONObject object(JSONObject object,String field) {
+        JSONObject value = object.optJSONObject(field);
+        return value == null ? new JSONObject() : value;
+    }
+
+    private String value(JSONObject data,String name,String unit) {
+        Object result = data.opt(name);
+        return result instanceof Number && Double.isFinite(((Number)result).doubleValue()) ? result + unit : "—";
+    }
+
+    private void metricRow(LinearLayout card,String left,String first,String right,String second) {
+        LinearLayout row = ui.row();
+        for (String[] pair : new String[][]{{left,first},{right,second}}) {
+            LinearLayout metric = ui.column();
+            metric.addView(ui.label(pair[0],11,ui.muted));
+            metric.addView(ui.strong(pair[1],14),margins(-1,-2,0,3,0,0));
+            row.addView(metric,new LinearLayout.LayoutParams(0,-2,1));
+        }
+        card.addView(row,margins(-1,-2,0,7,0,0));
+    }
+
+    private void more() {
+        title("More",null,"",null);
+        LinearLayout body = pageScroll();
+        section(body,"Tools");
+        item(body,"bot","Bots","Manage automatic replies for " + radio,"",() -> selectTab(Tab.BOTS));
+        item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
+        item(body,"settings","Settings","Appearance, Pi connection, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
+        item(body,"sensor","Diagnostics","Pi dashboard and recent collector events","",() -> { dashboard=true; show(true); });
+    }
+
+    private Conversations readCatalog(String network) throws Exception {
+        String key = origin()+"|"+network;
+        return new Conversations(store.contacts(key),store.messages(key,"in",0,historyLimit),
+                store.messages(key,"out",0,historyLimit),store.unread(key));
+    }
+
+    private void switchForThread(String network) {
+        if (radio.equals(network)) return;
+        radio=network;
+        prefs.edit().putString("radio",network).apply();
+        catalog=null;
+        historyLimit=100;
+        moreHistory=true;
+    }
+
+    private void refreshOtherNetwork() {
+        String endpoint=origin(), network=radio.equals("USA")?"Philly":"USA", key=endpoint+"|"+network;
+        submit(() -> {
+            long cursor=store.cursor(key);
+            JSONObject result=HubClient.request(endpoint,"/api/sync/"+network+(cursor<0?"":"?after="+cursor),"GET",null);
+            store.apply(key,result,true);
+            return result;
+        },result -> { if (tab==Tab.MESSAGES && combined && thread==null) renderCatalog(); },null,false);
+    }
+
+    private void messageOptions(Conversations.Message message) {
+        boolean resend = message.outgoing && java.util.Arrays.asList("failed","unconfirmed","ACK timed out").contains(message.status);
+        String[] actions = resend ? new String[]{"Details","Copy","Reply","Resend"} : new String[]{"Details","Copy","Reply"};
+        new AlertDialog.Builder(this).setTitle("Message options").setItems(actions,(dialog,index) -> {
+            if (index==0) {
+                String detail=radio+" · "+currentThreadTitle()+"\n"+DateFormat.getDateTimeInstance().format(new Date(message.time))
+                    +"\n"+(message.outgoing?message.status:message.sender.isEmpty()?"Incoming":message.sender)
+                    +(message.bot.isEmpty()?"":"\nBot trigger: "+message.bot);
+                new AlertDialog.Builder(this).setTitle("Message details").setMessage(detail).setPositiveButton("Done",null).show();
+            } else if (index==1) {
+                getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+                        android.content.ClipData.newPlainText("Mesh message",message.body));
+            } else if (composer!=null) {
+                if (index==3) {
+                    new AlertDialog.Builder(this).setTitle("Resend message?")
+                            .setMessage("The original may already have reached the mesh. This sends a new copy.")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Resend",(confirm,which) -> retryMessage(message.body)).show();
+                } else {
+                    String quote=message.body.length()<=35?message.body:message.body.substring(0,35)+"…";
+                    composer.getText().insert(composer.getSelectionStart(),"> "+quote.replace('\n',' ')+"\n");
+                    composer.requestFocus();
+                    getSystemService(InputMethodManager.class).showSoftInput(composer,InputMethodManager.SHOW_IMPLICIT);
+                }
+            }
+        }).show();
+    }
+
+    private void retryMessage(String body) {
+        if (thread==null || !thread.matches("(channel:[0-7]|direct:[a-f0-9]{64})")) return;
+        String endpoint=origin(), network=radio;
+        String[] destination=thread.split(":",2);
+        submit(() -> HubClient.request(endpoint,"/api/messages/"+network,"POST",new JSONObject().put("kind",destination[0])
+                .put("target",destination[1]).put("body",body).put("request_id",UUID.randomUUID().toString())),
+                result -> refresh(true),null,true);
+    }
+
+    private void contactsRerender() { show(false); }
+
+    private void nodeFilters() {
+        String[] roles={"All types","Companion","Repeater","Room server","Sensor","Mesh node"};
+        LinearLayout fields=dialogFields();
+        android.widget.Spinner role=new android.widget.Spinner(this), sort=new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> roleAdapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,roles);
+        role.setAdapter(roleAdapter);
+        role.setSelection(Math.max(0,java.util.Arrays.asList(roles).indexOf(nodeRole)));
+        sort.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Name","Last heard"}));
+        sort.setSelection(nodeSort.equals("Name")?0:1);
+        fields.addView(ui.label("Node type",13,ui.muted)); fields.addView(role,lp(-1,48));
+        fields.addView(ui.label("Sort",13,ui.muted)); fields.addView(sort,lp(-1,48));
+        new AlertDialog.Builder(this).setTitle("Filter nodes").setView(fields).setNegativeButton("Cancel",null)
+                .setPositiveButton("Apply",(dialog,which) -> {
+                    nodeRole=(String)role.getSelectedItem(); nodeSort=(String)sort.getSelectedItem(); renderCatalog();
+                }).show();
+    }
+
+    private long lastHeard(JSONObject node) {
+        return Math.max(node.optLong("last_advert",0),node.optLong("observed_at",0));
+    }
+
+    private boolean hasNodeLocation(JSONObject node) {
+        double lat=node.optDouble("adv_lat"),lon=node.optDouble("adv_lon");
+        return Math.abs(lat)<=90 && Math.abs(lon)<=180 && (lat!=0 || lon!=0);
+    }
+
+    private String nodeSummary(JSONObject node) {
+        return nodeType(node.optString("key"))+"\nLast heard: "+(lastHeard(node)==0?"Unavailable":
+                DateFormat.getDateTimeInstance().format(new Date(lastHeard(node)*1000)))
+                +"\nObserved hops: "+value(node,"observed_hops","")
+                +"  ·  SNR: "+value(node,"observed_snr"," dB")
+                +"\nAdvertised position: "+(hasNodeLocation(node)?String.format(Locale.US,"%.5f, %.5f",node.optDouble("adv_lat"),node.optDouble("adv_lon")):"Unavailable");
+    }
+
+    private void mapNodeSearch() {
+        LinearLayout fields=dialogFields();
+        EditText input=field("Node name or public key",mapSearch,true);
+        fields.addView(input);
+        new AlertDialog.Builder(this).setTitle("Find map nodes").setView(fields).setNegativeButton("Cancel",null)
+                .setNeutralButton("Clear",(dialog,which) -> {mapSearch=""; mapAction("if(typeof findNodes==='function')findNodes('')");})
+                .setPositiveButton("Find",(dialog,which) -> {
+                    mapSearch=input.getText().toString();
+                    mapAction("if(typeof findNodes==='function'){findNodes("+JSONObject.quote(mapSearch)+");}");
+                }).show();
+    }
+
+    private void radioSettings() {
+        title("Radio configuration","refresh","Refresh radio information",() -> show(false));
+        LinearLayout body=pageScroll();
+        for (String network : HubClient.NETWORKS) {
+            section(body,network);
+            item(body,"tower","Radio information",network+" USB companion","",() -> radioDetail(network));
+            item(body,"channel","Channel management","View and edit channel slots","",() -> channelList(network));
+        }
+    }
+
+    private void radioDetail(String network) {
+        String endpoint=origin();
+        submit(() -> HubClient.request(endpoint,"/api/monitor","GET",null),data -> {
+            JSONObject info=object(object(object(data,"radios"),network),"info");
+            new AlertDialog.Builder(this).setTitle(network+" · "+info.optString("name","Radio"))
+                    .setMessage("Frequency: "+value(info,"radio_freq"," MHz")+"\nBandwidth: "+value(info,"radio_bw"," kHz")
+                            +"\nSpreading factor: "+value(info,"radio_sf","")+"\nCoding rate: "+value(info,"radio_cr",""))
+                    .setPositiveButton("Done",null).setNeutralButton("Configure",(dialog,id) -> radioEditor(network,info)).show();
+        },null,true);
+    }
+
+    private void radioEditor(String network,JSONObject info) {
+        LinearLayout fields=dialogFields();
+        EditText frequency=field("Frequency (MHz)",info.optString("radio_freq",""),true);
+        EditText bandwidth=field("Bandwidth (kHz)",info.optString("radio_bw",""),true);
+        EditText spreading=field("Spreading factor",info.optString("radio_sf",""),true);
+        EditText coding=field("Coding rate",info.optString("radio_cr",""),true);
+        for (EditText input : new EditText[]{frequency,bandwidth,spreading,coding}) {
+            input.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+            fields.addView(input,margins(-1,-2,0,0,0,5));
+        }
+        new AlertDialog.Builder(this).setTitle("Configure "+network).setView(fields).setNegativeButton("Cancel",null)
+                .setPositiveButton("Review",(dialog,id) -> {
+                    try {
+                        double freq=Double.parseDouble(frequency.getText().toString()),bw=Double.parseDouble(bandwidth.getText().toString());
+                        int sf=Integer.parseInt(spreading.getText().toString()),cr=Integer.parseInt(coding.getText().toString());
+                        if (!Double.isFinite(freq)||freq<902||freq>928||!(bw==62.5||bw==125||bw==250||bw==500)||sf<7||sf>12||cr<5||cr>8)
+                            throw new IllegalArgumentException();
+                        confirmCommand(network,"Applying these settings may interrupt communication on "+network+".",
+                                new JSONObject().put("action","radio").put("freq",freq).put("bw",bw).put("sf",sf).put("cr",cr));
+                    } catch (Exception error) { toast("Use 902–928 MHz, bandwidth 62.5/125/250/500, SF 7–12 and CR 5–8."); }
+                }).show();
+    }
+
+    private void channelList(String network) {
+        String endpoint=origin();
+        submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"GET",null),data -> {
+            JSONArray channels=data.optJSONArray("channels");
+            String[] slots=new String[8],names=new String[8];
+            for (int i=0;i<slots.length;i++) { names[i]=""; slots[i]="Slot "+i+" · Unavailable"; }
+            if (channels!=null) for (int i=0;i<channels.length();i++) {
+                JSONObject channel=channels.optJSONObject(i);
+                if (channel==null) continue;
+                int slot=channel.optInt("slot",-1);
+                if (slot<0||slot>=slots.length) continue;
+                names[slot]=channel.optString("name","");
+                slots[slot]="Slot "+slot+" · "+(names[slot].isEmpty()?"Empty":names[slot]);
+            }
+            JSONArray commands=data.optJSONArray("commands");
+            String last=commands!=null && commands.length()>0 ? " · "+commands.optJSONObject(0).optString("state") : "";
+            new AlertDialog.Builder(this).setTitle(network+" channels"+last)
+                    .setItems(slots,(dialog,slot) -> channelEditor(network,slot,names[slot])).setNegativeButton("Done",null).show();
+        },null,true);
+    }
+
+    private void channelEditor(String network,int slot,String existing) {
+        LinearLayout fields=dialogFields();
+        EditText name=field("#Public or private name",existing,true);
+        EditText key=field("Private key · 32 hex characters","",true);
+        key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        fields.addView(name); fields.addView(key,margins(-1,-2,0,7,0,0));
+        new AlertDialog.Builder(this).setTitle(network+" · Slot "+slot).setView(fields).setNegativeButton("Cancel",null)
+                .setPositiveButton("Review",(dialog,id) -> {
+                    String label=name.getText().toString().trim(),secret=key.getText().toString().trim();
+                    if (label.isEmpty() || label.getBytes(StandardCharsets.UTF_8).length>31 ||
+                            (label.startsWith("#") ? label.length()==1 || !secret.isEmpty() : !secret.matches("[a-fA-F0-9]{32}"))) {
+                        toast("Use a #name with no key, or a private name with a 32-character hexadecimal key.");
+                        return;
+                    }
+                    try {
+                        confirmCommand(network,"Replacing slot "+slot+" may prevent peers using the old channel from hearing you.",
+                                new JSONObject().put("action","channel").put("slot",slot).put("name",label).put("secret",secret));
+                    } catch (org.json.JSONException error) { toast("Invalid channel"); }
+                }).show();
+    }
+
+    private void confirmCommand(String network,String warning,JSONObject command) {
+        LinearLayout fields=dialogFields();
+        fields.addView(ui.label(warning,14,ui.text));
+        EditText token=field("Pi radio admin token","",true);
+        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        fields.addView(token,margins(-1,-2,0,8,0,0));
+        String endpoint=origin();
+        new AlertDialog.Builder(this).setTitle("Confirm "+network+" change").setView(fields).setNegativeButton("Cancel",null)
+                .setPositiveButton("Apply",(dialog,id) -> {
+                    String access=token.getText().toString().trim();
+                    if (access.length()<32) { toast("Enter the radio admin token from the Pi."); return; }
+                    submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
+                            result -> pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true);
+                }).show();
+    }
+
+    private void pollRadioCommand(String endpoint,String network,long command,int attempt) {
+        if (isDestroyed() || !origin().equals(endpoint)) return;
+        submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"GET",null),data -> {
+            JSONArray commands=data.optJSONArray("commands");
+            if (commands!=null) for (int i=0;i<commands.length();i++) {
+                JSONObject candidate=commands.optJSONObject(i);
+                if (candidate==null||candidate.optLong("id")!=command) continue;
+                String state=candidate.optString("state");
+                if (!state.equals("queued")&&!state.equals("applying")) { toast(network+" command "+state); return; }
+            }
+            if (attempt<18) handler.postDelayed(() -> pollRadioCommand(endpoint,network,command,attempt+1),2000);
+            else toast(network+" command status unavailable");
+        },null,true);
     }
 
     private void startMesh() {

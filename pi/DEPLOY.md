@@ -27,3 +27,16 @@ Run `sudo python3 update.py --rollback /home/pi/dualmesh/.dualmesh-backup-<times
 - Unplug one radio and confirm the other stays online. Plug it back in and verify it reconnects and handles queued messages.
 - Lock the Android screen and verify message notifications. Interrupt Wi-Fi and verify reconnect and history without duplicate notifications. Start GPS and confirm fresh fixes appear on the map after internet or LAN loss.
 - Confirm mapped packet markers, network filters, and the dashboard still work. Rehearse rollback on a staging Pi where possible.
+
+## Build 4 extensions
+
+The Build 4 update provides radio telemetry, additional contact observations, bot activity, and channel slot information. Existing Build 3 clients can continue using the original endpoints. Bot responses have a 30-second per-network cooldown and a maximum of eight per ten minutes per network, alongside repeat suppression.
+
+Radio and channel writes are disabled until the deployment owner provisions a token. On the Pi, run the following as the account that owns the deployment directory. Keep the token private and enter it when Android asks for confirmation.
+
+```sh
+cd /home/pi/dualmesh
+(umask 077; set -C; openssl rand -hex 32 > radio-admin.token)
+```
+
+Before retrying a change marked unconfirmed, inspect the radio's current values. The collector never automatically reapplies commands after a restart. The rollback utility restores the previous code and keeps the additive database changes. Remove the token file if you want to disable remote configuration.

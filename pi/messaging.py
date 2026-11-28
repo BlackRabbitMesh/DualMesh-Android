@@ -1,6 +1,7 @@
 import sqlite3, json, time, re
 from pathlib import Path
 from contextlib import contextmanager
+import monitoring
 from flask import request, jsonify, render_template_string
 DB=Path(__file__).with_name('dualmesh.db')
 RADIOS=('USA','Philly')
@@ -23,7 +24,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS bot_last(radio TEXT PRIMARY KEY, sent REAL);
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
-        """)
+        """ + monitoring.SCHEMA)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
         for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL"}.items():
             if name not in columns:
@@ -54,7 +55,7 @@ def enqueue(db,radio,kind,target,body):
     return db.execute('INSERT INTO outbox(radio,kind,target,body,created) VALUES(?,?,?,?,?)',(radio,kind,target,body,time.time())).lastrowid
 
 OUTBOX_FIELDS = ("id,kind,target,body,CASE WHEN status='awaiting ACK' AND deadline<CAST(strftime('%s','now') AS INTEGER) "
-                 "THEN 'ACK timed out' ELSE status END AS status,detail,created")
+                 "THEN 'ACK timed out' ELSE status END AS status,detail,created,(SELECT trigger FROM bot_activity WHERE outbox_id=outbox.id) AS bot_trigger")
 RULES_QUERY = """SELECT r.radio,r.trigger,r.reply,r.enabled,c.channel FROM bot_rules r
     LEFT JOIN bot_channels c USING(radio,trigger) WHERE r.radio=? ORDER BY r.trigger"""
 MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "channel_msg_recv")
@@ -62,6 +63,7 @@ MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "chan
 
 def install(app):
     initialize()
+    monitoring.install(app, connect, RADIOS)
 
     @app.get('/api/sync/<radio>')
     def sync(radio):
@@ -88,6 +90,8 @@ def install(app):
                 events = db.execute(f"SELECT * FROM events WHERE {eligible} ORDER BY id DESC LIMIT 101",
                                     (radio, *MESSAGE_TYPES)).fetchall()
             contacts = [dict(row) for row in db.execute("SELECT key,name,alias,hidden FROM contacts WHERE radio=? ORDER BY name,key", (radio,))]
+            for contact in contacts:
+                contact.update(monitoring.details(db,radio,contact["key"]))
             state = db.execute("SELECT online,updated FROM radio_state WHERE radio=?", (radio,)).fetchone()
             outgoing = db.execute(f"SELECT {OUTBOX_FIELDS} FROM outbox WHERE radio=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 101",
                                   (radio, out_before, out_before)).fetchall()

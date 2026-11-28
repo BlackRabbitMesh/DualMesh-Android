@@ -29,7 +29,25 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Test and assemble Android
-        run: gradle --no-daemon testDebugUnitTest assembleDebug
+        env:
+          DUALMESH_SIGNING_STORE: ${{ secrets.DUALMESH_SIGNING_STORE }}
+          DUALMESH_SIGNING_PASSWORD: ${{ secrets.DUALMESH_SIGNING_PASSWORD }}
+        run: |
+          gradle --no-daemon testDebugUnitTest assembleDebug
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/emulator.apk"
+          if [[ -n "$DUALMESH_SIGNING_STORE" && -n "$DUALMESH_SIGNING_PASSWORD" ]]; then
+            umask 077
+            export DUALMESH_STORE_PATH="$RUNNER_TEMP/dualmesh.p12"
+            trap 'rm -f "$DUALMESH_STORE_PATH"' EXIT
+            printf '%s' "$DUALMESH_SIGNING_STORE" | base64 --decode > "$DUALMESH_STORE_PATH"
+            gradle --no-daemon assembleRelease
+            cp app/build/outputs/apk/release/app-release.apk dist/DualMesh-HUB.apk
+            printf '%s\n' 'Signed with the repository release key.' > dist/signing.txt
+          else
+            cp "$RUNNER_TEMP/emulator.apk" dist/DualMesh-HUB.apk
+            printf '%s\n' 'Debug-signed because repository signing secrets are unavailable.' > dist/signing.txt
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -38,18 +56,49 @@ jobs:
           if-no-files-found: ignore
       - name: Verify and package APK
         run: |
-          mkdir dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DualMesh-HUB.apk | head -1
-          (cd dist && sha256sum DualMesh-HUB.apk > SHA256SUMS)
+          tar -czf dist/dualmesh-pi-update.tar.gz -C pi collector.py messaging.py monitoring.py dashboard.py live_map.py messages.html requirements.txt update.py DEPLOY.md
+          (cd dist && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: DualMesh-integration
           path: dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emulator-apk
+          path: ${{ runner.temp }}/emulator.apk
+  screenshots:
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator-apk
+          path: emulator-app
+      - name: Enable KVM for the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: python3 .github/capture_android.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DualMesh-screenshots
+          path: screenshots/
   publish:
     if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-connect-integration' && github.event_name != 'pull_request'
-    needs: verify
+    needs: [verify, screenshots]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -58,23 +107,31 @@ jobs:
         with:
           name: DualMesh-integration
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: DualMesh-screenshots
+          path: screenshots
       - name: Publish development release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          zip -q -r dist/DualMesh-screenshots.zip screenshots
           cd dist
+          sha256sum DualMesh-screenshots.zip >> SHA256SUMS
           sha256sum -c SHA256SUMS
           cat > release-notes.md <<NOTES
-          DualMesh HUB Build 3 brings the redesigned native Android interface to your existing Build 2 Raspberry Pi server. The APK is debug-signed. Physical radio and phone verification remains pending.
+          DualMesh HUB Build 4 extends the Android and Raspberry Pi monitoring tools. Install the Pi update for live statistics, radio configuration, node mapping, and bot activity.
+
+          $(cat signing.txt) Physical radio verification remains pending.
 
           [Installation, rollback, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md)
 
           [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES
-          if gh release view "dualmesh-hub-build-3" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if gh release view "dualmesh-hub-build-4" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             exit 0
           fi
-          gh release create "dualmesh-hub-build-3" \
-            DualMesh-HUB.apk SHA256SUMS \
+          gh release create "dualmesh-hub-build-4" \
+            DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DualMesh HUB Build 3" --notes-file release-notes.md
+            --title "DualMesh HUB Build 4" --notes-file release-notes.md

@@ -27,6 +27,10 @@ final class HubClient {
     }
 
     static JSONObject request(String origin, String path, String method, JSONObject body) throws Exception {
+        return request(origin,path,method,body,"");
+    }
+
+    static JSONObject request(String origin, String path, String method, JSONObject body,String token) throws Exception {
         HttpsURLConnection connection = (HttpsURLConnection) URI.create(origin + path).toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -34,6 +38,7 @@ final class HubClient {
             connection.setReadTimeout(5000);
             connection.setRequestMethod(method);
             connection.setRequestProperty("Accept", "application/json");
+            if (!token.isEmpty()) connection.setRequestProperty("Authorization","Bearer " + token);
             if (body != null) {
                 byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
                 connection.setDoOutput(true);

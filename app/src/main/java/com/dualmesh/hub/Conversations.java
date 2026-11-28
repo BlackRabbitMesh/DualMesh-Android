@@ -27,12 +27,23 @@ final class Conversations {
         for (JSONObject event : incoming) {
             JSONObject payload = new JSONObject(event.getString("payload"));
             String key = key(event, payload, contacts);
-            if (key != null) thread(key).messages.add(new Message(event.optLong("id"), time(event), payload.optString("text"), "", false));
+            if (key != null) {
+                Thread conversation = thread(key);
+                String body = payload.optString("text");
+                String sender = conversation.channel ? "" : conversation.title;
+                int separator = body.indexOf(": ");
+                if (conversation.channel && separator > 0 && separator <= 32 && !body.substring(0,separator).contains("\n")) {
+                    sender = body.substring(0,separator);
+                    body = body.substring(separator+2);
+                }
+                conversation.messages.add(new Message(event.optLong("id"), time(event), body, "", false,sender,""));
+            }
         }
         for (JSONObject event : outgoing) {
             String key = event.getString("kind") + ":" + event.getString("target");
             thread(key).messages.add(new Message(event.optLong("id"), Math.round(event.optDouble("created", 0) * 1000),
-                    event.optString("body"), event.optString("status"), true));
+                    event.optString("body"), event.optString("status"), true,"",
+                    event.isNull("bot_trigger") ? "" : event.optString("bot_trigger")));
         }
         for (JSONObject event : unread) {
             String key = key(event, new JSONObject(event.getString("payload")), contacts);
@@ -116,15 +127,17 @@ final class Conversations {
 
     static final class Message {
         final long id, time;
-        final String body, status;
+        final String body, status, sender, bot;
         final boolean outgoing;
 
-        Message(long id, long time, String body, String status, boolean outgoing) {
+        Message(long id, long time, String body, String status, boolean outgoing,String sender,String bot) {
             this.id = id;
             this.time = time;
             this.body = body;
             this.status = status;
             this.outgoing = outgoing;
+            this.sender = sender;
+            this.bot = bot;
         }
 
         String icon() {

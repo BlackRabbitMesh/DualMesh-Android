@@ -64,6 +64,9 @@ public class MainActivityUiTest {
             MainActivity activity = controller.get();
             View root = activity.findViewById(android.R.id.content);
             layout(root,320,568);
+            assertNotNull(withText(root,"Packets RX / TX"));
+            assertTrue(withDescription(root,"Chats").performClick());
+            layout(root,320,568);
             assertNotNull(withDescription(root,"1 unread"));
             assertTrue(withDescription(root,"Public, New field report").performClick());
             layout(root,320,568);
@@ -103,7 +106,7 @@ public class MainActivityUiTest {
         try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class,new Intent()).setup()) {
             View root = controller.get().findViewById(android.R.id.content);
             layout(root,400,780);
-            assertTrue(withDescription(root,"Contacts").performClick());
+            assertTrue(withDescription(root,"Nodes").performClick());
             assertNotNull(withText(root,"Ridge Relay"));
             assertNotNull(withText(root,"Repeater  ·  0123456789ab"));
             EditText search = withHint(root,"Search contacts");
@@ -131,7 +134,9 @@ public class MainActivityUiTest {
             AlertDialog layers = ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(layers.isShowing());
             layers.dismiss();
-            assertTrue(withDescription(root,"Settings").performClick());
+            assertTrue(withDescription(root,"More").performClick());
+            assertNotNull(withText(root,"Radio configuration"));
+            assertTrue(withDescription(root,"Settings, Appearance, Pi connection, notifications and GPS").performClick());
             assertNotNull(withText(root,"Background messaging"));
             assertNotNull(withText(root,"Light"));
             assertNotNull(withText(root,"Start GPS"));

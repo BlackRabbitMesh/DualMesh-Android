@@ -10,11 +10,12 @@ import time
 from meshcore import EventType, MeshCore
 
 from messaging import RADIOS, connect, enqueue, initialize
+from monitoring import save_node
 
 CHANNEL = EventType.CHANNEL_MSG_RECV
 DIRECT = EventType.CONTACT_MSG_RECV
 EVENTS = (EventType.SELF_INFO, EventType.RAW_DATA, EventType.LOG_DATA,
-          EventType.STATS_RADIO, EventType.STATS_PACKETS, EventType.RX_LOG_DATA,
+          EventType.STATS_CORE, EventType.STATS_RADIO, EventType.STATS_PACKETS, EventType.RX_LOG_DATA,
           EventType.ADVERTISEMENT, EventType.NEW_CONTACT, DIRECT, CHANNEL, EventType.ACK)
 
 
@@ -62,7 +63,11 @@ def run_bot(db, radio, payload, now):
     last = db.execute("SELECT sent FROM bot_last WHERE radio=?", (radio,)).fetchone()
     if last and now - last["sent"] < 30:
         return
-    enqueue(db, radio, "channel", str(channel), rule["reply"])
+    # Cap bursts per network in addition to the existing durable cooldown and deduplication.
+    if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= 8:
+        return
+    ident = enqueue(db, radio, "channel", str(channel), rule["reply"])
+    db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))
     db.execute("INSERT OR REPLACE INTO bot_last VALUES(?,?)", (radio, now))
 
 
@@ -80,6 +85,16 @@ def record(radio, event):
                               WHERE id=(SELECT id FROM outbox WHERE radio=? AND ack=?
                               AND status='awaiting ACK' AND deadline>=? ORDER BY id DESC LIMIT 1)""",
                            (radio, ack, now))
+        elif event.type == DIRECT:
+            prefix = payload.get("pubkey_prefix","")
+            if isinstance(prefix,str) and re.fullmatch("[0-9a-f]{12,64}",prefix):
+                keys = db.execute("SELECT key FROM contacts WHERE radio=? AND key LIKE ? LIMIT 2",(radio,prefix+"%")).fetchall()
+                if len(keys)==1:
+                    observation = {"observed_at":now,"observed_snr":payload.get("SNR",payload.get("snr"))}
+                    hops = payload.get("path_len")
+                    if type(hops) is int and (0 <= hops <= 63 or hops == 255):
+                        observation["observed_hops"] = 0 if hops == 255 else hops
+                    save_node(db,radio,keys[0]["key"],observation)
         elif event.type == CHANNEL:
             run_bot(db, radio, payload, now)
         elif event.type in (EventType.ADVERTISEMENT, EventType.NEW_CONTACT, EventType.RX_LOG_DATA) and isinstance(payload, dict):
@@ -150,6 +165,7 @@ async def monitor(radio, port, paths):
             if info.type != EventType.SELF_INFO:
                 raise RuntimeError("Companion handshake failed")
             next_contacts = next_stats = 0
+            next_slot = 0
             delay = 1
             consecutive_timeouts = 0
             while mc.is_connected:
@@ -160,8 +176,10 @@ async def monitor(radio, port, paths):
                     with connect() as db:
                         for key, contact in mc.contacts.items():
                             save_contact(db, radio, key, contact.get("adv_name"))
+                            save_node(db,radio,encode(key),contact)
                     next_contacts = now + 30
                 if now >= next_stats:
+                    await mc.commands.get_stats_core()
                     await mc.commands.get_stats_radio()
                     await mc.commands.get_stats_packets()
                     next_stats = now + 15
@@ -173,6 +191,10 @@ async def monitor(radio, port, paths):
                         raise ConnectionError("Companion stopped responding")
                     if incoming.type in (EventType.NO_MORE_MSGS, EventType.ERROR):
                         break
+                if next_slot < 8:
+                    await read_channel(mc,radio,next_slot)
+                    next_slot += 1
+                await configure(mc,radio)
                 job = claim(radio)
                 if job:
                     await dispatch(mc, radio, job)
@@ -190,11 +212,48 @@ async def monitor(radio, port, paths):
         delay = min(delay * 2, 30)
 
 
+async def read_channel(mc,radio,slot):
+    result = await mc.commands.get_channel(slot)
+    if result.type == EventType.CHANNEL_INFO and result.payload.get("channel_idx") == slot:
+        with connect() as db:
+            db.execute("INSERT OR REPLACE INTO radio_channels VALUES(?,?,?)",
+                       (radio,slot,result.payload.get("channel_name","")))
+
+
+async def configure(mc,radio):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("UPDATE radio_commands SET state='expired',payload='{}' WHERE state='queued' AND created<?",(time.time()-30,))
+        job = db.execute("SELECT * FROM radio_commands WHERE radio=? AND state='queued' ORDER BY id LIMIT 1",(radio,)).fetchone()
+        if not job:
+            return
+        db.execute("UPDATE radio_commands SET state='applying',payload='{}' WHERE id=?", (job["id"],))
+    try:
+        args = json.loads(job["payload"])
+        if job["action"] == "radio":
+            result = await mc.commands.set_radio(**args)
+        else:
+            result = await mc.commands.set_channel(args["slot"],args["name"],bytes.fromhex(args["secret"]) or None)
+        timeout = result.type == EventType.ERROR and isinstance(result.payload,dict) and result.payload.get("reason")=="timeout"
+        state = "applied" if result.type == EventType.OK else "unconfirmed" if timeout else "rejected"
+        if state == "applied":
+            if job["action"] == "radio":
+                await mc.commands.send_appstart()
+            else:
+                await read_channel(mc,radio,args["slot"])
+    except Exception:
+        state = "unconfirmed"
+    with connect() as db:
+        db.execute("UPDATE radio_commands SET state=? WHERE id=?", (state,job["id"]))
+
+
 def recover():
     with connect() as db:
         db.execute("UPDATE outbox SET status='unconfirmed' WHERE status='sending'")
         db.execute("UPDATE outbox SET status='ACK timed out' WHERE status='awaiting ACK' AND deadline<?", (time.time(),))
         db.execute("UPDATE radio_state SET online=0")
+        db.execute("UPDATE radio_commands SET state='unconfirmed',payload='{}' WHERE state='applying'")
+        db.execute("UPDATE radio_commands SET state='expired',payload='{}' WHERE state='queued'")
 
 
 async def main(paths):

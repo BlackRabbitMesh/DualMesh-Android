@@ -14,6 +14,7 @@ from meshcore.events import Event, EventType
 import collector
 import live_map
 import messaging
+import monitoring
 
 with tempfile.TemporaryDirectory() as startup:
     original = messaging.DB
@@ -131,6 +132,43 @@ class DualMeshTest(unittest.TestCase):
             collector.save_contact(db, "USA", key, "Updated")
         self.assertEqual(self.sync()["contacts"][0], dict(key=key, name="Updated", alias="Friend", hidden=1))
         self.assertEqual(self.sync("Philly")["contacts"][0]["alias"], "")
+
+    def test_monitor_reports_observed_statistics_and_hides_stale_samples(self):
+        collector.set_online("USA",True)
+        collector.record("USA", Event(EventType.SELF_INFO, {"name":"Field radio","radio_freq":910.525}))
+        collector.record("USA", Event(EventType.STATS_CORE, {"battery_mv":4100,"uptime_secs":180}))
+        radios = self.client.get("/api/monitor").json["radios"]
+        self.assertEqual(radios["USA"]["info"]["name"],"Field radio")
+        self.assertEqual(radios["USA"]["core"]["battery_mv"],4100)
+        self.assertNotIn("core",radios["Philly"])
+        collector.set_online("USA",False)
+        self.assertNotIn("core",self.client.get("/api/monitor").json["radios"]["USA"])
+
+    def test_radio_configuration_requires_token_and_confirmation_and_stays_scoped(self):
+        fields = dict(action="radio",freq=910.525,bw=125,sf=7,cr=5)
+        key = self.db.with_name("radio-admin.token")
+        key.write_text("x"*48)
+        collector.set_online("USA",True)
+        with patch.object(monitoring,"TOKEN_FILE",key):
+            view = "/api/radio/USA"
+            headers = {"Authorization":"Bearer "+"x"*48}
+            self.assertEqual(self.client.post(view,json=fields).status_code,403)
+            self.assertEqual(self.client.post(view,json=fields,headers=headers).status_code,400)
+            self.assertEqual(self.client.post(view,json={**fields,"confirm":True,"freq":875},headers=headers).status_code,400)
+            self.assertEqual(self.client.post(view,json={**fields,"confirm":True},headers=headers).status_code,202)
+        radio = SimpleNamespace(commands=SimpleNamespace(set_radio=AsyncMock(return_value=Event(EventType.OK,{})),send_appstart=AsyncMock()))
+        asyncio.run(collector.configure(radio,"Philly"))
+        radio.commands.set_radio.assert_not_awaited()
+        asyncio.run(collector.configure(radio,"USA"))
+        radio.commands.set_radio.assert_awaited_once_with(freq=910.525,bw=125,sf=7,cr=5)
+        self.assertEqual(self.client.get(view).json["commands"][0]["state"],"applied")
+
+    def test_bot_activity_is_scoped_and_labels_outbox(self):
+        self.client.post("/api/rules/USA",json={"rules":[{"enabled":True,"trigger":"!ping","reply":"pong"}]})
+        collector.record("USA",Event(EventType.CHANNEL_MSG_RECV,{"text":"Peer: !ping","channel_idx":0,"sender_timestamp":123}))
+        self.assertEqual(self.sync()["outgoing"][0]["bot_trigger"],"!ping")
+        self.assertEqual(self.client.get("/api/bot-activity/USA").json["totals"][0]["count"],1)
+        self.assertEqual(self.client.get("/api/bot-activity/Philly").json["recent"],[])
 
     def test_original_rules_writer_still_works_after_rollback(self):
         with messaging.connect() as db:

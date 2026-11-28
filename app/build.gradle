@@ -4,7 +4,22 @@ android { namespace 'com.dualmesh.hub'; compileSdk 35
      unitTests.includeAndroidResources = true
      unitTests.all { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2' }
  }
- defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 3; versionName '1.1' }
+ defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 4; versionName '1.2' }
+ def signingStore = System.getenv('DUALMESH_STORE_PATH')
+ def signingPassword = System.getenv('DUALMESH_SIGNING_PASSWORD')
+ if (signingStore && signingPassword) {
+     signingConfigs {
+         release {
+             storeFile file(signingStore)
+             storePassword signingPassword
+             keyAlias 'dualmesh'
+             keyPassword signingPassword
+             storeType 'PKCS12'
+         }
+     }
+     buildTypes.release.signingConfig signingConfigs.release
+ }
+
 }
 dependencies {
     testImplementation 'junit:junit:4.13.2'

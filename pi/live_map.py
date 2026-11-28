@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from pathlib import Path
 from flask import jsonify
@@ -25,7 +26,19 @@ def install_map(app):
                 ORDER BY timestamp DESC LIMIT 1
             """).fetchone()
 
+            rows = db.execute("""SELECT c.radio,c.key,c.name,c.alias,n.payload FROM node_observations n
+                JOIN contacts c USING(radio,key) WHERE c.hidden=0""").fetchall()
+            nodes = []
+            for row in rows:
+                observation = json.loads(row["payload"])
+                lat,lon = observation.get("adv_lat"),observation.get("adv_lon")
+                if lat is not None and lon is not None and (lat or lon) and -90<=lat<=90 and -180<=lon<=180:
+                    nodes.append(dict(radio=row["radio"], key=row["key"], name=row["alias"] or row["name"],
+                                      latitude=lat,longitude=lon,type=observation.get("type"),
+                                      last_advert=observation.get("last_advert")))
+
         return jsonify(
+            nodes=nodes,
             packets=[dict(p) for p in packets],
             gps=dict(gps) if gps else None
         )
@@ -78,18 +91,31 @@ Philly
 <script>
 const map=L.map('map').setView([39.74,-75.55],13);
 
-L.tileLayer(
+const lightTiles=L.tileLayer(
 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
 {maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}
 ).addTo(map);
 
+const darkTiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
+ {maxZoom:19,attribution:'&copy; OpenStreetMap contributors &copy; CARTO'});
+const nodes=L.layerGroup().addTo(map);
+let nodeQuery='', follow=false, traffic=true, pendingNode=null;
+function setMapDark(dark){ map.removeLayer(dark?lightTiles:darkTiles); (dark?darkTiles:lightTiles).addTo(map); }
+function findNodes(text){nodeQuery=text.trim().toLowerCase();refresh();}
+function followGPS(enabled){follow=enabled;if(enabled)centerGPS();}
+function showTraffic(enabled){traffic=enabled;refresh();}
+function fitMesh(){
+ const positions=[...nodes.getLayers(),...packets.getLayers(),...gpsLayer.getLayers()].filter(x=>x.getLatLng).map(x=>x.getLatLng());
+ if(positions.length)map.fitBounds(L.latLngBounds(positions),{padding:[32,34],maxZoom:16});
+}
+function locateNode(key,radio){pendingNode={key,radio};refresh();}
 const packets=L.layerGroup().addTo(map);
 const gpsLayer=L.layerGroup().addTo(map);
 let latestGPS=null;
 let centered=false;
 
 function centerGPS(){
- if(latestGPS){
+ if(latestGPS && Date.now()/1000-latestGPS.timestamp<30){
   map.setView(
    [latestGPS.latitude,latestGPS.longitude],16
   );
@@ -103,6 +129,7 @@ async function refresh(){
   const data=await response.json();
 
   packets.clearLayers();
+  nodes.clearLayers();
   gpsLayer.clearLayers();
 
   let usa=0,philly=0;
@@ -117,8 +144,10 @@ async function refresh(){
    if(p.radio==='Philly' &&
       !document.getElementById('philly').checked) continue;
 
+   if(!traffic)continue;
    const color=p.radio==='USA'?'#268cff':'#ff9d32';
 
+   if(!Number.isFinite(p.latitude)||!Number.isFinite(p.longitude))continue;
    const marker=L.circleMarker(
     [p.latitude,p.longitude],
     {radius:7,color:color,fillOpacity:0.7}
@@ -131,11 +160,25 @@ async function refresh(){
     p.node_name||p.packet_type,
     'RSSI: '+(p.rssi??'Unavailable'),
     'SNR: '+(p.snr??'Unavailable'),
-    'GPS accuracy: '+p.accuracy.toFixed(1)+' m',
-    'Path: '+(p.path||'Direct/empty')
+    'GPS accuracy: '+(Number.isFinite(p.accuracy)?p.accuracy.toFixed(1)+' m':'Unavailable'),
+    'Path: '+(p.path||'Unavailable')
    ].join('\\n');
 
    marker.bindPopup(popup);
+  }
+
+  for(const node of data.nodes||[]){
+   if(node.radio==='USA'&&!document.getElementById('usa').checked ||
+      node.radio==='Philly'&&!document.getElementById('philly').checked)continue;
+   if(nodeQuery && !((node.name||'')+' '+node.key).toLowerCase().includes(nodeQuery))continue;
+   const dot=L.circleMarker([node.latitude,node.longitude],{radius:9,color:node.radio==='USA'?'#268cff':'#ff9d32',fillOpacity:1}).addTo(nodes);
+   const label=document.createElement('span');label.textContent=node.name||node.key.slice(0,12);
+   dot.bindTooltip(label,{direction:'top'});
+   const info=document.createElement('div');info.style.whiteSpace='pre-line';
+   info.textContent=[label.textContent,node.radio,['Mesh node','Companion','Repeater','Room server','Sensor'][node.type]||'Mesh node',
+     'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\n');
+   dot.bindPopup(info);
+   if(pendingNode?.key===node.key && pendingNode.radio===node.radio){map.setView(dot.getLatLng(),16);dot.openPopup();pendingNode=null;}
   }
 
   if(data.gps){
@@ -151,7 +194,7 @@ async function refresh(){
     {radius:8,color:'#39dc91',fillOpacity:1}
    ).addTo(gpsLayer).bindPopup('Last phone GPS position');
 
-   if(!centered){
+   if((!centered || follow) && !pendingNode && Date.now()/1000-latestGPS.timestamp<30){
     centerGPS();
     centered=true;
    }
@@ -160,7 +203,7 @@ async function refresh(){
   document.getElementById('status').textContent=
    'USA: '+usa+' | Philly: '+philly+
    ' | Last GPS: '+(latestGPS?
-   new Date(latestGPS.timestamp*1000).toLocaleTimeString():
+   new Date(latestGPS.timestamp*1000).toLocaleTimeString()+(Date.now()/1000-latestGPS.timestamp>=30?' · Stale':''):
    'Unavailable');
 
  }catch(e){

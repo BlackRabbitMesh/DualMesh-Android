@@ -13,7 +13,7 @@ import subprocess
 import time
 
 BUNDLE = Path(__file__).resolve().parent
-FILES = ("collector.py", "messaging.py", "messages.html", "dashboard.py", "live_map.py", "radios.json")
+FILES = ("collector.py", "messaging.py", "monitoring.py", "messages.html", "dashboard.py", "live_map.py", "radios.json")
 UNITS = {"dualmesh.service": "collector.py", "dualmesh-dashboard.service": "dashboard.py"}
 
 
