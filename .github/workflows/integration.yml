@@ -42,3 +42,31 @@ jobs:
         with:
           name: DualMesh-integration
           path: dist/
+  publish:
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-connect-integration' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: DualMesh-integration
+          path: dist
+      - name: Publish development release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS
+          cat > release-notes.md <<NOTES
+          Development build for Android and the existing Raspberry Pi deployment. The APK is debug-signed. Physical radio and phone verification remains pending.
+
+          [Installation, rollback, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/pi/DEPLOY.md)
+
+          [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          NOTES
+          gh release create "dualmesh-connect-integration-$GITHUB_RUN_NUMBER" \
+            DualMesh-HUB.apk dualmesh-pi-update.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "DualMesh Connect Integration build $GITHUB_RUN_NUMBER" --notes-file release-notes.md
