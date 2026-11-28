@@ -30,14 +30,19 @@ jobs:
           gradle-version: '8.9'
       - name: Test and assemble Android
         run: gradle --no-daemon testDebugUnitTest assembleDebug
-      - name: Verify APK and package Pi update
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Android-test-results
+          path: app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+      - name: Verify and package APK
         run: |
           mkdir dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DualMesh-HUB.apk | head -1
-          tar -czf dist/dualmesh-pi-update.tar.gz -C pi collector.py messaging.py dashboard.py live_map.py messages.html requirements.txt update.py DEPLOY.md
-          (cd dist && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum DualMesh-HUB.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: DualMesh-integration
@@ -60,13 +65,16 @@ jobs:
           cd dist
           sha256sum -c SHA256SUMS
           cat > release-notes.md <<NOTES
-          Development build for Android and the existing Raspberry Pi deployment. The APK is debug-signed. Physical radio and phone verification remains pending.
+          DualMesh HUB Build 3 brings the redesigned native Android interface to your existing Build 2 Raspberry Pi server. The APK is debug-signed. Physical radio and phone verification remains pending.
 
-          [Installation, rollback, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/pi/DEPLOY.md)
+          [Installation, rollback, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md)
 
           [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES
-          gh release create "dualmesh-connect-integration-$GITHUB_RUN_NUMBER" \
-            DualMesh-HUB.apk dualmesh-pi-update.tar.gz SHA256SUMS \
+          if gh release view "dualmesh-hub-build-3" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            exit 0
+          fi
+          gh release create "dualmesh-hub-build-3" \
+            DualMesh-HUB.apk SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DualMesh Connect Integration build $GITHUB_RUN_NUMBER" --notes-file release-notes.md
+            --title "DualMesh HUB Build 3" --notes-file release-notes.md

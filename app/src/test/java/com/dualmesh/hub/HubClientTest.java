@@ -30,8 +30,8 @@ public class HubClientTest {
     @Test public void privateKeyPrefixRequiresUniqueMatch() throws Exception {
         String first = "123456" + "a".repeat(58);
         JSONArray contacts = new JSONArray().put(new JSONObject().put("key", first));
-        assertEquals(first, MainActivity.resolveKey(contacts, "123456"));
+        assertEquals(first, Conversations.resolveKey(contacts, "123456"));
         contacts.put(new JSONObject().put("key", "123456" + "b".repeat(58)));
-        assertEquals("123456", MainActivity.resolveKey(contacts, "123456"));
+        assertEquals("123456", Conversations.resolveKey(contacts, "123456"));
     }
 }

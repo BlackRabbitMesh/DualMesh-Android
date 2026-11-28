@@ -22,16 +22,21 @@ final class HubStore extends SQLiteOpenHelper {
     }
 
     private HubStore(Context context) {
-        super(context, "dualmesh-history.db", null, 1);
+        super(context, "dualmesh-history.db", null, 2);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE messages(scope TEXT, direction TEXT, id INTEGER, body TEXT, PRIMARY KEY(scope,direction,id))");
         db.execSQL("CREATE TABLE sync(scope TEXT PRIMARY KEY, cursor INTEGER, online INTEGER, checked INTEGER, contacts TEXT)");
+        createUnread(db);
+    }
+
+    private void createUnread(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE unread(scope TEXT, id INTEGER, PRIMARY KEY(scope,id))");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        throw new IllegalStateException("Missing DualMesh history migration");
+        if (oldVersion < 2) createUnread(db);
     }
 
     long cursor(String scope) {
@@ -60,6 +65,30 @@ final class HubStore extends SQLiteOpenHelper {
             while (rows.moveToNext()) messages.add(new JSONObject(rows.getString(0)));
         }
         return messages;
+    }
+
+    List<JSONObject> unread(String scope) throws JSONException {
+        List<JSONObject> messages = new ArrayList<>();
+        try (Cursor rows = getReadableDatabase().rawQuery(
+                "SELECT m.body FROM unread u JOIN messages m ON m.scope=u.scope AND m.id=u.id AND m.direction='in' WHERE u.scope=?",
+                new String[]{scope})) {
+            while (rows.moveToNext()) messages.add(new JSONObject(rows.getString(0)));
+        }
+        return messages;
+    }
+
+    void markRead(String scope, List<JSONObject> messages) {
+        if (messages.isEmpty()) return;
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
+        try {
+            for (JSONObject message : messages) {
+                db.delete("unread", "scope=? AND id=?", new String[]{scope, Long.toString(message.optLong("id"))});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
     }
 
     String pendingIds(String scope) throws JSONException {
@@ -100,7 +129,13 @@ final class HubStore extends SQLiteOpenHelper {
                 if (forward) next = Math.max(next, id);
                 if (!preview) {
                     boolean inserted = put(db, scope, "in", event, SQLiteDatabase.CONFLICT_IGNORE);
-                    if (forward && HubClient.shouldNotify(previous, id, inserted)) notices.add(event);
+                    if (forward && HubClient.shouldNotify(previous, id, inserted)) {
+                        ContentValues unread = new ContentValues();
+                        unread.put("scope", scope);
+                        unread.put("id", id);
+                        db.insertWithOnConflict("unread", null, unread, SQLiteDatabase.CONFLICT_IGNORE);
+                        notices.add(event);
+                    }
                 }
             }
             for (String array : new String[]{"outgoing", "pending"}) {
