@@ -14,6 +14,13 @@ public class HubClientTest {
         assertThrows(IllegalArgumentException.class, () -> HubClient.origin("https://user@pi"));
     }
 
+    @Test public void syncNotifiesOnlyForNewMessagesAfterFirstSync() {
+        assertFalse(HubClient.shouldNotify(-1, 100, true));
+        assertFalse(HubClient.shouldNotify(100, 100, true));
+        assertFalse(HubClient.shouldNotify(100, 101, false));
+        assertTrue(HubClient.shouldNotify(100, 101, true));
+    }
+
     @Test public void staleFixDoesNotBlockFreshFix() {
         assertTrue(HubClient.staleFix(1_000, 60_000));
         assertFalse(HubClient.staleFix(59_000, 60_000));

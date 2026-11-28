@@ -95,10 +95,15 @@ def stop():
 
 def start():
     command("systemctl", "start", "dualmesh.service", "dualmesh-dashboard.service")
-    for _ in range(12):
+    previous = None
+    stable = 0
+    for _ in range(20):
         time.sleep(1)
-        if all(command("systemctl", "show", "--property=SubState", "--value", unit) == "running" for unit in UNITS):
+        processes = tuple(command("systemctl", "show", "--property=MainPID", "--value", unit) for unit in UNITS)
+        stable = stable + 1 if processes == previous and all(pid.isdigit() and int(pid) > 0 for pid in processes) else 0
+        if stable >= 5:
             return
+        previous = processes
     raise RuntimeError("DualMesh services did not start. Check systemctl status and journalctl.")
 
 

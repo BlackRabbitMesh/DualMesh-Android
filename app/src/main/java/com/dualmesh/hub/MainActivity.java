@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.webkit.WebView;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -121,6 +122,10 @@ public final class MainActivity extends Activity {
         setContentView(root);
         show(screen);
         startMesh();
+        if (prefs.getBoolean("mesh_enabled", true) && !prefs.getBoolean("asked_notifications", false)) {
+            prefs.edit().putBoolean("asked_notifications", true).apply();
+            askNotifications();
+        }
     }
 
     @Override protected void onStart() {
@@ -233,7 +238,14 @@ public final class MainActivity extends Activity {
             web = new WebView(this);
             web.getSettings().setJavaScriptEnabled(true);
             web.getSettings().setDomStorageEnabled(true);
-            web.setWebViewClient(new WebViewClient());
+            web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (!request.isForMainFrame()) return false;
+                    android.net.Uri url = request.getUrl();
+                    android.net.Uri pi = android.net.Uri.parse(origin());
+                    return !"https".equals(url.getScheme()) || !pi.getAuthority().equalsIgnoreCase(url.getAuthority());
+                }
+            });
             panel.addView(web, new LinearLayout.LayoutParams(-1, -1));
         }
         web.loadUrl(origin() + path);
@@ -250,8 +262,9 @@ public final class MainActivity extends Activity {
         content.addView(background);
         content.addView(button("Save connection", () -> {
             try {
-                prefs.edit().putString("url", HubClient.origin(endpoint.getText().toString()))
-                        .putBoolean("mesh_enabled", background.isChecked()).apply();
+                String updated = HubClient.origin(endpoint.getText().toString());
+                if (!updated.equals(origin())) stopService(new Intent(this, TrackingService.class));
+                prefs.edit().putString("url", updated).putBoolean("mesh_enabled", background.isChecked()).apply();
                 if (background.isChecked()) {
                     askNotifications();
                     startMesh();
@@ -456,6 +469,24 @@ public final class MainActivity extends Activity {
             labels.add(contactName(contact));
             keys.add(contact.optString("key"));
         }
+        try {
+            for (JSONObject event : store.messages(scope(), "in", 0, historyLimit)) {
+                if (!event.optString("event_type").startsWith("contact")) continue;
+                JSONObject payload = new JSONObject(event.getString("payload"));
+                String key = resolveKey(contacts, payload.optString("public_key", payload.optString("pubkey_prefix")));
+                boolean hidden = false;
+                for (int i = 0; i < contacts.length(); i++) {
+                    JSONObject contact = contacts.optJSONObject(i);
+                    if (key.equals(contact.optString("key")) && contact.optInt("hidden") != 0) hidden = true;
+                }
+                if (!key.isEmpty() && !keys.contains(key) && !hidden) {
+                    keys.add(key);
+                    labels.add(lookupName(contacts, key) + (key.length() < 64 ? " · Unresolved" : ""));
+                }
+            }
+        } catch (JSONException error) {
+            android.util.Log.w("DualMesh", "Could not list private conversations", error);
+        }
         new AlertDialog.Builder(this).setTitle("Conversation · " + radio)
                 .setItems(labels.toArray(new String[0]), (dialog, index) -> select(index < 8 ? "channel" : "direct", keys.get(index)))
                 .setNeutralButton("Enter public key", (dialog, which) -> manualKey()).show();
@@ -493,6 +524,10 @@ public final class MainActivity extends Activity {
     }
 
     private void compose() {
+        if (kind.equals("direct") && target.length() != 64) {
+            toast("A full public key is required to reply. Open Contacts or enter the key manually.");
+            return;
+        }
         String endpoint = origin(), network = radio, type = kind, destination = target;
         LinearLayout fields = dialogFields();
         EditText body = field("Message", "");

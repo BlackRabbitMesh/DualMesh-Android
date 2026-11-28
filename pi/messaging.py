@@ -11,6 +11,9 @@ def initialize():
         BEGIN IMMEDIATE;
         CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY, radio TEXT, kind TEXT, target TEXT, body TEXT, status TEXT DEFAULT 'queued', detail TEXT DEFAULT '', created REAL);
         CREATE TABLE IF NOT EXISTS bot_rules(radio TEXT, trigger TEXT, reply TEXT, enabled INTEGER, PRIMARY KEY(radio,trigger));
+        CREATE TABLE IF NOT EXISTS bot_channels(radio TEXT, trigger TEXT, channel INTEGER, PRIMARY KEY(radio,trigger));
+        CREATE TRIGGER IF NOT EXISTS clear_bot_channel AFTER DELETE ON bot_rules
+            BEGIN DELETE FROM bot_channels WHERE radio=OLD.radio AND trigger=OLD.trigger; END;
         CREATE TABLE IF NOT EXISTS rule_migrated(radio TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS bots(radio TEXT PRIMARY KEY, enabled INTEGER DEFAULT 0, trigger TEXT, reply TEXT);
         CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,timestamp TEXT,radio TEXT,event_type TEXT,payload TEXT);
@@ -21,14 +24,10 @@ def initialize():
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
         """)
-        for table, fields in {
-            "outbox": {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL"},
-            "bot_rules": {"channel": "INTEGER"},
-        }.items():
-            columns = {row["name"] for row in db.execute(f"PRAGMA table_info({table})")}
-            for name, kind in fields.items():
-                if name not in columns:
-                    db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
+        for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL"}.items():
+            if name not in columns:
+                db.execute(f"ALTER TABLE outbox ADD COLUMN {name} {kind}")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS retry_key ON outbox(radio,request_id)")
         for radio in RADIOS:
             if db.execute("INSERT OR IGNORE INTO rule_migrated VALUES(?)",(radio,)).rowcount:
@@ -54,6 +53,10 @@ def request_object():
 def enqueue(db,radio,kind,target,body):
     return db.execute('INSERT INTO outbox(radio,kind,target,body,created) VALUES(?,?,?,?,?)',(radio,kind,target,body,time.time())).lastrowid
 
+OUTBOX_FIELDS = ("id,kind,target,body,CASE WHEN status='awaiting ACK' AND deadline<CAST(strftime('%s','now') AS INTEGER) "
+                 "THEN 'ACK timed out' ELSE status END AS status,detail,created")
+RULES_QUERY = """SELECT r.radio,r.trigger,r.reply,r.enabled,c.channel FROM bot_rules r
+    LEFT JOIN bot_channels c USING(radio,trigger) WHERE r.radio=? ORDER BY r.trigger"""
 MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "channel_msg_recv")
 
 
@@ -86,10 +89,10 @@ def install(app):
                                     (radio, *MESSAGE_TYPES)).fetchall()
             contacts = [dict(row) for row in db.execute("SELECT key,name,alias,hidden FROM contacts WHERE radio=? ORDER BY name,key", (radio,))]
             state = db.execute("SELECT online,updated FROM radio_state WHERE radio=?", (radio,)).fetchone()
-            outgoing = db.execute("SELECT id,kind,target,body,status,detail,created FROM outbox WHERE radio=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 101",
+            outgoing = db.execute(f"SELECT {OUTBOX_FIELDS} FROM outbox WHERE radio=? AND (? IS NULL OR id<?) ORDER BY id DESC LIMIT 101",
                                   (radio, out_before, out_before)).fetchall()
             pending = db.execute(
-                "SELECT id,kind,target,body,status,detail,created FROM outbox WHERE radio=? AND id IN (" +
+                f"SELECT {OUTBOX_FIELDS} FROM outbox WHERE radio=? AND id IN (" +
                 ",".join("?" for _ in watched) + ")", (radio,*watched)).fetchall() if watched else []
         return jsonify(events=[dict(row) for row in events[:100]], more=len(events)>100,
                        outgoing=[dict(row) for row in outgoing[:100]], more_outgoing=len(outgoing)>100,
@@ -118,7 +121,7 @@ def install(app):
             events=[dict(r) for r in db.execute("SELECT * FROM events WHERE radio=? AND event_type IN ('contact_message','channel_message','contact_msg_recv','channel_msg_recv','new_contact','advertisement') ORDER BY id DESC LIMIT 200",(radio,))]
             outgoing=[dict(r) for r in db.execute('SELECT * FROM outbox WHERE radio=? ORDER BY id DESC LIMIT 100',(radio,))]
             bot=db.execute('SELECT * FROM bots WHERE radio=?',(radio,)).fetchone()
-            rules=[dict(r) for r in db.execute("SELECT * FROM bot_rules WHERE radio=? ORDER BY trigger",(radio,))]
+            rules=[dict(r) for r in db.execute(RULES_QUERY,(radio,))]
             names={}
             for row in db.execute("SELECT payload FROM events WHERE radio=? AND event_type='rx_log_data' AND payload LIKE '%adv_name%' ORDER BY id DESC LIMIT 2000",(radio,)):
                 x=json.loads(row['payload'])
@@ -156,6 +159,7 @@ def install(app):
             old = db.execute('SELECT trigger FROM bots WHERE radio=?',(radio,)).fetchone()
             if old and old['trigger'] != trigger:
                 db.execute('DELETE FROM bot_rules WHERE radio=? AND trigger=?',(radio,old['trigger']))
+            db.execute('DELETE FROM bot_channels WHERE radio=? AND trigger=?',(radio,trigger))
             db.execute('INSERT OR REPLACE INTO bots VALUES(?,?,?,?)',(radio,enabled,trigger,reply))
             db.execute('INSERT OR REPLACE INTO bot_rules(radio,trigger,reply,enabled) VALUES(?,?,?,?)',(radio,trigger,reply,enabled))
         return jsonify(ok=True)
@@ -165,7 +169,7 @@ def install(app):
         if radio not in RADIOS:
             return jsonify(error='Invalid radio'),400
         with connect() as db:
-            rows = db.execute('SELECT * FROM bot_rules WHERE radio=? ORDER BY trigger',(radio,))
+            rows = db.execute(RULES_QUERY,(radio,))
             return jsonify(rules=[dict(row) for row in rows])
 
     @app.post('/api/rules/<radio>')
@@ -182,5 +186,8 @@ def install(app):
                 return jsonify(error='Invalid channel'),400
             seen.add(t); clean.append((radio,t,p,int(r.get('enabled') is True),channel))
         with connect() as db:
-            db.execute('DELETE FROM bot_rules WHERE radio=?',(radio,)); db.executemany('INSERT INTO bot_rules(radio,trigger,reply,enabled,channel) VALUES(?,?,?,?,?)',clean)
+            db.execute('DELETE FROM bot_rules WHERE radio=?',(radio,))
+            db.executemany('INSERT INTO bot_rules VALUES(?,?,?,?)', [row[:4] for row in clean])
+            db.executemany('INSERT INTO bot_channels VALUES(?,?,?)',
+                           [(net,trigger,channel) for net,trigger,_,_,channel in clean if channel is not None])
         return jsonify(ok=True)

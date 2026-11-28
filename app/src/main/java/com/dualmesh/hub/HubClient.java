@@ -69,6 +69,10 @@ final class HubClient {
         }
     }
 
+    static boolean shouldNotify(long cursor, long messageId, boolean inserted) {
+        return cursor >= 0 && inserted && messageId > cursor;
+    }
+
     static boolean staleFix(long timestamp, long now) {
         return timestamp < now - 29_000 || timestamp > now + 29_000;
     }

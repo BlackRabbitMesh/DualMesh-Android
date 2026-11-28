@@ -55,7 +55,7 @@ final class HubStore extends SQLiteOpenHelper {
     List<JSONObject> messages(String scope, String direction, long before, int limit) throws JSONException {
         List<JSONObject> messages = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
-        try (Cursor rows = db.rawQuery("SELECT body FROM messages WHERE scope=? AND direction=? AND (?=0 OR id<?) ORDER BY id DESC LIMIT ?",
+        try (Cursor rows = db.rawQuery("SELECT body FROM messages WHERE scope=? AND direction=? AND (CAST(? AS INTEGER)=0 OR id<?) ORDER BY id DESC LIMIT ?",
                 new String[]{scope, direction, Long.toString(before), Long.toString(before), Integer.toString(limit)})) {
             while (rows.moveToNext()) messages.add(new JSONObject(rows.getString(0)));
         }
@@ -98,8 +98,9 @@ final class HubStore extends SQLiteOpenHelper {
                 JSONObject event = events.getJSONObject(i);
                 long id = event.getLong("id");
                 if (forward) next = Math.max(next, id);
-                if (!preview && put(db, scope, "in", event, SQLiteDatabase.CONFLICT_IGNORE) && forward && previous >= 0 && id > previous) {
-                    notices.add(event);
+                if (!preview) {
+                    boolean inserted = put(db, scope, "in", event, SQLiteDatabase.CONFLICT_IGNORE);
+                    if (forward && HubClient.shouldNotify(previous, id, inserted)) notices.add(event);
                 }
             }
             for (String array : new String[]{"outgoing", "pending"}) {

@@ -5,7 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from types import SimpleNamespace
 
 from flask import Flask
@@ -93,6 +93,19 @@ class DualMeshTest(unittest.TestCase):
         collector.recover()
         self.assertEqual([row["status"] for row in self.sync()["outgoing"][:2]], ["unconfirmed","ACK timed out"])
 
+    def test_serial_worker_retries_only_its_usb_assignment(self):
+        async def scenario():
+            mock = AsyncMock(side_effect=[OSError("unplugged"), asyncio.CancelledError()])
+            with patch.object(collector.MeshCore, "create_serial", mock), patch.object(collector.asyncio, "sleep", AsyncMock()):
+                with self.assertRaises(asyncio.CancelledError):
+                    await collector.monitor("USA", "/dev/serial/by-id/usa",
+                                            {"USA":"/dev/serial/by-id/usa","Philly":"/dev/serial/by-id/philly"})
+            self.assertEqual(mock.await_count, 2)
+            for call in mock.await_args_list:
+                self.assertEqual(call.args, ("/dev/serial/by-id/usa", 115200))
+            self.assertFalse(self.sync()["online"])
+        asyncio.run(scenario())
+
     def test_channel_bots_and_contacts(self):
         result = self.client.post("/api/rules/USA", json={"rules":[{"enabled":True,"trigger":"!ping","reply":"pong","channel":2}]})
         self.assertEqual(result.status_code, 200)
@@ -118,6 +131,11 @@ class DualMeshTest(unittest.TestCase):
             collector.save_contact(db, "USA", key, "Updated")
         self.assertEqual(self.sync()["contacts"][0], dict(key=key, name="Updated", alias="Friend", hidden=1))
         self.assertEqual(self.sync("Philly")["contacts"][0]["alias"], "")
+
+    def test_original_rules_writer_still_works_after_rollback(self):
+        with messaging.connect() as db:
+            db.execute("INSERT INTO bot_rules VALUES('USA','!old','reply',1)")
+        self.assertEqual(self.client.get("/api/rules/USA").json["rules"][0]["trigger"], "!old")
 
     def test_live_map_gps_and_history_paging(self):
         with messaging.connect() as db:

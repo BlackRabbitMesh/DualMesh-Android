@@ -51,8 +51,8 @@ def run_bot(db, radio, payload, now):
     channel = payload.get("channel_idx")
     if type(channel) is not int or not 0 <= channel <= 7:
         return
-    rule = db.execute("""SELECT reply FROM bot_rules WHERE radio=? AND trigger=? AND enabled=1
-                         AND (channel IS NULL OR channel=?)""", (radio, command, channel)).fetchone()
+    rule = db.execute("""SELECT reply FROM bot_rules LEFT JOIN bot_channels USING(radio,trigger)
+                         WHERE radio=? AND trigger=? AND enabled=1 AND (channel IS NULL OR channel=?)""", (radio, command, channel)).fetchone()
     if not rule:
         return
     db.execute("DELETE FROM bot_seen WHERE seen<?", (now - 86400,))
@@ -129,13 +129,13 @@ async def dispatch(mc, radio, job):
                    (state,detail,ack,deadline,job["id"]))
 
 
-async def monitor(radio, port):
+async def monitor(radio, port, paths):
     delay = 1
     while True:
         mc = None
         try:
             if any(other != port and Path(other).resolve() == Path(port).resolve()
-                   for other in PORTS.values()):
+                   for other in paths.values()):
                 raise ValueError("Conflicting USB device assignment")
             mc = await MeshCore.create_serial(port, 115200)
             if not mc:
@@ -151,6 +151,7 @@ async def monitor(radio, port):
                 raise RuntimeError("Companion handshake failed")
             next_contacts = next_stats = 0
             delay = 1
+            consecutive_timeouts = 0
             while mc.is_connected:
                 set_online(radio, True)
                 now = time.monotonic()
@@ -166,6 +167,10 @@ async def monitor(radio, port):
                     next_stats = now + 15
                 for _ in range(10):
                     incoming = await mc.commands.get_msg()
+                    timeout = incoming.type == EventType.ERROR and isinstance(incoming.payload, dict) and incoming.payload.get("reason") == "timeout"
+                    consecutive_timeouts = consecutive_timeouts + 1 if timeout else 0
+                    if consecutive_timeouts >= 3:
+                        raise ConnectionError("Companion stopped responding")
                     if incoming.type in (EventType.NO_MORE_MSGS, EventType.ERROR):
                         break
                 job = claim(radio)
@@ -195,9 +200,8 @@ def recover():
 async def main(paths):
     initialize()
     recover()
-    await asyncio.gather(*(monitor(radio, port) for radio, port in paths.items()))
+    await asyncio.gather(*(monitor(radio, port, paths) for radio, port in paths.items()))
 
 
 if __name__ == "__main__":
-    PORTS = radio_paths()
-    asyncio.run(main(PORTS))
+    asyncio.run(main(radio_paths()))
