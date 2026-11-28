@@ -10,7 +10,7 @@ import time
 from meshcore import EventType, MeshCore
 
 from messaging import RADIOS, connect, enqueue, initialize
-from monitoring import save_node
+from monitoring import decode_secret, save_node
 
 CHANNEL = EventType.CHANNEL_MSG_RECV
 DIRECT = EventType.CONTACT_MSG_RECV
@@ -233,7 +233,7 @@ async def configure(mc,radio):
         if job["action"] == "radio":
             result = await mc.commands.set_radio(**args)
         else:
-            result = await mc.commands.set_channel(args["slot"],args["name"],bytes.fromhex(args["secret"]) or None)
+            result = await mc.commands.set_channel(args["slot"],args["name"],decode_secret(args))
         timeout = result.type == EventType.ERROR and isinstance(result.payload,dict) and result.payload.get("reason")=="timeout"
         state = "applied" if result.type == EventType.OK else "unconfirmed" if timeout else "rejected"
         if state == "applied":

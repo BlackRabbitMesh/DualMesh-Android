@@ -78,7 +78,8 @@ public final class MainActivity extends Activity {
     private int chatRevision;
     private String displayedMessages;
     private Conversations catalog;
-    private JSONObject telemetry = new JSONObject();
+    private JSONObject telemetry = new JSONObject(), phoneFix;
+    private String telemetryOrigin = "";
     private boolean combined, followMap, darkMap, showTraffic = true;
     private String mapNode = "", mapSearch = "", nodeRole = "All types", nodeSort = "Name";
     private LinearLayout homeContent;
@@ -812,6 +813,11 @@ public final class MainActivity extends Activity {
             if (nodeSort.equals("Last heard")) {
                 int newest = Long.compare(lastHeard(b),lastHeard(a));
                 if (newest != 0) return newest;
+            } else if (nodeSort.equals("Distance")) {
+                double da=distanceKm(a),db=distanceKm(b);
+                int nearest=Double.compare(Double.isNaN(da)?Double.POSITIVE_INFINITY:da,
+                        Double.isNaN(db)?Double.POSITIVE_INFINITY:db);
+                if (nearest!=0) return nearest;
             }
             return Conversations.contactName(a).compareToIgnoreCase(Conversations.contactName(b));
         });
@@ -865,7 +871,13 @@ public final class MainActivity extends Activity {
 
     private void loadNodeTypes() {
         String endpoint = origin(), network = radio, key = scope();
-        submit(() -> HubClient.request(endpoint,"/api/messages/" + network,"GET",null), response -> {
+        submit(() -> {
+            JSONObject response=HubClient.request(endpoint,"/api/messages/" + network,"GET",null);
+            try { response.put("phone_fix",HubClient.request(endpoint,"/api/map","GET",null).optJSONObject("gps")); }
+            catch (Exception missing) { /* Position is optional. */ }
+            return response;
+        }, response -> {
+            if (scope().equals(key)) phoneFix=response.optJSONObject("phone_fix");
             JSONArray events = response.optJSONArray("events");
             if (events == null) return;
             SharedPreferences.Editor edit = prefs.edit();
@@ -898,6 +910,7 @@ public final class MainActivity extends Activity {
         if (hasNodeLocation(contact)) form.addView(ui.pill("Show on map",false,() -> {
             detailDialog[0].dismiss();
             mapNode = key;
+            followMap = false;
             if (radio.equals("USA")) mapUsa = true; else mapPhilly = true;
             selectTab(Tab.MAP);
         }),margins(-2,-2,0,0,0,8));
@@ -1047,6 +1060,7 @@ public final class MainActivity extends Activity {
             try {
                 String endpoint = HubClient.origin(address.getText().toString());
                 if (!endpoint.equals(origin())) {
+                    phoneFix = null;
                     stopService(new Intent(this,TrackingService.class));
                     prefs.edit().putString("url",endpoint).apply();
                     historyLimit = 100;
@@ -1218,6 +1232,7 @@ public final class MainActivity extends Activity {
             loadingHome = false;
             if (!origin().equals(endpoint) || homeContent == null) return;
             telemetry = data;
+            telemetryOrigin = endpoint;
             paintHome();
         }, () -> { loadingHome = false; if (homeContent != null) paintHome(); },false);
     }
@@ -1228,13 +1243,14 @@ public final class MainActivity extends Activity {
     private void paintHome() {
         if (homeContent == null) return;
         homeContent.removeAllViews();
+        if (!origin().equals(telemetryOrigin)) telemetry = new JSONObject();
         section(homeContent,"Radios");
         for (String network : HubClient.NETWORKS) {
             JSONObject data = object(telemetry,network);
             JSONObject identity = object(data,"info"), core = object(data,"core"),
                     signal = object(data,"signal"), packets = object(data,"packets");
             LinearLayout radioCard = card(homeContent);
-            boolean online = store.online(origin()+"|"+network);
+            boolean online = data.has("online") ? data.optBoolean("online") : store.online(origin()+"|"+network);
             String name = identity.optString("name","");
             LinearLayout header = ui.row();
             TextView main = ui.strong(name.isEmpty() ? network : name,17);
@@ -1362,8 +1378,8 @@ public final class MainActivity extends Activity {
         android.widget.ArrayAdapter<String> roleAdapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,roles);
         role.setAdapter(roleAdapter);
         role.setSelection(Math.max(0,java.util.Arrays.asList(roles).indexOf(nodeRole)));
-        sort.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Name","Last heard"}));
-        sort.setSelection(nodeSort.equals("Name")?0:1);
+        sort.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Name","Last heard","Distance"}));
+        sort.setSelection(nodeSort.equals("Name")?0:nodeSort.equals("Last heard")?1:2);
         fields.addView(ui.label("Node type",13,ui.muted)); fields.addView(role,lp(-1,48));
         fields.addView(ui.label("Sort",13,ui.muted)); fields.addView(sort,lp(-1,48));
         new AlertDialog.Builder(this).setTitle("Filter nodes").setView(fields).setNegativeButton("Cancel",null)
@@ -1386,7 +1402,17 @@ public final class MainActivity extends Activity {
                 DateFormat.getDateTimeInstance().format(new Date(lastHeard(node)*1000)))
                 +"\nObserved hops: "+value(node,"observed_hops","")
                 +"  ·  SNR: "+value(node,"observed_snr"," dB")
+                +"\nDistance from phone: "+(Double.isFinite(distanceKm(node))?String.format(Locale.US,"%.2f km",distanceKm(node)):"Unavailable")
                 +"\nAdvertised position: "+(hasNodeLocation(node)?String.format(Locale.US,"%.5f, %.5f",node.optDouble("adv_lat"),node.optDouble("adv_lon")):"Unavailable");
+    }
+
+    private double distanceKm(JSONObject node) {
+        if (!hasNodeLocation(node)||phoneFix==null||HubClient.staleFix(Math.round(phoneFix.optDouble("timestamp",0)*1000),System.currentTimeMillis()))
+            return Double.NaN;
+        double lat=Math.toRadians(phoneFix.optDouble("latitude")), target=Math.toRadians(node.optDouble("adv_lat"));
+        double dlat=(target-lat)/2, dlon=Math.toRadians(node.optDouble("adv_lon")-phoneFix.optDouble("longitude"))/2;
+        double a=Math.pow(Math.sin(dlat),2)+Math.cos(lat)*Math.cos(target)*Math.pow(Math.sin(dlon),2);
+        return 6371.0088*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,a))));
     }
 
     private void mapNodeSearch() {

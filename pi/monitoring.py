@@ -1,5 +1,6 @@
 """Build 4 monitoring and serial command queue. Existing API contracts are additive."""
 from datetime import datetime, timezone
+import hashlib
 import hmac
 import json
 import math
@@ -8,6 +9,8 @@ import re
 import time
 
 from flask import jsonify, request
+from Crypto.Cipher import AES
+from Crypto.Random import get_random_bytes
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS node_observations(radio TEXT, key TEXT, payload TEXT, PRIMARY KEY(radio,key));
@@ -59,13 +62,38 @@ def parse_command(body):
     raise ValueError("Unsupported radio command")
 
 
-def authorize():
+def admin_token():
     try:
         token = TOKEN_FILE.read_text().strip()
     except OSError:
-        return False
+        return ""
+    return token if len(token) >= 32 else ""
+
+
+def authorize(token):
     value = request.headers.get("Authorization","")
-    return len(token) >= 32 and hmac.compare_digest(value.encode(), ("Bearer " + token).encode())
+    return bool(token) and hmac.compare_digest(value.encode(), ("Bearer " + token).encode())
+
+
+def secret_cipher(token,nonce):
+    if not token:
+        raise ValueError("Radio admin token is unavailable")
+    key = hashlib.sha256(b"dualmesh-channel-secret-v1:" + token.encode()).digest()
+    return AES.new(key,AES.MODE_GCM,nonce=nonce)
+
+
+def seal_secret(secret,token):
+    nonce = get_random_bytes(12)
+    encrypted,tag = secret_cipher(token,nonce).encrypt_and_digest(bytes.fromhex(secret))
+    return (nonce+tag+encrypted).hex()
+
+
+def decode_secret(payload):
+    encoded = payload.get("sealed_secret")
+    if not encoded:
+        return None
+    value = bytes.fromhex(encoded)
+    return secret_cipher(admin_token(),value[:12]).decrypt_and_verify(value[28:],value[12:28])
 
 
 def install(app, connect, radios):
@@ -109,11 +137,15 @@ def install(app, connect, radios):
     def configure(radio):
         if radio not in radios:
             return jsonify(error="Invalid network"),400
-        if not authorize():
+        token = admin_token()
+        if not authorize(token):
             return jsonify(error="Radio admin token missing or invalid"),403
         try:
             body = request.get_json(silent=True)
             action, payload = parse_command(body if isinstance(body,dict) else {})
+            secret = payload.pop("secret","")
+            if secret:
+                payload["sealed_secret"] = seal_secret(secret,token)
         except (ValueError,UnicodeError) as error:
             return jsonify(error=str(error)),400
         with connect() as db:

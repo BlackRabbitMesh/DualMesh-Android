@@ -99,7 +99,7 @@ const lightTiles=L.tileLayer(
 const darkTiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
  {maxZoom:19,attribution:'&copy; OpenStreetMap contributors &copy; CARTO'});
 const nodes=L.layerGroup().addTo(map);
-let nodeQuery='', follow=false, traffic=true, pendingNode=null;
+let nodeQuery='', follow=false, traffic=true, pendingNode=null, activeNode=null, activePacket=null;
 function setMapDark(dark){ map.removeLayer(dark?lightTiles:darkTiles); (dark?darkTiles:lightTiles).addTo(map); }
 function findNodes(text){nodeQuery=text.trim().toLowerCase();refresh();}
 function followGPS(enabled){follow=enabled;if(enabled)centerGPS();}
@@ -109,6 +109,7 @@ function fitMesh(){
  if(positions.length)map.fitBounds(L.latLngBounds(positions),{padding:[32,34],maxZoom:16});
 }
 function locateNode(key,radio){pendingNode={key,radio};refresh();}
+map.on('click',()=>{activeNode=null;activePacket=null;});
 const packets=L.layerGroup().addTo(map);
 const gpsLayer=L.layerGroup().addTo(map);
 let latestGPS=null;
@@ -165,6 +166,8 @@ async function refresh(){
    ].join('\\n');
 
    marker.bindPopup(popup);
+   marker.on('click',()=>{activeNode=null;activePacket=p.packet_id;});
+   if(activePacket===p.packet_id)marker.openPopup();
   }
 
   for(const node of data.nodes||[]){
@@ -176,23 +179,28 @@ async function refresh(){
    dot.bindTooltip(label,{direction:'top'});
    const info=document.createElement('div');info.style.whiteSpace='pre-line';
    info.textContent=[label.textContent,node.radio,['Mesh node','Companion','Repeater','Room server','Sensor'][node.type]||'Mesh node',
-     'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\n');
+     'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\\n');
    dot.bindPopup(info);
-   if(pendingNode?.key===node.key && pendingNode.radio===node.radio){map.setView(dot.getLatLng(),16);dot.openPopup();pendingNode=null;}
+   const id=node.radio+':'+node.key;
+   dot.on('click',()=>{activeNode=id;activePacket=null;});
+   if(pendingNode?.key===node.key && pendingNode.radio===node.radio){map.setView(dot.getLatLng(),16);activeNode=id;activePacket=null;pendingNode=null;}
+   if(activeNode===id)dot.openPopup();
   }
 
   if(data.gps){
    latestGPS=data.gps;
+   const gpsFresh=Date.now()/1000-latestGPS.timestamp<30;
+   const gpsColor=gpsFresh?'#39dc91':'#ff9d32';
 
    L.circle(
     [latestGPS.latitude,latestGPS.longitude],
-    {radius:latestGPS.accuracy,color:'#39dc91'}
+    {radius:latestGPS.accuracy,color:gpsColor}
    ).addTo(gpsLayer);
 
    L.circleMarker(
     [latestGPS.latitude,latestGPS.longitude],
-    {radius:8,color:'#39dc91',fillOpacity:1}
-   ).addTo(gpsLayer).bindPopup('Last phone GPS position');
+    {radius:8,color:gpsColor,fillOpacity:1}
+   ).addTo(gpsLayer).bindPopup(gpsFresh?'Phone GPS position':'Stale phone GPS position');
 
    if((!centered || follow) && !pendingNode && Date.now()/1000-latestGPS.timestamp<30){
     centerGPS();

@@ -170,6 +170,25 @@ class DualMeshTest(unittest.TestCase):
         self.assertEqual(self.client.get("/api/bot-activity/USA").json["totals"][0]["count"],1)
         self.assertEqual(self.client.get("/api/bot-activity/Philly").json["recent"],[])
 
+    def test_private_channel_key_is_sealed_and_never_returned(self):
+        token = self.db.with_name("radio-admin.token")
+        token.write_text("s"*48)
+        collector.set_online("USA",True)
+        key = "9f"*16
+        with patch.object(monitoring,"TOKEN_FILE",token):
+            response = self.client.post("/api/radio/USA",headers={"Authorization":"Bearer "+"s"*48},
+                json=dict(action="channel",slot=2,name="Private",secret=key,confirm=True))
+            self.assertEqual(response.status_code,202)
+            with messaging.connect() as db:
+                self.assertNotIn(key,db.execute("SELECT payload FROM radio_commands").fetchone()[0])
+            commands = SimpleNamespace(set_channel=AsyncMock(return_value=Event(EventType.OK,{})),
+                get_channel=AsyncMock(return_value=Event(EventType.CHANNEL_INFO,dict(channel_idx=2,channel_name="Private",channel_secret=key))))
+            asyncio.run(collector.configure(SimpleNamespace(commands=commands),"USA"))
+            commands.set_channel.assert_awaited_once_with(2,"Private",bytes.fromhex(key))
+            info = self.client.get("/api/radio/USA").json
+            self.assertNotIn(key,json.dumps(info))
+            self.assertEqual(info["channels"],[dict(slot=2,name="Private")])
+
     def test_original_rules_writer_still_works_after_rollback(self):
         with messaging.connect() as db:
             db.execute("INSERT INTO bot_rules VALUES('USA','!old','reply',1)")
