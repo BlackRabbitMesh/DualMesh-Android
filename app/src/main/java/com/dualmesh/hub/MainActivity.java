@@ -2690,12 +2690,13 @@ public final class MainActivity extends Activity {
         TextView output=ui.label("Ready",13,ui.muted);output.setTextIsSelectable(true);
         ArrayList<String> history=new ArrayList<>();
         JSONObject[] lastRadioReading={new JSONObject()};
+        android.app.Dialog[] repeaterPage={null};
         Runnable run=()->{
             String password=credential.getText().toString(), text=command.getText().toString().trim();
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
             boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||
-                    java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors").contains(text);
+                    java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
             Runnable execute=()->withAdmin(endpoint,token->{
                 history.add(text);
                 output.setText("Waiting for "+text+"…");
@@ -2731,6 +2732,7 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Read neighbours","neighbors");
                 repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");
                 repeaterChoice(area,command,run,"Read home region","region home");
+                repeaterChoice(area,command,run,"Read region tree","region");
                 area.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
                 String favoriteKey="favorite:"+origin()+"|"+network+"|"+key;
                 area.addView(ui.pill(prefs.getBoolean(favoriteKey,false)?"Unfavorite repeater":"Favorite repeater",false,()->{
@@ -2739,6 +2741,8 @@ public final class MainActivity extends Activity {
                 }));
                 repeaterChoice(area,command,run,"Request direct advert","advert.zerohop");
                 if(hasNodeLocation(contact))area.addView(ui.pill("Show location",false,()->{
+                    if(!endpoint.equals(origin())){toast("The Pi address changed.");return;}
+                    repeaterPage[0].dismiss();
                     switchForThread(network);mapNode=key;selectTab(Tab.MAP);
                 }));
             }else if("State".equals(selected)){
@@ -2746,7 +2750,8 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Telemetry","telemetry");
                 repeaterChoice(area,command,run,"Firmware","ver");
                 repeaterChoice(area,command,run,"Owner","get owner.info");
-                repeaterChoice(area,command,run,"Clock","time");
+                repeaterChoice(area,command,run,"Read clock","clock");
+                repeaterChoice(area,command,run,"Synchronize clock","clock sync");
                 repeaterChoice(area,command,run,"Repeat mode","get repeat");
                 repeaterChoice(area,command,run,"Read radio settings","get radio");
                 area.addView(ui.pill("Historical readings",false,()->withAdmin(endpoint,token->submit(
@@ -2797,7 +2802,7 @@ public final class MainActivity extends Activity {
         for(String name:new String[]{"Network","State","Console","Radio"})
             tabs.addView(ui.pill(name,false,()->page.accept(name)),new LinearLayout.LayoutParams(0,-2,1));
         page.accept("Network");
-        fullScreenPage(network+" · "+Conversations.contactName(contact),outer);
+        repeaterPage[0]=fullScreenPage(network+" · "+Conversations.contactName(contact),outer);
     }
     private void repeaterHistory(String network,JSONArray samples){
         LinearLayout body=dialogFields();

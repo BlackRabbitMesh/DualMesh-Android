@@ -23,7 +23,7 @@ SETTINGS={
     "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval",
     "owner.info":"owner.info"
 }
-READS={"get "+key for key in SETTINGS}|{"ver","board","time","neighbors","region home","region get *"}
+READS={"get "+key for key in SETTINGS}|{"ver","board","time","clock","neighbors","region","region home","region get *"}
 
 
 def read_radio(text):
@@ -38,7 +38,7 @@ def read_radio(text):
 
 
 def changes(command):
-    return command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop")
+    return command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
 
 
 def validate(command,confirmed):
@@ -48,7 +48,7 @@ def validate(command,confirmed):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
-    if command in ("reboot","discover.neighbors","advert","advert.zerohop"):
+    if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync"):
         return
     if re.fullmatch(r"neighbor\.remove [a-f0-9]{64}",command):
         return

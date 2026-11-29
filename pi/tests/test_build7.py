@@ -255,3 +255,14 @@ class Build7MapTiming(unittest.TestCase):
                 by_id={packet["packet_id"]:packet for packet in packets}
                 self.assertEqual((by_id[0]["latitude"],by_id[0]["longitude"]),(40,-75))
                 self.assertTrue(all(by_id[index]["latitude"] is None and by_id[index]["longitude"] is None for index in (1,2,3)))
+
+
+class Build7RepeaterClock(unittest.TestCase):
+    def test_remote_clock_sync_is_a_confirmed_admin_change(self):
+        import repeater
+        repeater.validate("clock",False)
+        repeater.validate("region",False)
+        self.assertTrue(repeater.changes("clock sync"))
+        with self.assertRaises(ValueError):
+            repeater.validate("clock sync",False)
+        repeater.validate("clock sync",True)
