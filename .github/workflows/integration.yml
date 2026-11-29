@@ -270,4 +270,8 @@ jobs:
           sha256sum --check SHA256SUMS
           sha256sum DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md > SHA256SUMS
           sha256sum --check SHA256SUMS
-          gh release create dualmesh-hub-native-interface-preview             DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md SHA256SUMS             --target "$GITHUB_SHA" --draft --prerelease --latest=false             --title "DualMesh HUB native interface testing"             --notes "Visual review of the Android interface. Build 7 Pi services remain compatible. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"
+          gh release create dualmesh-hub-native-interface-preview \
+            DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md SHA256SUMS \
+            --target "$GITHUB_SHA" --draft --prerelease --latest=false \
+            --title "DualMesh HUB native interface testing" \
+            --notes "Visual review of the Android interface. Build 7 Pi services remain compatible. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"
