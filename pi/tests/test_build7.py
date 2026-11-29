@@ -47,3 +47,28 @@ class Build7Coverage(unittest.TestCase):
             self.assertEqual(client.get("/api/meshmapper/coverage/Philly").json["coverage"]["region"], "philly-fixture")
             client.get("/api/meshmapper/coverage/USA")
             self.assertEqual(fetch.call_count, 2)
+
+
+class Build7Repeater(unittest.TestCase):
+    def test_radio_reply_uses_documented_comma_separated_shape(self):
+        import repeater
+        self.assertEqual(repeater.read_radio("> 906.875,250.000,10,5"),
+                         dict(radio_freq=906.875, radio_bw=250, radio_sf=10, radio_cr=5))
+        self.assertIsNone(repeater.read_radio("OK - reboot to apply"))
+        self.assertIsNone(repeater.read_radio("> 906.875,250,10"))
+
+
+class Build7Presets(unittest.TestCase):
+    def test_build6_cached_catalog_receives_offband_presets_without_losing_rows(self):
+        import json
+        import presets
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            with messaging.connect() as db:
+                legacy = [{"id": "legacy", "source": "https://example.com/legacy"}]
+                db.execute("INSERT INTO preset_catalog VALUES(1,?)", (json.dumps(legacy),))
+                catalog = presets.published_catalog(db)
+                self.assertEqual(catalog[0], legacy[0])
+                by_id = {row["id"]: row for row in catalog}
+                self.assertEqual(by_id["offband-usa-queencitycon"]["freq"], 919.5)
+                self.assertIn("offband-usa-arizona", by_id)

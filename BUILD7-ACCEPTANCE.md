@@ -1,6 +1,6 @@
 # Build 7 acceptance checklist
 
-This checklist covers the scope visible in the Build 7 request. The separately referenced master checklist has not been provided. Each section separates implementation evidence from release acceptance.
+This checklist covers the scope visible in the Build 7 request. The full master checklist was provided after the first candidate. This file records section-level evidence and open work. Each section separates implementation evidence from release acceptance.
 
 | Area | Evidence and remaining acceptance |
 | --- | --- |
@@ -12,7 +12,7 @@ This checklist covers the scope visible in the Build 7 request. The separately r
 | 6. Chats and nodes | Exercise direct, room, public and hashtag messaging, ACKs, notifications, search, drafts and contact management. Full redesign pending. |
 | 7. Maps and GPS | Existing map and GPS retained. Verify tile fallback, clustering, map attribution and live phone position. |
 | 8. Repeater administration | Full-screen Network, State, Console and Radio tabs added. Validate guest/admin access and command readback on firmware. Unified remote editor and richer confirmed state still open. |
-| 9. Radios and presets | Shared manual radio editor and local preset matching added. Remote preset matching remains open. Verify permanent readback and temporary settings on devices. |
+| 9. Radios and presets | Shared manual radio editor and local and remote preset matching added. Physical confirmation remains open. Verify permanent readback and temporary settings on devices. |
 | 10. Bots | Existing Pi-hosted handlers retained. New healthcheck uses per-radio collector freshness. Solar uses timestamped NOAA F10.7 observations. Verify enabled templates, rate limiting, weather configuration and stale data handling. |
 | 11. Terminal and authentication | Saved SSH profiles use the existing encrypted credential store. Verify password and key authentication, host pinning, reconnect, Nano and sudo. Verify existing Pi admin token survives an upgrade. |
 | 12. MeshMapper and release | Independent authenticated coverage reads added. Both-radio upload integration remains open. Persistent signing requires repository secrets. Release acceptance includes migration, rollback, Android and Pi tests, emulator captures, checksums, package installation and a GitHub prerelease. |

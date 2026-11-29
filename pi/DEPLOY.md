@@ -54,3 +54,27 @@ To enable use of the NWS weather template, set `DUALMESH_WEATHER_FORECAST_URL` f
 To enable on-demand MeshMapper coverage, supply regional read-only integration keys through the dashboard service environment as `DUALMESH_MESHMAPPER_USA_KEY` and `DUALMESH_MESHMAPPER_PHILLY_KEY`. Use a root-protected systemd environment file and restart the dashboard service. The Android coverage screen requires Pi administrator authentication. The Pi caches each network's response for fifteen minutes. External uploads require a separate supported submission contract. [MeshMapper Coverage API](https://wiki.meshmapper.net/coverage-api/)
 
 The solar bot reads the [NOAA SWPC 10.7 cm flux summary](https://services.swpc.noaa.gov/products/summary/10cm-flux.json) while the template is enabled. It rejects stale or future observations.
+
+## Offband preset data license
+
+MIT License
+
+Copyright (c) 2026 Offband
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

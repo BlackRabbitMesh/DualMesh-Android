@@ -25,6 +25,17 @@ SETTINGS={
 READS={"get "+key for key in SETTINGS}|{"ver","board","time","neighbors","region home","region get *"}
 
 
+def read_radio(text):
+    """Parse the CommonRadioPrefs firmware get radio response."""
+    if not isinstance(text,str):
+        return None
+    match=re.fullmatch(r"\s*>\s*(\d+(?:\.\d+)?),(\d+(?:\.\d+)?),(\d+),(\d+)\s*",text)
+    if match is None:
+        return None
+    freq,bw,sf,cr=match.groups()
+    return dict(radio_freq=float(freq),radio_bw=float(bw),radio_sf=int(sf),radio_cr=int(cr))
+
+
 def changes(command):
     return command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop")
 
@@ -202,9 +213,20 @@ async def run(mc,radio,connect):
                 state="response" if value is not None else "unconfirmed"
             else:
                 state,value=await cli(mc,key,command)
+                if state=="response" and command=="get radio":
+                    reading=read_radio(value)
+                    value=dict(response=value,radio=reading)
                 if state=="response" and command.startswith("set "):
                     readback_state,readback=await cli(mc,key,"get "+command.split(" ",2)[1])
                     value=dict(response=value,readback=readback,readback_state=readback_state)
+                    if command.startswith("set radio "):
+                        reading=read_radio(readback)
+                        proposed=read_radio("> "+command[10:])
+                        confirmed=bool(reading and proposed and abs(reading["radio_freq"]-proposed["radio_freq"])<=0.0005
+                                       and abs(reading["radio_bw"]-proposed["radio_bw"])<=0.0005
+                                       and all(reading[key]==proposed[key] for key in ("radio_sf","radio_cr")))
+                        value.update(radio=reading,persisted_settings_verified=confirmed)
+                        state="persisted settings verified; reboot required" if confirmed else "radio readback unconfirmed"
     except (Exception,asyncio.TimeoutError):
         # Never retry a possibly delivered command or expose exception arguments.
         state="unconfirmed"

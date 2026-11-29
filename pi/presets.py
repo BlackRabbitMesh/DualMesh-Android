@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS custom_presets(id TEXT PRIMARY KEY,payload TEXT);
 CREATE TABLE IF NOT EXISTS preset_catalog(id INTEGER PRIMARY KEY,contents TEXT);
 CREATE TABLE IF NOT EXISTS preset_favorites(id TEXT PRIMARY KEY);
 """
+OFFBAND="https://raw.githubusercontent.com/OffbandMesh/config-profiles/main/radio-presets/offband.json"
 BUILTINS=tuple(json.loads(Path(__file__).with_name("radio-presets.json").read_text()))
 
 
@@ -32,12 +33,49 @@ def validate(preset):
     return dict(name=name.strip(),freq=freq,bw=bw,sf=sf,cr=cr)
 
 
+def fetch_offband():
+    request=urllib.request.Request(OFFBAND,headers={"User-Agent":"DualMesh HUB/7"})
+    with urllib.request.urlopen(request,timeout=8) as response:
+        body=json.loads(response.read(256*1024))
+    if body.get("format")!="offband-radio-presets" or body.get("format_version")!=1:
+        raise ValueError("Unexpected Offband format")
+    entries=body["presets"]
+    if not isinstance(entries,list) or not 1<=len(entries)<=150:
+        raise ValueError("Unexpected Offband catalog length")
+    result=[]
+    for entry in entries:
+        if entry.get("status")!="published":
+            continue
+        identifier=entry["id"]
+        if not isinstance(identifier,str) or not identifier or len(identifier)>72:
+            raise ValueError("Invalid Offband preset identifier")
+        item=validate(dict(name=entry["title"],freq=entry["frequency"],bw=entry["bandwidth"],
+                           sf=entry["spreading_factor"],cr=entry["coding_rate"]))
+        item.update(id="offband-"+identifier,source=OFFBAND,retrieved=date.today().isoformat(),
+                    region=entry["region"],catalog="Offband")
+        if entry.get("path_hash_size") in (1,2,3):
+            item["path_hash_size"]=entry["path_hash_size"]
+        result.append(item)
+    if not result or len({item["id"] for item in result})!=len(result):
+        raise ValueError("Invalid published Offband presets")
+    return result
+
+
+def published_catalog(db):
+    row=db.execute("SELECT contents FROM preset_catalog WHERE id=1").fetchone()
+    if not row:
+        return list(BUILTINS)
+    values=json.loads(row[0])
+    if not any(preset.get("source")==OFFBAND for preset in values):
+        values.extend(preset for preset in BUILTINS if preset["source"]==OFFBAND)
+    return values
+
+
 def install(app,connect):
     @app.get("/api/presets")
     def get_presets():
         with connect() as db:
-            saved=db.execute("SELECT contents FROM preset_catalog WHERE id=1").fetchone()
-            values=(json.loads(saved[0]) if saved else list(BUILTINS))+[{**json.loads(row["payload"]),"id":row["id"],"custom":True}
+            values=published_catalog(db)+[{**json.loads(row["payload"]),"id":row["id"],"custom":True}
                                    for row in db.execute("SELECT * FROM custom_presets ORDER BY id")]
             favorites={row[0] for row in db.execute("SELECT id FROM preset_favorites")}
         result=[]
@@ -72,10 +110,18 @@ def install(app,connect):
                 mode=entry.get("network_settings",{}).get("path_hash_size")
                 if mode in (1,2,3):item["path_hash_size"]=mode
                 values.append(item)
-            values.extend(item for item in BUILTINS if item["source"]!=upstream)
+            values.extend(item for item in BUILTINS if item["source"] not in (upstream,OFFBAND))
+            offband_refreshed=False
+            try:
+                values.extend(fetch_offband())
+                offband_refreshed=True
+            except (OSError,ValueError,KeyError,TypeError,AttributeError):
+                with connect() as db:
+                    cached=published_catalog(db)
+                values.extend(item for item in cached if item["source"]==OFFBAND)
             with connect() as db:
                 db.execute("INSERT OR REPLACE INTO preset_catalog VALUES(1,?)",(json.dumps(values),))
-            return jsonify(count=len(values))
+            return jsonify(count=len(values),offband_refreshed=offband_refreshed)
         except (OSError,ValueError,TypeError,KeyError) as error:
             return jsonify(error="Official preset catalog unavailable or invalid"),502
 
@@ -98,7 +144,8 @@ def install(app,connect):
                     db.execute("DELETE FROM custom_presets WHERE id=?",(key,))
                     db.execute("DELETE FROM preset_favorites WHERE id=?",(key,))
                 elif action=="favorite":
-                    if not current and not any(v["id"]==key for v in BUILTINS):
+                    available=published_catalog(db)
+                    if not current and not any(v["id"]==key for v in available):
                         return jsonify(error="Unknown preset"),404
                     if body.get("enabled") is True:
                         db.execute("INSERT OR IGNORE INTO preset_favorites VALUES(?)",(key,))

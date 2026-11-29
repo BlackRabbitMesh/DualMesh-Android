@@ -1570,16 +1570,20 @@ public final class MainActivity extends Activity {
             body.addView(match,margins(-1,-2,0,8,0,8));
             android.app.Dialog page=fullScreenPage(network+" · "+info.optString("name","Radio"),scroller);
             body.addView(ui.pill("Configure radio",true,()->{page.dismiss();radioEditor(network,info);}));
-            submit(()->HubClient.request(endpoint,"/api/presets","GET",null),catalog->{
-                JSONArray presets=catalog.optJSONArray("presets");
-                ArrayList<String> names=new ArrayList<>();
-                if(presets!=null)for(int i=0;i<presets.length();i++){
-                    JSONObject preset=presets.optJSONObject(i);
-                    if(preset!=null&&matchesRadioPreset(info,preset))names.add(preset.optString("name"));
-                }
-                match.setText(names.isEmpty()?"No saved preset matches these readings.":"Matching presets · "+String.join(", ",names));
-            },()->match.setText("Preset catalog unavailable"),false);
+            presetMatches(endpoint,info,match::setText);
         },null,true);
+    }
+
+    private void presetMatches(String endpoint,JSONObject reading,Consumer<String> result){
+        submit(()->HubClient.request(endpoint,"/api/presets","GET",null),catalog->{
+            JSONArray presets=catalog.optJSONArray("presets");
+            ArrayList<String> names=new ArrayList<>();
+            if(presets!=null)for(int i=0;i<presets.length();i++){
+                JSONObject preset=presets.optJSONObject(i);
+                if(preset!=null&&matchesRadioPreset(reading,preset))names.add(preset.optString("name"));
+            }
+            result.accept(names.isEmpty()?"No saved preset matches these readings.":"Matching presets · "+String.join(", ",names));
+        },()->result.accept("Preset catalog unavailable"),false);
     }
 
     static boolean matchesRadioPreset(JSONObject radio,JSONObject preset){
@@ -2002,7 +2006,7 @@ public final class MainActivity extends Activity {
             actions.addView(ui.pill("Save "+radio,false,this::saveCurrentPreset),margins(-2,-2,6,0,0,0));
             body.addView(actions,margins(-1,-2,0,0,0,8));
             body.addView(ui.pill("Refresh published presets",false,()->authorizedPost("/api/presets/refresh",new JSONObject(),
-                    result->{toast(result.optInt("count")+" presets refreshed");show(false);})),margins(-2,-2,0,0,0,8));
+                    result->{toast(result.optInt("count")+" presets available"+(result.optBoolean("offband_refreshed")?"":" · Offband cache retained"));show(false);})),margins(-2,-2,0,0,0,8));
             EditText search=field("Search presets","",true);body.addView(search,margins(-1,-2,0,0,0,8));
             LinearLayout list=ui.column();body.addView(list);
             Consumer<String> render=text->{
@@ -2014,9 +2018,9 @@ public final class MainActivity extends Activity {
                 java.util.Map<String,LinearLayout> groups=new java.util.LinkedHashMap<>();
                 for(JSONObject preset:values){
                     String title=preset.optString("name");
-                    if(!Conversations.matches(text.toLowerCase(Locale.ROOT),title,presetLine(preset)))continue;
+                    if(!Conversations.matches(text.toLowerCase(Locale.ROOT),title,preset.optString("catalog"),presetLine(preset)))continue;
                     String groupName=preset.optBoolean("favorite")?"Favorites":preset.optBoolean("custom")?"Custom":
-                            title.split("[ (:-]",2)[0];
+                            preset.optString("region",title.split("[ (:-]",2)[0]);
                     LinearLayout group=groups.get(groupName);
                     if(group==null){group=ui.column();list.addView(group);section(group,groupName);groups.put(groupName,group);}
                     item(group,"tower",(preset.optBoolean("favorite")?"★ ":"")+title,presetLine(preset),"",()->presetDetails(preset));
@@ -2416,6 +2420,7 @@ public final class MainActivity extends Activity {
         EditText command=field("Repeater command","status",true);
         TextView output=ui.label("Ready",13,ui.muted);output.setTextIsSelectable(true);
         ArrayList<String> history=new ArrayList<>();
+        JSONObject[] lastRadioReading={new JSONObject()};
         Runnable run=()->{
             String password=credential.getText().toString(), text=command.getText().toString().trim();
             if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
@@ -2426,7 +2431,7 @@ public final class MainActivity extends Activity {
                 output.setText("Waiting for "+text+"…");
                 submit(()->HubClient.request(endpoint,"/api/repeater/"+network,"POST",new JSONObject().put("key",key)
                         .put("password",password).put("command",text).put("confirm",disruptive),token),
-                        response->pollRepeater(endpoint,network,response.optLong("id"),token,0,output),
+                        response->pollRepeater(endpoint,network,response.optLong("id"),token,0,output,reading->lastRadioReading[0]=reading),
                         ()->output.setText("Request could not be queued"),true);
             });
             if(disruptive)new AlertDialog.Builder(this).setTitle("Send once to "+network+"?")
@@ -2478,7 +2483,7 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Read transmit power","get tx");
                 area.addView(command);
                 area.addView(ui.pill("Choose preset",false,()->repeaterPresetPicker(endpoint,command)));
-                area.addView(ui.pill("Enter radio settings",false,()->radioForm("Repeater radio settings",new JSONObject(),settings->{
+                area.addView(ui.pill("Enter radio settings",false,()->radioForm("Repeater radio settings",lastRadioReading[0],settings->{
                     command.setText("set radio "+settings.optString("freq")+","+settings.optString("bw")+","+
                             settings.optString("sf")+","+settings.optString("cr"));
                     run.run();
@@ -2538,15 +2543,28 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Cancel",null).show();
         },null,true);
     }
-    private void pollRepeater(String endpoint,String network,long id,String token,int count,TextView output){
+    private void pollRepeater(String endpoint,String network,long id,String token,int count,TextView output,Consumer<JSONObject> onRadio){
         if(isDestroyed())return;
         submit(()->HubClient.request(endpoint,"/api/repeater/"+network+"/"+id,"GET",null,token),data->{
             String state=data.optString("state");
             if((state.equals("queued")||state.equals("running"))&&count<30){
-                handler.postDelayed(()->pollRepeater(endpoint,network,id,token,count+1,output),1700);
+                handler.postDelayed(()->pollRepeater(endpoint,network,id,token,count+1,output,onRadio),1700);
                 return;
             }
-            output.setText(network+" · "+state+"\n"+repeaterText(data.opt("result")));
+            JSONObject value=data.optJSONObject("result");
+            JSONObject reading=value==null?null:value.optJSONObject("radio");
+            if(reading==null){
+                output.setText(network+" · "+state+"\n"+repeaterText(data.opt("result")));
+                return;
+            }
+            onRadio.accept(reading);
+            String description=network+" · "+state+"\n"+value.optString("response")+"\n"+
+                    reading.optString("radio_freq")+" MHz · "+reading.optString("radio_bw")+" kHz · SF"+
+                    reading.optString("radio_sf")+" · CR "+reading.optString("radio_cr");
+            output.setText(description);
+            presetMatches(endpoint,reading,matched->{
+                if(description.contentEquals(output.getText()))output.append("\n"+matched);
+            });
         },()->output.setText("Could not read repeater status"),true);
     }
 

@@ -25,13 +25,13 @@ LIBRARY=(
     ("joke","Get a joke",""),("channels","List accessible channels",""),
 )
 TEMPLATES={
-    "ping": "pong", "health": "DualMesh collector is responding", "signal":"Radio signal",
+    "ping": "Reception details", "health": "DualMesh collector is responding", "signal":"Radio signal",
     "stats":"Radio statistics", "uptime":"Radio uptime", "nodes":"Known nodes",
     "time":"UTC time", "help":"Available commands", "about":"DualMesh HUB auto-responder",
-    "weather":"Weather forecast", "wx":"Weather forecast", "custom":"Enter a custom response",
+    "weather":"Weather forecast", "forecast":"Weather forecast", "wx":"Weather forecast", "custom":"Enter a custom response",
     "version":"DualMesh HUB Build 7", "info":"DualMesh HUB Pi companion",
     "healthcheck":"Live USB and collector health", "solar":"Observed NOAA 10.7 cm solar flux",
-    "status":"Live collector status", "path":"Observed incoming hop count", "trace":"Observed incoming route",
+    "battery":"Reported battery voltage", "status":"Live collector status", "path":"Observed incoming hop count", "trace":"Observed incoming route",
 }
 SOLAR_URL="https://services.swpc.noaa.gov/products/summary/10cm-flux.json"
 WEATHER_URL=os.environ.get("DUALMESH_WEATHER_FORECAST_URL","")
@@ -42,7 +42,7 @@ def install(app,connect,radios):
     @app.get("/api/bot-library")
     def bot_library():
         return jsonify(source=SOURCE,commands=[dict(command=c,description=d,parameters=p) for c,d,p in LIBRARY],
-                       templates=[dict(id=k,reply=v,enabled=False,available=k not in ("weather","wx") or bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL)))
+                       templates=[dict(id=k,reply=v,enabled=False,available=k not in ("weather","wx","forecast") or bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL)))
                                   for k,v in TEMPLATES.items()])
 
     @app.post("/api/bot-library/<radio>")
@@ -58,7 +58,7 @@ def install(app,connect,radios):
                 not re.fullmatch(r"![\w-]{1,40}",trigger) or (name=="custom" and
                 (not isinstance(reply,str) or not reply.strip() or reply.startswith("!") or len(reply.encode())>120))):
             return jsonify(error="Invalid template, trigger or custom reply"),400
-        if name in ("weather","wx") and not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
+        if name in ("weather","wx","forecast") and not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
             return jsonify(error="Configure a weather.gov grid-point forecast source first"),409
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -100,19 +100,35 @@ def render(db,radio,trigger,reply,now,packet=None):
             return "NOAA solar flux unavailable"
         observed=datetime.fromtimestamp(row[0],timezone.utc).strftime("%d %b %H:%M UTC")
         return f"NOAA F10.7: {row[1]:g} sfu · {observed}"
+    if kind=="ping":
+        parts=["pong",radio]
+        for key,label,unit in (("SNR","SNR","dB"),("RSSI","RSSI","dBm")):
+            value=packet.get(key,packet.get(key.lower()))
+            if type(value) in (int,float) and math.isfinite(value):
+                parts.append(f"{label} {value:g} {unit}")
+        hops=packet.get("path_len")
+        if hops==255:
+            parts.append("direct")
+        elif type(hops) is int and 0<=hops<=63:
+            parts.append(f"{hops} hops")
+        return " · ".join(parts)
+    if kind=="info":
+        description=os.environ.get("DUALMESH_BOT_INFO_"+radio.upper(),"").strip()
+        return f"{radio}: {description}" if description else f"{radio}: DualMesh HUB radio companion"
     if kind in ("path","trace"):
         hops=packet.get("path_len")
         if hops==255:return f"{radio}: direct reception reported"
         if type(hops) is int and 0<=hops<=63:
             return f"{radio}: {hops} observed hops; full path unavailable in companion message"
         return f"{radio}: path unavailable for this message"
-    if kind in ("weather","wx"):
+    if kind in ("weather","wx","forecast"):
         row=db.execute("SELECT at,forecast FROM bot_weather WHERE id=1").fetchone()
         return row[1] if row and now-row[0]<3600 else "Weather data unavailable"
     fields={
         "signal":("stats_radio",("last_rssi","last_snr","noise_floor")),
         "stats":("stats_packets",("recv","sent","recv_errors")),
         "uptime":("stats_core",("uptime_secs",)),
+        "battery":("stats_core",("battery_mv",)),
     }
     if kind not in fields:
         return reply
