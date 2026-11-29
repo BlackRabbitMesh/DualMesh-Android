@@ -255,6 +255,13 @@ public final class TerminalActivity extends Activity {
                 Session session=client.getSession(user,host,port);
                 connection.session=session;
                 session.setConfig("StrictHostKeyChecking","yes");
+                // Prefer CTR with encrypt-then-MAC for interoperability with SSH servers.
+                String cipherPreference="aes256-ctr,aes128-ctr,aes256-gcm@openssh.com,aes128-gcm@openssh.com,chacha20-poly1305@openssh.com";
+                String macPreference="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com";
+                session.setConfig("cipher.c2s",cipherPreference);
+                session.setConfig("cipher.s2c",cipherPreference);
+                session.setConfig("mac.c2s",macPreference);
+                session.setConfig("mac.s2c",macPreference);
                 session.setConfig("PreferredAuthentications",pem.isEmpty()?"password":"publickey");
                 if(pem.isEmpty())session.setPassword(password);
                 session.setServerAliveInterval(15000);
