@@ -140,6 +140,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 TopAppBar(title = { Text(when (route) {
                     "pair" -> "Pi connection"
                     "traffic" -> "Live Traffic"
+                    "discovery" -> "Discovered channels"
                     "channels/{radio}" -> "Channels"
                     "bots/{radio}" -> "Bots"
                     "radio/{radio}" -> "Radio settings"
@@ -192,7 +193,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                         Radio.entries.forEach { radio ->
                             SettingRow("${radio.label} channels", "Manage hardware slots") { controller.navigate("channels/${radio.label}") }
                         }
-                        SettingRow("Discovered channels", "Passive hashtag discovery", { legacy("DISCOVERY") })
+                        SettingRow("Discovered channels", "Passive hashtag discovery", { controller.navigate("discovery") })
                         SettingRow("Radio presets", "Regional and custom profiles", { legacy("PRESETS") })
                         Radio.entries.forEach { radio ->
                             SettingRow("${radio.label} bots", "Rules and activity") { controller.navigate("bots/${radio.label}") }
@@ -205,6 +206,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
             }
             composable("pair") { PairingPage(state, model) }
             composable("traffic") { TrafficPage(state, model) }
+            composable("discovery") { DiscoveryPage(model, state.origin, state.network) }
             val radioArgument = listOf(navArgument("radio") { type = NavType.StringType })
             composable("channels/{radio}", radioArgument) {
                 ChannelsPage(model, Radio.valueOf(it.arguments?.getString("radio") ?: "USA"))
@@ -241,11 +243,9 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
                 val key = entry.arguments?.getString("key").orEmpty()
                 val node = state.nodes.firstOrNull { it.radio == radio && it.key == key }
-                if (node != null) NodeDetail(node, { controller.navigate("chat/${radio.label}/direct%3A${node.key}") }, {
-                    if (node.data.optInt("type") == 2) controller.navigate("repeater/${radio.label}/${node.key}")
-                    else context.startActivity(Intent(context, MainActivity::class.java).putExtra("destination", "CONTACTS")
-                        .putExtra("network", radio.label).putExtra("contactKey", node.key))
-                })
+                if (node != null) NodeDetail(node, model, state.origin,
+                    { controller.navigate("chat/${radio.label}/direct%3A${node.key}") },
+                    { controller.navigate("repeater/${radio.label}/${node.key}") })
             }
         }
     }
@@ -468,7 +468,9 @@ private fun NodeDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
 }
 
 @Composable
-private fun NodeDetail(node: MeshNode, message: () -> Unit, manage: () -> Unit) {
+private fun NodeDetail(node: MeshNode, model: MeshViewModel, origin: String, message: () -> Unit, repeater: () -> Unit) {
+    var editing by remember(origin, node.radio, node.key) { mutableStateOf(false) }
+    if (editing) ContactSettings(node, model) { editing = false }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
         item { Group("${node.radio.label} · ${node.name}") {
             SettingRow("Public key", node.key)
@@ -476,7 +478,8 @@ private fun NodeDetail(node: MeshNode, message: () -> Unit, manage: () -> Unit) 
             SettingRow("Observed signal", node.data.field("observed_snr", " dB"))
             SettingRow("Advertisement", "${node.data.field("adv_lat")} / ${node.data.field("adv_lon")}")
             SettingRow("Message", "Open a private conversation", message)
-            SettingRow("Manage node", "Contact options and repeater administration", manage)
+            SettingRow("Contact settings", "Edit alias and visibility") { editing = true }
+            if (node.data.optInt("type") == 2) SettingRow("Repeater administration", "", repeater)
         } }
     }
 }

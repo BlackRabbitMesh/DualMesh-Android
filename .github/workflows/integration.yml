@@ -1,7 +1,7 @@
 name: Verify DualMesh integration
 on:
   push:
-    branches: [dualmesh-connect-integration, dualmesh-build-7, dualmesh-native-interface, dualmesh-compose]
+    branches: [dualmesh-connect-integration, dualmesh-build-7, dualmesh-native-interface, dualmesh-compose, dualmesh-consolidated-repair]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -136,7 +136,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: python3 .github/${{ github.ref_name == 'dualmesh-compose' && 'capture_compose.py' || 'capture_android.py' }}
+          script: python3 .github/${{ contains(fromJSON('["dualmesh-compose","dualmesh-consolidated-repair"]'), github.ref_name) && 'capture_compose.py' || 'capture_android.py' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
