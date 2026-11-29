@@ -33,6 +33,41 @@ def fetch_coverage(key):
                                                  "total_squares","point_count","coverage_type_counts")}
 
 
+def map_routes(db,nodes):
+    from traffic import enrich, identities
+    networks=("USA","Philly")
+    names=identities(db,networks)
+    locations={(node["radio"],node["key"]):node for node in nodes if node["type"]==2}
+    routes,receptions=[],{}
+    for radio in networks:
+        rows=db.execute("""SELECT * FROM rx_packets WHERE radio=? AND
+                           (kind='ADVERT' OR route IN ('FLOOD','TC_FLOOD'))
+                           ORDER BY id DESC LIMIT 100""",(radio,))
+        for row in rows:
+            packet=enrich(dict(row),names[radio])
+            def location(hop):
+                if hop is None or hop["state"] not in ("resolved","signed advert"):
+                    return None
+                keys=[key for key in names[radio] if key.startswith(hop["identifier"])]
+                return locations.get((radio,keys[0])) if len(keys)==1 else None
+            node=location(packet["transmitter"])
+            if node:
+                receptions.setdefault((radio,node["key"]),dict(node,at=packet["at"],rssi=packet["rssi"],snr=packet["snr"]))
+            segment=[]
+            segments=[]
+            for index,hop in enumerate(packet["observed_path"],1):
+                node=location(hop)
+                if node is None:
+                    if len(segment)>1:segments.append(segment)
+                    segment=[]
+                else:
+                    segment.append(dict(node,hop=index))
+            if len(segment)>1:segments.append(segment)
+            if segments:
+                routes.append(dict(id=packet["id"],radio=radio,at=packet["at"],segments=segments))
+    return routes,list(receptions.values())
+
+
 def install_map(app):
     coverage_cache={}
     coverage_lock=threading.Lock()
@@ -97,8 +132,11 @@ def install_map(app):
                                       latitude=lat,longitude=lon,type=observation.get("type"),
                                       last_advert=observation.get("last_advert")))
 
+            routes,receptions=map_routes(db,nodes)
+
         return jsonify(
             nodes=nodes,
+            routes=routes, receptions=receptions,
             packets=[dict(p) for p in packets],
             gps=dict(gps) if gps else None,
             upload=dict(supported=False)
@@ -273,6 +311,30 @@ async function refresh(){
    marker.bindPopup(popup);
    marker.on('click',()=>{activeNode=null;activePacket=p.packet_id;});
    if(activePacket===p.packet_id)marker.openPopup();
+  }
+
+  function showNetwork(radio){
+    return document.getElementById(radio==='USA'?'usa':'philly').checked;
+  }
+  if(traffic){
+    for(const route of data.routes||[]){
+      if(!showNetwork(route.radio))continue;
+      for(const hops of route.segments){
+        const points=hops.map(hop=>L.latLng(hop.latitude,hop.longitude));
+        const km=points.slice(1).reduce((sum,point,i)=>sum+points[i].distanceTo(point)/1000,0);
+        const line=L.polyline(points,{color:route.radio==='USA'?'#268cff':'#ff9d32',weight:3,opacity:.65}).addTo(packets);
+        const description=document.createElement('span');
+        description.textContent=route.radio+' · '+hops.map(hop=>hop.hop+'. '+(hop.name||hop.key.slice(0,12))).join(' → ')+' · '+km.toFixed(2)+' km';
+        line.bindTooltip(description,{sticky:true});
+      }
+    }
+    for(const fix of data.receptions||[]){
+      if(!showNetwork(fix.radio))continue;
+      const caption=document.createElement('span');
+      caption.textContent=(fix.name||fix.key.slice(0,12))+' · '+fix.radio+' · Last hop · '+new Date(fix.at*1000).toLocaleString();
+      L.circleMarker([fix.latitude,fix.longitude],{radius:10,fill:false,color:fix.radio==='USA'?'#268cff':'#ff9d32'})
+        .addTo(packets).bindTooltip(caption);
+    }
   }
 
   for(const node of data.nodes||[]){

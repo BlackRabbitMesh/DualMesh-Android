@@ -266,3 +266,38 @@ class Build7RepeaterClock(unittest.TestCase):
         with self.assertRaises(ValueError):
             repeater.validate("clock sync",False)
         repeater.validate("clock sync",True)
+
+
+class Build7GeographicRoutes(unittest.TestCase):
+    def test_geographic_route_never_bridges_unknown_hop_or_network(self):
+        import live_map
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging,"DB",Path(folder)/"dualmesh.db"):
+            messaging.initialize()
+            nodes=[]
+            with messaging.connect() as db:
+                for network,prefix in (("USA","ab"),("USA","bc"),("USA","de"),("Philly","cd")):
+                    key=prefix+"1"*62
+                    node=dict(radio=network,key=key,name=prefix,type=2,latitude=40,longitude=-75)
+                    nodes.append(node)
+                    db.execute("INSERT INTO contacts(radio,key,name) VALUES(?,?,?)",(network,key,prefix))
+                db.execute("""INSERT INTO rx_packets(id,radio,at,kind,raw,signature,duplicate,path,hops,route)
+                              VALUES(42,'USA',100,'GRP_TXT','1504abbccdde','sig',0,'abbccdde',4,'FLOOD')""")
+                routes,reception=live_map.map_routes(db,nodes)
+            self.assertEqual([[hop["hop"] for hop in part] for part in routes[0]["segments"]],[[1,2]])
+            self.assertEqual([node["name"] for node in reception],["de"])
+
+
+class Build7WeatherArguments(unittest.TestCase):
+    def test_args_use_only_configured_recent_network_cache(self):
+        now=1_800_000_000
+        import os
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging,"DB",Path(folder)/"dualmesh.db"):
+            messaging.initialize()
+            env={"DUALMESH_WEATHER_PLACES_USA":'{"Airport":{"station":"KPHL"}}'}
+            with patch.dict(os.environ,env,clear=True), messaging.connect() as db:
+                db.execute("INSERT INTO bot_templates VALUES('USA','!local','weather')")
+                db.execute("INSERT INTO bot_templates VALUES('USA','!forecast','forecast')")
+                db.execute("INSERT INTO bot_weather_places VALUES('USA','airport','weather',?,'Clear air')",(now-1,))
+                self.assertEqual(bot_library.render(db,"USA","!local","",now,argument="Airport"),"airport: Clear air")
+                self.assertIn("unavailable",bot_library.render(db,"USA","!forecast","",now,argument="Airport"))
+                self.assertIn("Locations: airport",bot_library.render(db,"USA","!local","",now,argument="another"))

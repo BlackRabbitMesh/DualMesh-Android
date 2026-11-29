@@ -56,7 +56,12 @@ def run_bot(db, radio, payload, now, peer=None):
         return
     if peer is not None and (payload.get("txt_type") != 0 or not bot_library.direct_enabled(db,radio)):
         return
-    command = text if peer is not None or text.startswith("!") else text.split(": ", 1)[-1]
+    command_line = text if peer is not None or text.startswith("!") else text.split(": ", 1)[-1]
+    parts=command_line.split(maxsplit=1)
+    if not parts or not parts[0].startswith("!"):
+        return
+    command=parts[0]
+    argument=parts[1].strip() if len(parts)>1 else ""
     rule = db.execute("""SELECT reply FROM bot_rules LEFT JOIN bot_channels USING(radio,trigger)
                          WHERE radio=? AND trigger=? AND enabled=1 AND (channel IS NULL OR channel=?)""", (radio, command, channel)).fetchone()
     if not rule:
@@ -72,7 +77,7 @@ def run_bot(db, radio, payload, now, peer=None):
     # Cap bursts per network in addition to the existing durable cooldown and deduplication.
     if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= burst:
         return
-    reply = bot_library.render(db,radio,command,rule["reply"],now,payload)
+    reply = bot_library.render(db,radio,command,rule["reply"],now,payload,argument=argument)
     reply = bot_library.mesh_reply(reply)
     ident = enqueue(db, radio, "channel", str(channel), reply) if peer is None else enqueue(db, radio, "direct", peer, reply)
     db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))

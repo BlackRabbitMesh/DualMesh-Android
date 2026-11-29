@@ -98,6 +98,30 @@ final class HubUi {
         return label;
     }
 
+    android.app.Dialog managementPage(String title,View body){
+        android.app.Dialog page=new android.app.Dialog(context);
+        page.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root=column();
+        root.setBackgroundColor(background);
+        root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        LinearLayout bar=row();
+        bar.setBackground(shape(surface,12,stroke));
+        bar.addView(iconButton("back","Back",Color.TRANSPARENT,text,page::dismiss),
+                new LinearLayout.LayoutParams(dp(44),dp(48)));
+        TextView heading=strong(title,20);
+        heading.setMaxLines(2);
+        bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(bar);
+        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        page.setContentView(root);
+        page.show();
+        android.view.Window window=page.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setLayout(-1,-1);
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        return page;
+    }
+
     View iconButton(String icon, String description, int fill, int ink, Runnable action) {
         Glyph view = new Glyph(icon, ink, 22);
         view.setContentDescription(description);

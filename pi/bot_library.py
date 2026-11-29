@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS bot_policy(radio TEXT PRIMARY KEY,cooldown INTEGER NO
 CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
 CREATE TABLE IF NOT EXISTS bot_solar(id INTEGER PRIMARY KEY,observed REAL,flux REAL);
 CREATE TABLE IF NOT EXISTS bot_observations(radio TEXT PRIMARY KEY,station TEXT NOT NULL,observed REAL NOT NULL,summary TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS bot_weather_places(radio TEXT, place TEXT, kind TEXT, at REAL, report TEXT, PRIMARY KEY(radio,place,kind));
 CREATE TABLE IF NOT EXISTS bot_weather(id INTEGER PRIMARY KEY,at REAL,forecast TEXT);
 """
 SOURCE="https://github.com/agessaman/meshcore-bot/blob/main/docs/command-reference.md"
@@ -46,12 +47,27 @@ def weather_station(radio):
     return value if re.fullmatch("[A-Z0-9]{3,8}",value) else ""
 
 
+def weather_places(radio):
+    """Configured aliases keep mesh input from selecting arbitrary upstream URLs."""
+    try:
+        config=json.loads(os.environ.get("DUALMESH_WEATHER_PLACES_"+radio.upper(),"{}"))
+    except ValueError:
+        return {}
+    if not isinstance(config,dict):
+        return {}
+    return {
+        alias.casefold():value for alias,value in list(config.items())[:8]
+        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{0,31}",alias) and isinstance(value,dict)
+    }
+
+
 def weather_available(kind,radio=None):
     forecast=bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL))
+    places=any(weather_places(net) for net in ((radio,) if radio else ("USA","Philly")))
     if kind=="forecast":
-        return forecast
+        return forecast or places
     if kind in ("weather","wx"):
-        return forecast or any(weather_station(net) for net in ((radio,) if radio else ("USA","Philly")))
+        return forecast or places or any(weather_station(net) for net in ((radio,) if radio else ("USA","Philly")))
     return True
 
 
@@ -129,8 +145,11 @@ def install(app,connect,radios):
             return jsonify(error="Invalid bot command"),400
         if not isinstance(reply,str) or not reply.strip() or reply.startswith("!") or len(reply.encode())>120:
             return jsonify(error="Invalid reply text"),400
+        argument=data.get("argument","")
+        if not isinstance(argument,str) or len(argument)>64 or (argument and not argument.isprintable()):
+            return jsonify(error="Invalid command argument"),400
         with connect() as db:
-            result=render(db,radio,trigger,reply,time.time())
+            result=render(db,radio,trigger,reply,time.time(),argument=argument.strip())
         return jsonify(reply=mesh_reply(result))
 
 
@@ -152,14 +171,26 @@ def pi_uptime():
         return int(float(uptime.read(128).split()[0]))
 
 
-def render(db,radio,trigger,reply,now,packet=None):
+def render(db,radio,trigger,reply,now,packet=None,argument=""):
     template=db.execute("SELECT id FROM bot_templates WHERE radio=? AND trigger=?",(radio,trigger)).fetchone()
     packet=packet or {}
     if not template:
+        if argument:return f"Usage: {trigger}"
         return (reply.replace("{network}",radio).replace("{time}",datetime.now(timezone.utc).strftime("%H:%M UTC"))
                      .replace("{snr}",str(packet.get("SNR",packet.get("snr","unavailable")))))
 
     kind=template[0]
+    if argument:
+        if kind not in ("weather","wx","forecast"):
+            return f"Usage: {trigger}"
+        alias=argument.casefold()
+        places=weather_places(radio)
+        if alias not in places:
+            return f"Usage: {trigger} <location>. Locations: "+(", ".join(places) or "none configured")
+        source="forecast" if kind=="forecast" else "weather"
+        row=db.execute("SELECT at,report FROM bot_weather_places WHERE radio=? AND place=? AND kind=?",
+                       (radio,alias,source)).fetchone()
+        return f"{alias}: {row[1]}" if row and 0<=now-row[0]<7200 else f"{alias}: recent {source} unavailable"
     if kind=="time":
         return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     if kind=="uptime":
@@ -252,8 +283,8 @@ def render(db,radio,trigger,reply,now,packet=None):
         return f"{radio}: radio telemetry unavailable"
 
 
-def fetch_weather():
-    request=urllib.request.Request(WEATHER_URL,headers={"User-Agent":"DualMesh HUB (github.com/BlackRabbitMesh/DualMesh-Android)",
+def fetch_weather(url=None):
+    request=urllib.request.Request(url or WEATHER_URL,headers={"User-Agent":"DualMesh HUB (github.com/BlackRabbitMesh/DualMesh-Android)",
                                                       "Accept":"application/geo+json"})
     with urllib.request.urlopen(request,timeout=8) as response:
         data=json.loads(response.read(512_000))
@@ -304,6 +335,24 @@ async def weather_worker(connect):
                                (radio,station,observed,summary))
             except (OSError,ValueError,KeyError,IndexError,TypeError):
                 pass
+        for radio in ("USA","Philly"):
+            for alias,place in weather_places(radio).items():
+                station,forecast=place.get("station"),place.get("forecast")
+                for kind,source,loader,pattern in (
+                    ("weather",station,fetch_observation,r"[A-Z0-9]{3,8}"),
+                    ("forecast",forecast,fetch_weather,WEATHER_PATTERN),
+                ):
+                    if not isinstance(source,str) or not re.fullmatch(pattern,source):
+                        continue
+                    try:
+                        value=await asyncio.to_thread(loader,source)
+                        observed,report=value if kind=="weather" else (time.time(),value)
+                        with connect() as db:
+                            db.execute("""INSERT INTO bot_weather_places VALUES(?,?,?,?,?)
+                               ON CONFLICT(radio,place,kind) DO UPDATE SET at=excluded.at,report=excluded.report
+                               WHERE excluded.at>=bot_weather_places.at""",(radio,alias,kind,observed,report))
+                    except (OSError,ValueError,KeyError,TypeError,IndexError):
+                        pass
         await asyncio.sleep(900)
 
 

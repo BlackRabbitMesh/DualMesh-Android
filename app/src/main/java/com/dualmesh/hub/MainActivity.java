@@ -1092,6 +1092,8 @@ public final class MainActivity extends Activity {
         channel.setAdapter(adapter);channel.setSelection(Math.max(0,Math.min(8,rule.optInt("channel",-1)+1)));
         channel.setContentDescription("Bot channel");
         form.addView(channel,margins(-1,48,0,0,0,8));
+        EditText argument=field("Preview argument, e.g. Airport","",true);
+        form.addView(argument,margins(-1,-2,0,8,0,4));
         TextView result=ui.label("",14,ui.muted);
         android.app.Dialog editor=fullScreenPage(index<0?"New "+network+" rule":"Edit "+network+" rule",scroll);
         Consumer<Boolean> submitRule=preview->{
@@ -1107,6 +1109,7 @@ public final class MainActivity extends Activity {
                 JSONObject payload=new JSONObject().put("trigger",command).put("reply",text)
                         .put("enabled",enabled.isChecked()?1:0).put("channel",slot<0?JSONObject.NULL:slot);
                 if(preview){
+                    payload.put("argument",argument.getText().toString().trim());
                     result.setText("Generating preview without transmitting…");
                     withAdmin(endpoint,access->submit(()->HubClient.request(endpoint,"/api/bot-preview/"+network,"POST",payload,access),
                             data->result.setText(data.optString("reply")),()->result.setText("Preview unavailable."),false));
@@ -1696,22 +1699,7 @@ public final class MainActivity extends Activity {
     }
 
     private android.app.Dialog fullScreenPage(String title,View body){
-        android.app.Dialog page=new android.app.Dialog(this);
-        page.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
-        LinearLayout root=ui.column();
-        root.setBackgroundColor(ui.background);
-        root.setPadding(dp(12),dp(8),dp(12),dp(8));
-        LinearLayout bar=ui.row();
-        bar.addView(ui.iconButton("back","Back",Color.TRANSPARENT,ui.text,page::dismiss),lp(44,48));
-        bar.addView(ui.strong(title,20),new LinearLayout.LayoutParams(0,-2,1));
-        root.addView(bar);
-        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
-        page.setContentView(root);
-        page.show();
-        page.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
-        page.getWindow().setLayout(-1,-1);
-        page.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        return page;
+        return ui.managementPage(title,body);
     }
 
     private void radioEditor(String network,JSONObject info) {
@@ -2695,7 +2683,7 @@ public final class MainActivity extends Activity {
             String password=credential.getText().toString(), text=command.getText().toString().trim();
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
-            boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||
+            boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.equals("region save")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
             Runnable execute=()->withAdmin(endpoint,token->{
                 history.add(text);
@@ -2733,6 +2721,16 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");
                 repeaterChoice(area,command,run,"Read home region","region home");
                 repeaterChoice(area,command,run,"Read region tree","region");
+                area.addView(ui.pill("Region forwarding",false,()->{
+                    EditText name=field("Region name or wildcard","",true);
+                    new AlertDialog.Builder(this).setTitle("Region forwarding").setView(name)
+                        .setNegativeButton("Cancel",null).setNeutralButton("Allow",(dialog,which)->{
+                            command.setText("region allowf "+name.getText().toString().trim());run.run();
+                        }).setPositiveButton("Deny",(dialog,which)->{
+                            command.setText("region denyf "+name.getText().toString().trim());run.run();
+                        }).show();
+                }));
+                repeaterChoice(area,command,run,"Save region configuration","region save");
                 area.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
                 String favoriteKey="favorite:"+origin()+"|"+network+"|"+key;
                 area.addView(ui.pill(prefs.getBoolean(favoriteKey,false)?"Unfavorite repeater":"Favorite repeater",false,()->{

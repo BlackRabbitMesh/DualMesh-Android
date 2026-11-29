@@ -37,18 +37,22 @@ def read_radio(text):
     return dict(radio_freq=float(freq),radio_bw=float(bw),radio_sf=int(sf),radio_cr=int(cr))
 
 
+REGION_NAME=r"(?:\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})"
+REGION_WRITE=re.compile(r"region (allowf|denyf) ("+REGION_NAME+r")")
+
+
 def changes(command):
-    return command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
+    return bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
 
 
 def validate(command,confirmed):
     if not isinstance(command,str) or len(command.encode())>110 or not command.isprintable():
         raise ValueError("Invalid repeater command")
-    if command in READS or command in ("status","telemetry","login"):
+    if command in READS or command in ("status","telemetry","login") or re.fullmatch(r"region get "+REGION_NAME,command):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
-    if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync"):
+    if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync","region save") or REGION_WRITE.fullmatch(command):
         return
     if re.fullmatch(r"neighbor\.remove [a-f0-9]{64}",command):
         return
@@ -221,6 +225,9 @@ async def run(mc,radio,connect):
                 if state=="response" and command=="get radio":
                     reading=read_radio(value)
                     value=dict(response=value,radio=reading)
+                if state=="response" and (region_change:=REGION_WRITE.fullmatch(command)):
+                    readback_state,readback=await cli(mc,key,"region get "+region_change[2])
+                    value=dict(response=value,readback=readback,readback_state=readback_state)
                 if state=="response" and command.startswith("set "):
                     readback_state,readback=await cli(mc,key,"get "+command.split(" ",2)[1])
                     value=dict(response=value,readback=readback,readback_state=readback_state)
