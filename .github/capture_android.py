@@ -23,13 +23,19 @@ def find(label, click=False, attempts=8):
         except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
             time.sleep(1)
             continue
+        match = label.casefold()
+        candidates = []
         for node in tree.iter("node"):
-            desc, text = node.get("content-desc", ""), node.get("text", "")
-            if desc.casefold() != label.casefold() and text.casefold() != label.casefold() and not desc.casefold().startswith(label.casefold() + ", "):
+            desc, text = node.get("content-desc", "").casefold(), node.get("text", "").casefold()
+            if desc != match and text != match and not desc.startswith(match + ", "):
                 continue
             left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
             if right <= left or bottom <= top:
                 continue
+            priority = 0 if desc == match else 1 if desc.startswith(match + ", ") else 2
+            candidates.append((priority, left, top, right, bottom))
+        if candidates:
+            _, left, top, right, bottom = min(candidates, key=lambda candidate: candidate[0])
             if click:
                 adb("shell", "input", "tap", str((left+right)//2), str((top+bottom)//2))
                 time.sleep(.65)
@@ -279,7 +285,7 @@ def capture_connected():
             find("Fixture draft")
             shot(folder,"conversation-keyboard")
             back()
-            back()
+            tap("Back")
             tap("Map")
             find("Center phone GPS")
             time.sleep(2)
