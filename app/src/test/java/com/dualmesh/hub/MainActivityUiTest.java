@@ -20,6 +20,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowAlertDialog;
+import org.robolectric.shadows.ShadowDialog;
 
 import static org.junit.Assert.*;
 
@@ -140,11 +141,36 @@ public class MainActivityUiTest {
             layers.dismiss();
             assertTrue(withDescription(root,"Settings").performClick());
             assertNotNull(withText(root,"Radio configuration"));
-            assertTrue(withDescription(root,"Settings, Appearance, Pi connection, notifications and GPS").performClick());
+            assertTrue(withDescription(root,"Appearance and connection, Theme, Pi address, notifications and GPS").performClick());
             assertNotNull(withText(root,"Background messaging"));
             assertNotNull(withText(root,"Light"));
             assertNotNull(withText(root,"Start GPS"));
             assertNotNull(withText(root,"Pi dashboard"));
+        }
+    }
+
+    @Test public void forwardingPreservesExistingDraftAndPlacesNewDraftWithoutSending() {
+        String target="draft:"+USA+"|direct:"+KEY;
+        prefs.edit().putString(target,"Existing draft").apply();
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class,new Intent()).setup()){
+            View root=controller.get().findViewById(android.R.id.content);
+            withDescription(root,"Chats").performClick();
+            withDescription(root,"Public, New field report").performClick();
+            withText(root,"New field report").performLongClick();
+            android.widget.ListView choices=ShadowAlertDialog.getLatestAlertDialog().getListView();
+            assertEquals("Forward",choices.getAdapter().getItem(3).toString());
+            choices.performItemClick(null,3,3);
+            android.app.Dialog picker=ShadowDialog.getLatestDialog();
+            View destination=withDescription(picker.getWindow().getDecorView(),"Ridge Relay, USA");
+            assertNotNull(destination);
+            destination.performClick();
+            assertEquals("Existing draft",prefs.getString(target,""));
+            assertTrue(picker.isShowing());
+            prefs.edit().remove(target).apply();
+            destination.performClick();
+            assertFalse(picker.isShowing());
+            assertEquals("New field report",prefs.getString(target,""));
+            assertEquals("New field report",((EditText)withDescription(root,"Message composer")).getText().toString());
         }
     }
 
