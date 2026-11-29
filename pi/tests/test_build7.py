@@ -91,3 +91,19 @@ class Build7Preview(unittest.TestCase):
                 self.assertEqual(response.json, {"reply":"Pi uptime: 1d 1h 2m"})
             with messaging.connect() as db:
                 self.assertEqual(db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)
+
+    def test_response_limits_are_authorized_bounded_and_network_scoped(self):
+        from flask import Flask
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            app = Flask(__name__)
+            bot_library.install(app, messaging.connect, ("USA", "Philly"))
+            client = app.test_client()
+            headers = {"Authorization":"Bearer "+"a"*32}
+            with patch.object(bot_library, "admin_token", return_value="a"*32):
+                self.assertEqual(client.post("/api/bot-policy/USA",json={"cooldown":60,"burst":2}).status_code,403)
+                self.assertEqual(client.post("/api/bot-policy/USA",headers=headers,json={"cooldown":1,"burst":2}).status_code,400)
+                self.assertEqual(client.post("/api/bot-policy/USA",headers=headers,json={"cooldown":60,"burst":2}).status_code,200)
+            with messaging.connect() as db:
+                self.assertEqual(bot_library.rate_limits(db,"USA"),(60,2))
+                self.assertEqual(bot_library.rate_limits(db,"Philly"),(30,8))

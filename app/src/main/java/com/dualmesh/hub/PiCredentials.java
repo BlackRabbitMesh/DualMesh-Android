@@ -14,9 +14,15 @@ import javax.crypto.spec.GCMParameterSpec;
 
 final class PiCredentials {
     private static final String ALIAS="DualMeshPiAdmin";
+    private static final Object KEY_LOCK=new Object();
     private final SharedPreferences prefs;
     PiCredentials(SharedPreferences prefs){this.prefs=prefs;}
-    private synchronized SecretKey key() throws Exception{
+    private SecretKey key() throws Exception{
+        synchronized(KEY_LOCK){
+            return openKey();
+        }
+    }
+    private SecretKey openKey() throws Exception{
         KeyStore store=KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if(store.containsAlias(ALIAS))return (SecretKey)store.getKey(ALIAS,null);

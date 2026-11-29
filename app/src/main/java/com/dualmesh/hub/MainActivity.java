@@ -975,6 +975,7 @@ public final class MainActivity extends Activity {
         LinearLayout body=pageScroll();
         section(body,radio+" automatic replies");
         body.addView(ui.pill("Command library and templates",false,this::commandLibrary),margins(-2,-2,0,4,0,8));
+        body.addView(ui.pill("Response limits",false,()->botPolicy(origin(),radio)),margins(-2,-2,0,0,0,8));
         TextView status=ui.label("Loading rules…",14,ui.muted);
         body.addView(status);
         String endpoint=origin(),network=radio;
@@ -1030,6 +1031,31 @@ public final class MainActivity extends Activity {
             status.setText("Could not load rules");
             body.addView(ui.pill("Retry",false,() -> show(false)),margins(-2,-2,0,10,0,0));
         }},false);
+    }
+
+    private void botPolicy(String endpoint,String network){
+        submit(()->HubClient.request(endpoint,"/api/bot-policy/"+network,"GET",null),data->{
+            LinearLayout form=dialogFields();
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            EditText cooldown=field("Cooldown (seconds)",data.optString("cooldown"),true);
+            EditText burst=field("Replies per ten minutes",data.optString("burst"),true);
+            form.addView(ui.label("Cooldown (seconds) · 30–600",13,ui.muted));
+            form.addView(cooldown);
+            form.addView(ui.label("Replies per ten minutes · 1–8",13,ui.muted),margins(-1,-2,0,10,0,0));
+            form.addView(burst);
+            for(EditText control:new EditText[]{cooldown,burst})control.setInputType(InputType.TYPE_CLASS_NUMBER);
+            android.app.Dialog page=fullScreenPage(network+" bot limits",scroll);
+            form.addView(ui.pill("Save limits",true,()->{
+                try{
+                    int seconds=Integer.parseInt(cooldown.getText().toString());
+                    int count=Integer.parseInt(burst.getText().toString());
+                    if(seconds<30||seconds>600||count<1||count>8){toast("Use the limits shown above.");return;}
+                    JSONObject update=new JSONObject().put("cooldown",seconds).put("burst",count);
+                    withAdmin(endpoint,token->submit(()->HubClient.request(endpoint,"/api/bot-policy/"+network,"POST",update,token),
+                            saved->{page.dismiss();toast(network+" limits saved");},null,true));
+                }catch(NumberFormatException|org.json.JSONException invalid){toast("Enter numeric limits.");}
+            }),margins(-2,-2,0,10,0,0));
+        },null,true);
     }
 
     private void editBot(String endpoint,String network,JSONArray rules,int index) {
@@ -2953,24 +2979,24 @@ public final class MainActivity extends Activity {
 
     private LinearLayout item(LinearLayout parent,String glyph,String name,String subtitle,String trailing,Runnable action) {
         LinearLayout row = ui.row();
-        row.setPadding(dp(8),dp(5),dp(8),dp(5));
-        row.setMinimumHeight(dp(54));
-        View icon = ui.icon(glyph,ui.accent,20);
-        icon.setBackground(ui.shape(ui.tint,13,Color.TRANSPARENT));
-        row.addView(icon,lp(42,42));
+        row.setPadding(dp(10),dp(5),dp(10),dp(5));
+        row.setMinimumHeight(dp(52));
+        View icon = ui.icon(glyph,ui.accent,19);
+        icon.setBackground(ui.shape(ui.tint,11,Color.TRANSPARENT));
+        row.addView(icon,lp(36,36));
         LinearLayout text = ui.column();
         text.setPadding(dp(11),0,0,0);
         TextView header = ui.strong(name,15);
         ui.single(header);
-        TextView detail = ui.label(subtitle,13,ui.muted);
+        TextView detail = ui.label(subtitle,12,ui.muted);
         ui.single(detail);
         text.addView(header);
-        text.addView(detail,margins(-1,-2,0,5,0,0));
+        text.addView(detail,margins(-1,-2,0,3,0,0));
         row.addView(text,new LinearLayout.LayoutParams(0,-2,1));
         if (!trailing.isEmpty()) row.addView(ui.label(trailing,11,ui.muted),margins(-2,-2,8,0,0,0));
-        ui.action(row,ui.surface,16,ui.stroke,action);
+        ui.action(row,ui.surface,12,ui.stroke,action);
         row.setContentDescription(name + ", " + subtitle);
-        parent.addView(row,margins(-1,-2,0,0,0,6));
+        parent.addView(row,margins(-1,-2,0,0,0,4));
         return row;
     }
 

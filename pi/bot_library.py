@@ -12,6 +12,7 @@ from flask import jsonify, request
 from monitoring import admin_token, authorize
 
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS bot_policy(radio TEXT PRIMARY KEY,cooldown INTEGER NOT NULL,burst INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
 CREATE TABLE IF NOT EXISTS bot_solar(id INTEGER PRIMARY KEY,observed REAL,flux REAL);
 CREATE TABLE IF NOT EXISTS bot_weather(id INTEGER PRIMARY KEY,at REAL,forecast TEXT);
@@ -72,6 +73,26 @@ def install(app,connect,radios):
         return jsonify(ok=True,enabled=False)
 
 
+    @app.route("/api/bot-policy/<radio>",methods=["GET","POST"])
+    def bot_policy(radio):
+        if radio not in radios:
+            return jsonify(error="Invalid network"),400
+        if request.method=="GET":
+            with connect() as db:
+                cooldown,burst=rate_limits(db,radio)
+            return jsonify(cooldown=cooldown,burst=burst)
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict):
+            return jsonify(error="Invalid policy"),400
+        cooldown,burst=body.get("cooldown"),body.get("burst")
+        if type(cooldown) is not int or not 30<=cooldown<=600 or type(burst) is not int or not 1<=burst<=8:
+            return jsonify(error="Use a 30–600 second cooldown and 1–8 replies per 10 minutes"),400
+        with connect() as db:
+            db.execute("INSERT OR REPLACE INTO bot_policy VALUES(?,?,?)",(radio,cooldown,burst))
+        return jsonify(cooldown=cooldown,burst=burst)
+
     @app.post("/api/bot-preview/<radio>")
     def preview_bot(radio):
         if not authorize(admin_token()):
@@ -87,6 +108,11 @@ def install(app,connect,radios):
         with connect() as db:
             result=render(db,radio,trigger,reply,time.time())
         return jsonify(reply=mesh_reply(result))
+
+
+def rate_limits(db,radio):
+    row=db.execute("SELECT cooldown,burst FROM bot_policy WHERE radio=?",(radio,)).fetchone()
+    return tuple(row) if row else (30,8)
 
 
 def mesh_reply(reply):

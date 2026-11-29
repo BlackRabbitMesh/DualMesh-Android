@@ -35,3 +35,4 @@ This candidate starts at Build 6 commit `84834b6`. The acceptance record follows
 [Signing steps and physical procedure](BUILD7-VERIFICATION.md)
 - **Implemented and tested** · Repeater login reports the firmware-authenticated role without sending a CLI command. The Pi credential lookup rejects an operation prepared for a different active Pi address.
 - **Implemented but awaiting physical verification** · Repeater credentials can be saved or cleared per Pi, network, and public key. Temporary settings use the same radio editor with an explicit 1–30 minute duration and confirmation.
+- **Implemented and tested** · Network-specific bot rate limits require Pi administration and preserve existing defaults. Compact shared rows now carry the same visual treatment across list screens. The emulator capture includes light and dark at the same standard viewport.

@@ -64,10 +64,11 @@ def run_bot(db, radio, payload, now):
     if not db.execute("INSERT OR IGNORE INTO bot_seen VALUES(?,?,?)", (radio, fingerprint, now)).rowcount:
         return
     last = db.execute("SELECT sent FROM bot_last WHERE radio=?", (radio,)).fetchone()
-    if last and now - last["sent"] < 30:
+    cooldown,burst=bot_library.rate_limits(db,radio)
+    if last and now - last["sent"] < cooldown:
         return
     # Cap bursts per network in addition to the existing durable cooldown and deduplication.
-    if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= 8:
+    if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= burst:
         return
     reply = bot_library.render(db,radio,command,rule["reply"],now,payload)
     reply = bot_library.mesh_reply(reply)
