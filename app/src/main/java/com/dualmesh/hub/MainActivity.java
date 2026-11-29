@@ -972,11 +972,11 @@ public final class MainActivity extends Activity {
     }
 
     private void bots() {
-        title("Bots",null,"",null);
+        title("Bots","settings","Response limits",()->botPolicy(origin(),radio));
         LinearLayout body=pageScroll();
         section(body,radio+" automatic replies");
         body.addView(ui.pill("Command library and templates",false,this::commandLibrary),margins(-2,-2,0,4,0,8));
-        body.addView(ui.pill("Response limits",false,()->botPolicy(origin(),radio)),margins(-2,-2,0,0,0,8));
+
         TextView status=ui.label("Loading rules…",14,ui.muted);
         body.addView(status);
         String endpoint=origin(),network=radio;
@@ -992,6 +992,7 @@ public final class MainActivity extends Activity {
             JSONObject activity=object(data,"activity");
             JSONArray totals=activity.optJSONArray("totals"), recent=activity.optJSONArray("recent");
             if (rules==null) return;
+            LinearLayout ruleGroup=card(body);
             for (int i=0;i<rules.length();i++) {
                 JSONObject rule=rules.optJSONObject(i);
                 if (rule==null) continue;
@@ -1006,7 +1007,7 @@ public final class MainActivity extends Activity {
                         caption=total.optInt("count")+" responses · last "+shortTime(Math.round(total.optDouble("last",0)*1000));
                     }
                 }
-                LinearLayout line=item(body,"bot",trigger,caption,"",() -> editBot(endpoint,network,rules,index));
+                LinearLayout line=item(ruleGroup,"bot",trigger,caption,"",() -> editBot(endpoint,network,rules,index));
                 Switch enabled=toggle("",rule.optInt("enabled")!=0);
                 enabled.setContentDescription("Enable "+trigger);
                 enabled.setOnCheckedChangeListener((view,checked) -> {
@@ -1217,9 +1218,12 @@ public final class MainActivity extends Activity {
         floating(actions,"pin","Center phone GPS",() -> mapAction("centerGPS()"));
         floating(actions,"search","Find map node",this::mapNodeSearch);
         floating(actions,"map","Fit all markers",() -> mapAction("if(typeof fitMesh==='function')fitMesh()"));
-        floating(actions,"settings","Map layers",this::mapFilters);
-        floating(actions,"room","Choose basemap",this::basemapChoice);
-        floating(actions,"refresh","Reload map",() -> { if (web != null) web.reload(); });
+        LinearLayout layerActions=ui.column();
+        floating(layerActions,"settings","Map layers",this::mapFilters);
+        floating(layerActions,"room","Choose basemap",this::basemapChoice);
+        FrameLayout.LayoutParams layers=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
+        layers.setMargins(0,dp(52),dp(12),0);
+        map.addView(layerActions,layers);
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.BOTTOM);
         placement.setMargins(0,0,dp(12),dp(43));
         map.addView(actions,placement);
@@ -1369,8 +1373,9 @@ public final class MainActivity extends Activity {
         if (homeContent == null) return;
         homeContent.removeAllViews();
         if (!origin().equals(telemetryOrigin)) telemetry = new JSONObject();
-        section(homeContent,"Radios");
-        for (String network : HubClient.NETWORKS) {
+        homeContent.addView(presentation.segments(HubClient.NETWORKS,radio,this::chooseRadio),
+                margins(-1,-2,0,0,0,10));
+        for (String network : new String[]{radio}) {
             JSONObject data = object(telemetry,network);
             JSONObject identity = object(data,"info"), core = object(data,"core"),
                     signal = object(data,"signal"), packets = object(data,"packets");
@@ -1386,6 +1391,14 @@ public final class MainActivity extends Activity {
             TextView identityLine=ui.label(identity.optString("public_key","Public key unavailable"),11,ui.muted);
             identityLine.setTextIsSelectable(true);
             radioCard.addView(identityLine,margins(-1,-2,0,4,0,0));
+            radioCard.setBackground(ui.shape(online?ui.tint:ui.surface,18,Color.TRANSPARENT));
+            metricRow(radioCard,"Frequency",value(identity,"radio_freq"," MHz"),"Battery",
+                    online&&core.optInt("battery_mv")>0?String.format(Locale.US,"%.2f V",core.optInt("battery_mv")/1000d):"—");
+            LinearLayout tools=card(homeContent);
+            item(tools,"tower","Manage "+network,"Configuration, channels and radio operations","",()->manageLocalRadio(network));
+            item(tools,"channel","Broadcast advert","Choose direct or flood advertisement","",()->advertChoices(network));
+            section(homeContent,"Telemetry");
+            radioCard=card(homeContent);
             metricRow(radioCard,"Firmware",device.optString("ver",device.optString("fw ver","—")),
                     "Storage",value(battery,"used_kb"," KB")+" / "+value(battery,"total_kb"," KB"));
             metricRow(radioCard,"Temperature","Unavailable","Path mode",value(device,"path_hash_mode",""));
@@ -1401,13 +1414,35 @@ public final class MainActivity extends Activity {
                             value(packets,"recv","") + " / " + value(packets,"sent","") : "—",
                     "Uptime",online ? value(core,"uptime_secs"," s") : "—");
             metricRow(radioCard,"Known nodes",value(data,"nodes",""),"Link",online ? "USB online" : "Unavailable");
-            radioCard.addView(ui.pill("Manage "+network,false,()->manageLocalRadio(network)),margins(-2,-2,0,7,0,0));
+
         }
         section(homeContent,"Quick access");
         item(homeContent,"messages","Open chats","Channels and private messages","",() -> selectTab(Tab.MESSAGES));
         item(homeContent,"bot","Bot activity","Automatic replies and history","",() -> selectTab(Tab.BOTS));
         item(homeContent,"map","Network traffic","Live packet monitor","",() -> selectTab(Tab.TRAFFIC));
         item(homeContent,"pin","GPS tracking",prefs.getString("status","Tracking stopped"),"",() -> selectTab(Tab.SETTINGS));
+    }
+
+    private void advertChoices(String network) {
+        LinearLayout actions=ui.column();
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(actions);
+        android.app.Dialog dialog=fullScreenPage(network+" · Advertise",scroll);
+        item(actions,"tower","Direct advert","One-hop broadcast","",()->{
+            dialog.dismiss();
+            confirmCommand(network,"Broadcast a direct advert on "+network+"?",advertPayload(false));
+        });
+        item(actions,"tower","Flood advert","Allow mesh repeaters to forward the advert","",()->{
+            dialog.dismiss();
+            confirmCommand(network,"Broadcast a flood advert on "+network+"?",advertPayload(true));
+        });
+    }
+
+    private JSONObject advertPayload(boolean flood) {
+        JSONObject payload=new JSONObject();
+        try{payload.put("action",flood?"local_flood_advert":"local_advert");}
+        catch(org.json.JSONException impossible){throw new IllegalStateException(impossible);}
+        return payload;
     }
 
     private JSONObject object(JSONObject object,String field) {
@@ -1714,7 +1749,12 @@ public final class MainActivity extends Activity {
         scroll.addView(fields);
         fields.addView(ui.label("Current · "+value(values,"radio_freq"," MHz")+" · "+value(values,"radio_bw"," kHz")
                 +" · SF "+value(values,"radio_sf","")+" · CR "+value(values,"radio_cr",""),13,ui.muted));
+        TextView currentPreset=ui.label("Finding matching preset…",13,ui.muted);
+        fields.addView(currentPreset,margins(-1,-2,0,7,0,0));
+        LinearLayout presetActions=ui.column();
+        fields.addView(presetActions,margins(-1,-2,0,5,0,0));
         section(fields,"Proposed settings");
+        fields.addView(ui.label("Frequency (MHz)",13,ui.muted));
         EditText frequency=field("Frequency (MHz)",values.optString("radio_freq",""),true);
         frequency.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
         fields.addView(frequency,margins(-1,-2,0,0,0,8));
@@ -1727,6 +1767,7 @@ public final class MainActivity extends Activity {
             adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
             input.setAdapter(adapter);
             input.setContentDescription(labels[i]);
+            input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ui.muted));
             fields.addView(ui.label(labels[i],13,ui.muted));
             fields.addView(input,margins(-1,48,0,0,0,8));
             options[i]=input;
@@ -1741,7 +1782,8 @@ public final class MainActivity extends Activity {
         select.accept(initial);
         android.app.Dialog page=fullScreenPage(heading,scroll);
         String endpoint=origin();
-        fields.addView(ui.pill("Choose preset",false,()->submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
+        presetMatches(endpoint,values,currentPreset::setText);
+        presetActions.addView(ui.pill("Choose preset",false,()->submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
             if(!page.isShowing())return;
             LinearLayout list=dialogFields();ScrollView pickerScroll=new ScrollView(this);pickerScroll.addView(list);
             EditText search=field("Search usable presets","",true);list.addView(ui.searchBar(search));
@@ -1946,10 +1988,9 @@ public final class MainActivity extends Activity {
         LinearLayout fields=dialogFields();
         fields.addView(ui.label(warning,14,ui.text));
         String endpoint=origin();
-        new AlertDialog.Builder(this).setTitle("Confirm "+network+" change").setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Apply",(dialog,id)->withAdmin(endpoint,access->submit(
-                    ()->HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
-                    result->pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true))).show();
+        ui.filterSheet("Confirm "+network+" change",fields,null,null,()->withAdmin(endpoint,access->submit(
+                ()->HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
+                result->pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true)));
     }
 
     private void pollRadioCommand(String endpoint,String network,long command,int attempt) {
@@ -1983,16 +2024,16 @@ public final class MainActivity extends Activity {
     private static final int EXPORT_JSON=913, IMPORT_JSON=914;
 
     private void trafficView() {
-        title("Packet monitor","settings","Packet monitor filters",this::trafficFilters);
-        LinearLayout choices=ui.row();
-        for(String network:new String[]{"All","USA","Philly"}){
-            choices.addView(ui.pill(network,network.equals(trafficNet),()->{trafficNet=network;show(false);}),margins(-2,-2,0,0,6,0));
-        }
-        screen.addView(choices,margins(-1,-2,16,0,16,4));
+        LinearLayout bar=presentation.toolbar("Live Traffic");
+        bar.addView(ui.iconButton("share","Export observations",Color.TRANSPARENT,ui.text,this::exportTraffic),lp(48,48));
+        bar.addView(ui.iconButton(pausedTraffic?"play":"pause",pausedTraffic?"Resume live traffic":"Pause live traffic",
+                Color.TRANSPARENT,ui.text,()->{pausedTraffic=!pausedTraffic;show(false);}),lp(48,48));
+        bar.addView(ui.iconButton("settings","Packet monitor filters",Color.TRANSPARENT,ui.text,this::trafficFilters),lp(48,48));
+        screen.addView(bar);
+        screen.addView(presentation.segments(new String[]{"All","USA","Philly"},trafficNet,network->{
+            trafficNet=network;show(false);
+        }),margins(-1,-2,14,0,14,4));
         search("Search packets");
-        screen.addView(ui.pill(pausedTraffic?"Resume live traffic":"Pause live traffic",pausedTraffic,()->{
-            pausedTraffic=!pausedTraffic;show(false);
-        }),margins(-2,-2,16,0,0,3));
         trafficContent=pageScroll();
         empty(trafficContent,"Waiting for the Pi","Packet collection runs on the Pi.");
         updateTraffic(true);
@@ -2012,11 +2053,11 @@ public final class MainActivity extends Activity {
             if(stats!=null) for(int i=0;i<stats.length();i++){
                 JSONObject group=stats.optJSONObject(i);
                 if(group==null||!trafficNet.equals("All")&&!trafficNet.equals(group.optString("radio")))continue;
-                TextView summary=ui.label(group.optString("radio")+" · "+group.optInt("count")+" retained · "+group.optInt("duplicates")+" duplicates"
-                    +"\nMean RSSI "+prettySignal(group,"avg_rssi"," dBm")+" · SNR "+prettySignal(group,"avg_snr"," dB"),12,ui.muted);
-                content.addView(summary,margins(-1,-2,4,4,0,8));
+                LinearLayout summary=card(content);
+                summary.addView(ui.strong(group.optString("radio")+" · "+group.optInt("count")+" retained",14));
+                metricRow(summary,"Mean RSSI",prettySignal(group,"avg_rssi"," dBm"),"Mean SNR",prettySignal(group,"avg_snr"," dB"));
+                metricRow(summary,"Duplicates",Integer.toString(group.optInt("duplicates")),"Collection",pausedTraffic?"Display paused":"Live");
             }
-            content.addView(ui.pill("Export observations",false,()->exportTraffic()),margins(-2,-2,0,3,0,8));
             if(packets==null||packets.length()==0){empty(content,"No observations","Wait for RF traffic or adjust your filters.");return;}
             for(int i=0;i<packets.length();i++){
                 JSONObject packet=packets.optJSONObject(i);
@@ -2024,7 +2065,10 @@ public final class MainActivity extends Activity {
                 String scope=packet.optString("radio")+" · "+packet.optString("kind");
                 String detail=prettySignal(packet,"rssi"," dBm")+" · "+prettySignal(packet,"snr"," dB")
                         +" · "+value(packet,"hops"," hops")+(packet.optInt("duplicate")!=0?" · Duplicate":"");
-                item(content,"tower",scope,detail,shortTime(packet.optLong("at")*1000),()->packetDetails(packet));
+                LinearLayout packetCard=card(content);
+                item(packetCard,"tower",scope,detail,shortTime(packet.optLong("at")*1000),()->packetDetails(packet));
+                String decoded=packet.optString("decoded","");
+                if(!decoded.isEmpty()&&!"null".equals(decoded))packetCard.addView(ui.label(decoded,12,ui.muted));
             }
             if(packets.length()>=trafficLimit&&trafficLimit<500){
                 content.addView(ui.pill("Load older observations",false,()->{trafficLimit=Math.min(500,trafficLimit+120);updateTraffic(true);}));
@@ -3027,11 +3071,16 @@ public final class MainActivity extends Activity {
             if(target!=null&&target!=composer)return;
             LinearLayout fields=dialogFields();
             EditText search=field("Search commands","",true);
-            fields.addView(search);
-            ScrollView scroll=new ScrollView(this);LinearLayout list=ui.column();scroll.addView(list);
-            fields.addView(scroll,lp(-1,290));
-            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Bot command library").setView(fields).setNegativeButton("Done",null)
-                    .setNeutralButton("Profiles",(view,id)->commandProfiles()).setPositiveButton("Templates",(view,id)->botTemplates(data)).create();
+            fields.addView(ui.searchBar(search));
+            LinearLayout actions=ui.row();
+            actions.addView(ui.pill("Profiles",false,this::commandProfiles),new LinearLayout.LayoutParams(0,-2,1));
+            actions.addView(ui.pill("Templates",false,()->botTemplates(data)),new LinearLayout.LayoutParams(0,-2,1));
+            fields.addView(actions);
+            ScrollView scroll=new ScrollView(this);
+            LinearLayout list=ui.column();
+            scroll.addView(list);
+            fields.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            android.app.Dialog dialog=fullScreenPage("Bot command library",fields);
             Consumer<String> draw=query->{
                 list.removeAllViews();
                 JSONArray defaults=data.optJSONArray("commands"),local=localCommands();
@@ -3056,7 +3105,7 @@ public final class MainActivity extends Activity {
                 }
                 if(list.getChildCount()==0)empty(list,"No matching commands","Try another search.");
             };
-            draw.accept("");watch(search,draw);dialog.show();
+            draw.accept("");watch(search,draw);
         },null,true);
     }
     private void commandProfiles(){

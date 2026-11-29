@@ -68,7 +68,7 @@ public class MainActivityUiTest {
             assertTrue(withDescription(root,"My Nodes").performClick());
             assertNotNull(withText(root,"Packets RX / TX"));
             assertTrue(withDescription(root,"Reception · open packet monitor").performClick());
-            assertNotNull(withText(root,"Packet monitor"));
+            assertNotNull(withText(root,"Live Traffic"));
             assertNotNull(withHint(root,"Search packets"));
             assertTrue(withDescription(root,"Chats").performClick());
             layout(root,320,568);

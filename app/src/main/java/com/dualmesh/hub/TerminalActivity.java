@@ -82,9 +82,10 @@ public final class TerminalActivity extends Activity {
         });
         LinearLayout toolbar=ui.row();
         toolbar.addView(ui.iconButton("back","Back",0,ui.text,this::finish),lp(44,48));
-        TextView heading=ui.strong("Pi terminal",22);
+        TextView heading=ui.strong("Pi terminal",18);
         toolbar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        toolbar.addView(ui.pill("New",true,this::connectDialog),lp(-2,-2));
+        toolbar.addView(ui.iconButton("plus","New SSH connection",0,ui.accent,this::connectDialog),lp(48,48));
+        toolbar.addView(ui.pill("Saved",false,this::savedConnections),lp(-2,-2));
         toolbar.addView(ui.pill("Sessions",false,this::sessions),lp(-2,-2));
         root.addView(toolbar);
         status=ui.label("Disconnected",13,ui.muted);
@@ -173,6 +174,41 @@ public final class TerminalActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:0));
         input.setSingleLine(true);
         return input;
+    }
+
+    private void savedConnections() {
+        LinearLayout connectionsList=ui.column();
+        connectionsList.setPadding(ui.dp(12),0,ui.dp(12),0);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(connectionsList);
+        android.app.Dialog page=ui.managementPage("Saved SSH connections",scroll);
+        HubPresentation presentation=new HubPresentation(ui);
+        for(String entry:getPreferences(0).getStringSet("ssh_profiles",java.util.Collections.emptySet())){
+            try{
+                JSONObject profile=new JSONObject(entry);
+                String host=profile.getString("host"), account=profile.getString("user");
+                int port=profile.getInt("port");
+                connectionsList.addView(presentation.listEntry("tower",account+"@"+host,"SSH · Port "+port,
+                        "","",0,()->{page.dismiss();connectSaved(host,port,account);}));
+            }catch(org.json.JSONException ignored){ /* An unreadable profile cannot be opened. */ }
+        }
+        if(connectionsList.getChildCount()==0)connectionsList.addView(ui.label("No saved SSH connections",14,ui.muted));
+        connectionsList.addView(ui.pill("New SSH connection",true,()->{page.dismiss();connectDialog();}));
+    }
+
+    private void connectSaved(String host,int port,String account) {
+        String key=credentialKey(host,Integer.toString(port),account);
+        Runnable connect=()->{
+            try{
+                String sealed=getPreferences(0).getString(key,"");
+                if(sealed.isEmpty()){toast("No saved credential for this account.");return;}
+                JSONObject secret=new JSONObject(openCredential(sealed,key));
+                String pinned=getPreferences(0).getString(pinKey(host,port),"");
+                begin(host,port,account,pinned,secret.optString("password"),secret.optString("pem"),false,false);
+            }catch(Exception error){toast("Could not unlock saved credentials.");}
+        };
+        if(getPreferences(0).getBoolean(key+":auth",false))authenticate(connect);
+        else connect.run();
     }
 
     private void connectDialog(){
