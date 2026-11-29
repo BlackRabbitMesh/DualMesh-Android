@@ -69,7 +69,7 @@ def run_bot(db, radio, payload, now):
     # Cap bursts per network in addition to the existing durable cooldown and deduplication.
     if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= 8:
         return
-    reply = bot_library.render(db,radio,command,rule["reply"],now)
+    reply = bot_library.render(db,radio,command,rule["reply"],now,payload)
     reply = reply.encode("utf-8")[:120].decode("utf-8","ignore")
     ident = enqueue(db, radio, "channel", str(channel), reply)
     db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))
@@ -253,6 +253,8 @@ async def read_channel(mc,radio,slot):
         with connect() as db:
             name=result.payload.get("channel_name","")
             secret=result.payload.get("channel_secret")
+            if name=="" and secret!=bytes(16):
+                return None
             fingerprint=hashlib.sha256(secret).hexdigest() if isinstance(secret,bytes) else None
             db.execute("BEGIN IMMEDIATE")
             previous,generation=channel_snapshot(db,radio,slot)

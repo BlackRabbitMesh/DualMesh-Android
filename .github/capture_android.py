@@ -12,8 +12,8 @@ def adb(*args, output=None):
     return subprocess.run(["adb", *args], check=True, stdout=output, timeout=55)
 
 
-def find(label, click=False):
-    for _ in range(8):
+def find(label, click=False, attempts=8):
+    for _ in range(attempts):
         try:
             adb("shell","rm","-f","/sdcard/dualmesh-window.xml",output=subprocess.DEVNULL)
             adb("shell","uiautomator","dump","/sdcard/dualmesh-window.xml",output=subprocess.DEVNULL)
@@ -76,7 +76,7 @@ def capture(name, size):
     shot(folder,"05-map")
     tap("Settings")
     shot(folder,"06-more")
-    tap("Bots")
+    tap_scrolling("Bots")
     find("Could not load rules")
     shot(folder,"07-bots")
     back()
@@ -88,11 +88,16 @@ def capture(name, size):
 
 
 def tap_scrolling(label):
-    try:
-        tap(label)
-    except RuntimeError:
-        adb("shell","input","swipe","200","680","200","270","400")
-        tap(label)
+    geometry=adb("shell","wm","size",output=subprocess.PIPE).stdout.decode()
+    width,height=map(int,re.findall(r"(\d+)x(\d+)",geometry)[-1])
+    for attempt in range(4):
+        try:
+            find(label,click=True,attempts=2)
+            return
+        except RuntimeError:
+            if attempt==3:
+                raise
+            adb("shell","input","swipe",str(width//2),str(int(height*.77)),str(width//2),str(int(height*.34)),"400")
 
 
 def verify_ssh():

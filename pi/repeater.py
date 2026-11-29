@@ -12,14 +12,21 @@ from monitoring import admin_token, authorize, decode_secret, parse_command, sea
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS repeater_jobs(id INTEGER PRIMARY KEY, radio TEXT, target TEXT, command TEXT,
     sealed_secret TEXT, state TEXT, created REAL, result TEXT);
+CREATE TABLE IF NOT EXISTS repeater_samples(id INTEGER PRIMARY KEY,radio TEXT,target TEXT,at REAL,kind TEXT,payload TEXT);
+CREATE INDEX IF NOT EXISTS repeater_sample_target ON repeater_samples(radio,target,id);
 CREATE INDEX IF NOT EXISTS repeater_queue ON repeater_jobs(radio,state,id);
 """
 SETTINGS={
     "radio": "radio", "tx": "tx", "lat":"lat", "lon":"lon", "name":"name", "repeat":"repeat",
     "path.hash.mode":"path.hash.mode", "loop.detect":"loop.detect",
-    "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval"
+    "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval",
+    "owner.info":"owner.info"
 }
-READS={"get "+key for key in SETTINGS}|{"ver","board","time"}
+READS={"get "+key for key in SETTINGS}|{"ver","board","time","neighbors","region home","region get *"}
+
+
+def changes(command):
+    return command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop")
 
 
 def validate(command,confirmed):
@@ -29,7 +36,15 @@ def validate(command,confirmed):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
-    if command=="reboot":
+    if command in ("reboot","discover.neighbors","advert","advert.zerohop"):
+        return
+    if re.fullmatch(r"neighbor\.remove [a-f0-9]{64}",command):
+        return
+    if command.startswith("tempradio "):
+        items=command[10:].split(",")
+        if len(items)!=5 or not 1<=int(items[4])<=30:
+            raise ValueError("Temporary radio duration must be 1–30 minutes")
+        parse_command(dict(action="radio",confirm=True,freq=float(items[0]),bw=float(items[1]),sf=int(items[2]),cr=int(items[3])))
         return
     match=re.fullmatch(r"set ([a-z.]+) (.+)",command)
     if not match or match[1] not in SETTINGS:
@@ -43,6 +58,9 @@ def validate(command,confirmed):
     elif key in ("lat","lon"):
         if not abs(float(value))<=(90 if key=="lat" else 180):
             raise ValueError("Invalid coordinate")
+    elif key=="owner.info":
+        if len(value.encode())>65:
+            raise ValueError("Owner information exceeds 65 bytes")
     elif key=="name":
         if len(value.encode())>23:
             raise ValueError("Advertised name must be at most 23 bytes")
@@ -82,6 +100,17 @@ def install(app,connect,radios):
                                VALUES(?,?,?,?,'queued',?)""",
                              (radio,key,command,seal_secret(password.encode().hex(),token),time.time())).lastrowid
         return jsonify(id=ident,state="queued"),202
+
+    @app.get("/api/repeater/<radio>/history/<key>")
+    def repeater_history(radio,key):
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        if radio not in radios or not re.fullmatch("[a-f0-9]{64}",key):
+            return jsonify(error="Invalid repeater"),400
+        with connect() as db:
+            values=[dict(row,payload=json.loads(row["payload"])) for row in db.execute(
+                "SELECT at,kind,payload FROM repeater_samples WHERE radio=? AND target=? ORDER BY id DESC LIMIT 40",(radio,key))]
+        return jsonify(samples=values)
 
     @app.get("/api/repeater/<radio>/<int:ident>")
     def repeater_result(radio,ident):
@@ -162,11 +191,14 @@ async def run(mc,radio,connect):
             auth=await login(mc,key,password)
             if not auth or "is_admin" not in auth:
                 state="login rejected"
-            elif (command.startswith("set ") or command=="reboot") and not auth["is_admin"]:
+            elif changes(command) and not auth["is_admin"]:
                 state="administrator required"
             elif command in ("status","telemetry"):
                 reader=mc.commands.req_status_sync if command=="status" else mc.commands.req_telemetry_sync
+                started=time.monotonic()
                 value=await asyncio.wait_for(reader(mc.contacts[key],timeout=12),timeout=18)
+                if command=="status" and isinstance(value,dict):
+                    value=dict(value,round_trip_ms=round((time.monotonic()-started)*1000))
                 state="response" if value is not None else "unconfirmed"
             else:
                 state,value=await cli(mc,key,command)
@@ -177,5 +209,11 @@ async def run(mc,radio,connect):
         # Never retry a possibly delivered command or expose exception arguments.
         state="unconfirmed"
     with connect() as db:
+        if state=="response" and command in ("status","telemetry") and isinstance(value,dict):
+            db.execute("INSERT INTO repeater_samples(radio,target,at,kind,payload) VALUES(?,?,?,?,?)",
+                       (radio,key,time.time(),command,json.dumps(value,default=str)))
+            db.execute("""DELETE FROM repeater_samples WHERE radio=? AND target=? AND id <
+                  COALESCE((SELECT id FROM repeater_samples WHERE radio=? AND target=? ORDER BY id DESC LIMIT 1 OFFSET 39),0)""",
+                  (radio,key,radio,key))
         db.execute("UPDATE repeater_jobs SET state=?,result=? WHERE id=?",
                    (state,json.dumps(value,default=lambda item: item.hex() if isinstance(item,bytes) else str(item)),job["id"]))

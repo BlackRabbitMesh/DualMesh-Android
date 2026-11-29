@@ -26,7 +26,9 @@ TEMPLATES={
     "ping": "pong", "health": "DualMesh collector is responding", "signal":"Radio signal",
     "stats":"Radio statistics", "uptime":"Radio uptime", "nodes":"Known nodes",
     "time":"UTC time", "help":"Available commands", "about":"DualMesh HUB auto-responder",
-    "weather":"Weather forecast", "custom":"Enter a custom response",
+    "weather":"Weather forecast", "wx":"Weather forecast", "custom":"Enter a custom response",
+    "version":"DualMesh HUB Build 6", "info":"DualMesh HUB Pi companion",
+    "status":"Live collector status", "path":"Observed incoming hop count", "trace":"Observed incoming route",
 }
 WEATHER_URL=os.environ.get("DUALMESH_WEATHER_FORECAST_URL","")
 WEATHER_PATTERN=r"https://api\.weather\.gov/gridpoints/[A-Z]{3}/[0-9]{1,4},[0-9]{1,4}/forecast"
@@ -36,7 +38,7 @@ def install(app,connect,radios):
     @app.get("/api/bot-library")
     def bot_library():
         return jsonify(source=SOURCE,commands=[dict(command=c,description=d,parameters=p) for c,d,p in LIBRARY],
-                       templates=[dict(id=k,reply=v,enabled=False,available=k!="weather" or bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL)))
+                       templates=[dict(id=k,reply=v,enabled=False,available=k not in ("weather","wx") or bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL)))
                                   for k,v in TEMPLATES.items()])
 
     @app.post("/api/bot-library/<radio>")
@@ -52,7 +54,7 @@ def install(app,connect,radios):
                 not re.fullmatch(r"![\w-]{1,40}",trigger) or (name=="custom" and
                 (not isinstance(reply,str) or not reply.strip() or reply.startswith("!") or len(reply.encode())>120))):
             return jsonify(error="Invalid template, trigger or custom reply"),400
-        if name=="weather" and not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
+        if name in ("weather","wx") and not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
             return jsonify(error="Configure a weather.gov grid-point forecast source first"),409
         with connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -66,10 +68,13 @@ def install(app,connect,radios):
         return jsonify(ok=True,enabled=False)
 
 
-def render(db,radio,trigger,reply,now):
+def render(db,radio,trigger,reply,now,packet=None):
     template=db.execute("SELECT id FROM bot_templates WHERE radio=? AND trigger=?",(radio,trigger)).fetchone()
+    packet=packet or {}
     if not template:
-        return reply
+        return (reply.replace("{network}",radio).replace("{time}",datetime.now(timezone.utc).strftime("%H:%M UTC"))
+                     .replace("{snr}",str(packet.get("SNR",packet.get("snr","unavailable")))))
+
     kind=template[0]
     if kind=="time":
         return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -79,7 +84,16 @@ def render(db,radio,trigger,reply,now):
     if kind=="help":
         names=[row[0] for row in db.execute("SELECT trigger FROM bot_rules WHERE radio=? AND enabled=1 ORDER BY trigger",(radio,))]
         return "Commands: "+", ".join(names)
-    if kind=="weather":
+    if kind=="status":
+        row=db.execute("SELECT online,updated FROM radio_state WHERE radio=?",(radio,)).fetchone()
+        return f"{radio}: "+("USB companion online" if row and row[0] and now-row[1]<30 else "USB state unavailable")
+    if kind in ("path","trace"):
+        hops=packet.get("path_len")
+        if hops==255:return f"{radio}: direct reception reported"
+        if type(hops) is int and 0<=hops<=63:
+            return f"{radio}: {hops} observed hops; full path unavailable in companion message"
+        return f"{radio}: path unavailable for this message"
+    if kind in ("weather","wx"):
         row=db.execute("SELECT at,forecast FROM bot_weather WHERE id=1").fetchone()
         return row[1] if row and now-row[0]<3600 else "Weather data unavailable"
     fields={

@@ -3,6 +3,8 @@ import json
 import math
 from pathlib import Path
 import uuid
+import urllib.request
+from datetime import date
 
 from flask import jsonify, request
 
@@ -10,6 +12,7 @@ from monitoring import admin_token, authorize, parse_command
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS custom_presets(id TEXT PRIMARY KEY,payload TEXT);
+CREATE TABLE IF NOT EXISTS preset_catalog(id INTEGER PRIMARY KEY,contents TEXT);
 CREATE TABLE IF NOT EXISTS preset_favorites(id TEXT PRIMARY KEY);
 """
 BUILTINS=tuple(json.loads(Path(__file__).with_name("radio-presets.json").read_text()))
@@ -33,7 +36,8 @@ def install(app,connect):
     @app.get("/api/presets")
     def get_presets():
         with connect() as db:
-            values=list(BUILTINS)+[{**json.loads(row["payload"]),"id":row["id"],"custom":True}
+            saved=db.execute("SELECT contents FROM preset_catalog WHERE id=1").fetchone()
+            values=(json.loads(saved[0]) if saved else list(BUILTINS))+[{**json.loads(row["payload"]),"id":row["id"],"custom":True}
                                    for row in db.execute("SELECT * FROM custom_presets ORDER BY id")]
             favorites={row[0] for row in db.execute("SELECT id FROM preset_favorites")}
         result=[]
@@ -45,6 +49,35 @@ def install(app,connect):
                 applicable=False
             result.append(dict(value,favorite=value["id"] in favorites,applicable=applicable))
         return jsonify(presets=result,schema_version=1)
+
+    @app.post("/api/presets/refresh")
+    def refresh_presets():
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        upstream="https://api.meshcore.nz/api/v1/config"
+        try:
+            req=urllib.request.Request(upstream,headers={"User-Agent":"DualMesh HUB/6"})
+            with urllib.request.urlopen(req,timeout=8) as response:
+                body=json.loads(response.read(256*1024))
+            entries=body["config"]["suggested_radio_settings"]["entries"]
+            if not 1<=len(entries)<=150:raise ValueError("Unexpected catalog length")
+            previous={item["name"]:item["id"] for item in BUILTINS}
+            values=[]
+            for entry in entries:
+                name=entry["title"]
+                item=validate(dict(name=name,freq=float(entry["frequency"]),bw=float(entry["bandwidth"]),
+                                   sf=int(entry["spreading_factor"]),cr=int(entry["coding_rate"])))
+                item.update(id=previous.get(name,uuid.uuid5(uuid.NAMESPACE_URL,upstream+"#"+name).hex),
+                            source=upstream,retrieved=date.today().isoformat())
+                mode=entry.get("network_settings",{}).get("path_hash_size")
+                if mode in (1,2,3):item["path_hash_size"]=mode
+                values.append(item)
+            values.extend(item for item in BUILTINS if item["source"]!=upstream)
+            with connect() as db:
+                db.execute("INSERT OR REPLACE INTO preset_catalog VALUES(1,?)",(json.dumps(values),))
+            return jsonify(count=len(values))
+        except (OSError,ValueError,TypeError,KeyError) as error:
+            return jsonify(error="Official preset catalog unavailable or invalid"),502
 
     @app.post("/api/presets")
     def edit_presets():

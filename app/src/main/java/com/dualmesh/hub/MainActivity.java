@@ -857,6 +857,10 @@ public final class MainActivity extends Activity {
             return;
         }
         section(rows, list.size() + (list.size() == 1 ? " node" : " nodes"));
+        java.util.Map<String,LinearLayout> activityGroups=new java.util.LinkedHashMap<>();
+        for(String name:new String[]{"Live · last 15 minutes","Recently heard · last day","Older or unknown"}){
+            LinearLayout group=ui.column();group.setVisibility(View.GONE);rows.addView(group);activityGroups.put(name,group);
+        }
         for (JSONObject node : list) {
             String key = node.optString("key");
             String role = nodeType(key);
@@ -868,9 +872,14 @@ public final class MainActivity extends Activity {
                 case "Companion": glyph = "person"; break;
                 default: glyph = "brand";
             }
-            LinearLayout line = item(rows,glyph,Conversations.contactName(node),
-                    role + "  ·  " + (lastHeard(node)>0 ? shortTime(lastHeard(node)*1000) : Conversations.shortKey(key)) + (node.optInt("hidden") != 0 ? "  ·  Hidden" : ""),
-                    "", () -> contactDialog(node));
+            long elapsed=System.currentTimeMillis()/1000-lastHeard(node);
+            String groupName=elapsed<900?"Live · last 15 minutes":elapsed<86400?"Recently heard · last day":"Older or unknown";
+            LinearLayout group=activityGroups.get(groupName);
+            if(group.getVisibility()!=View.VISIBLE){group.setVisibility(View.VISIBLE);section(group,groupName);}
+            String hops=node.has("observed_hops")?(node.optInt("observed_hops")==0?" · Direct":" · "+node.optInt("observed_hops")+" hops"):"";
+            LinearLayout line = item(group,glyph,Conversations.contactName(node),
+                    role + hops + "  ·  " + (lastHeard(node)>0 ? shortTime(lastHeard(node)*1000) : Conversations.shortKey(key)) + (node.optInt("hidden") != 0 ? "  ·  Hidden" : ""),
+                    prettySignal(node,"observed_snr"," dB"), () -> contactDialog(node));
             TextView star = ui.label(favorite(key) ? "★" : "☆",21,ui.accent);
             star.setGravity(Gravity.CENTER);
             star.setContentDescription((favorite(key) ? "Remove favorite " : "Favorite ") + Conversations.contactName(node));
@@ -1164,25 +1173,29 @@ public final class MainActivity extends Activity {
     }
 
     private void mapFilters() {
-        boolean[] choices = {mapUsa,mapPhilly,showTraffic,followMap};
+        boolean[] choices = {mapUsa,mapPhilly,showTraffic,followMap,mapNodeTypes[1],mapNodeTypes[2],mapNodeTypes[3],mapNodeTypes[4],mapNodeTypes[0]};
         new AlertDialog.Builder(this).setTitle("Map layers")
-                .setMultiChoiceItems(new String[]{"USA","Philly","Observed packet traffic","Follow phone"},choices,(dialog,index,checked) -> {
+                .setMultiChoiceItems(new String[]{"USA","Philly","Observed packet traffic","Follow phone","Companions","Repeaters","Rooms","Sensors","Unknown types"},choices,(dialog,index,checked) -> {
                     switch(index) {
                         case 0: mapUsa=checked; break;
                         case 1: mapPhilly=checked; break;
                         case 2: showTraffic=checked; break;
                         case 3: followMap=checked; break;
-                        default: darkMap=checked; prefs.edit().putBoolean("dark_map",checked).apply();
+                        default: mapNodeTypes[index==8?0:index-3]=checked;
                     }
                     applyMapLayers();
                 }).setPositiveButton("Done",null).show();
     }
 
+    private final boolean[] mapNodeTypes={true,true,true,true,true};
     private void applyMapLayers() {
+        JSONArray types=new JSONArray();
+        for(int i=0;i<mapNodeTypes.length;i++)if(mapNodeTypes[i])types.put(i);
         mapAction("(function(){var u=document.getElementById('usa'),p=document.getElementById('philly');"
                 + "if(u&&p){u.checked=" + mapUsa + ";p.checked=" + mapPhilly + ";refresh();}"
                 + "if(typeof showTraffic==='function')showTraffic(" + showTraffic + ");"
-                + "if(typeof followGPS==='function')followGPS(" + followMap + ");})()");
+                + "if(typeof followGPS==='function')followGPS(" + followMap + ");"
+                + "if(typeof setNodeTypes==='function')setNodeTypes("+types+");})()");
     }
 
     private void mapAction(String script) {
@@ -1313,7 +1326,7 @@ public final class MainActivity extends Activity {
             TextView identityLine=ui.label(identity.optString("public_key","Public key unavailable"),11,ui.muted);
             identityLine.setTextIsSelectable(true);
             radioCard.addView(identityLine,margins(-1,-2,0,4,0,0));
-            metricRow(radioCard,"Firmware",device.optString("firmware_version",device.optString("fw_ver","—")),
+            metricRow(radioCard,"Firmware",device.optString("ver",device.optString("fw ver","—")),
                     "Storage",value(battery,"used_kb"," KB")+" / "+value(battery,"total_kb"," KB"));
             metricRow(radioCard,"Temperature","Unavailable","Path mode",value(device,"path_hash_mode",""));
             metricRow(radioCard,"Frequency",value(identity,"radio_freq"," MHz"),"Bandwidth",value(identity,"radio_bw"," kHz"));
@@ -1363,15 +1376,19 @@ public final class MainActivity extends Activity {
         LinearLayout body = pageScroll();
         section(body,"Security and credentials");
         item(body,"settings","Pi credentials","Sign in, replace or forget the admin credential","",this::credentialSettings);
-        section(body,"Tools");
+        section(body,"Bots and automation");
         item(body,"bot","Bots","Manage automatic replies for " + radio,"",() -> selectTab(Tab.BOTS));
+        section(body,"Radios and regional presets");
         item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
+        section(body,"Raspberry Pi, SSH and notifications");
+        item(body,"settings","Pi terminal","SSH and authenticated Pi management","",this::openTerminal);
         item(body,"settings","Settings","Appearance, Pi connection, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
         item(body,"sensor","Diagnostics","Pi dashboard and recent collector events","",() -> { dashboard=true; show(true); });
+        section(body,"Contacts, channels and traffic");
         item(body,"tower","Packet monitor","Traffic from both networks","",()->selectTab(Tab.TRAFFIC));
         item(body,"channel","Discovered channels","Authenticated public hashtag traffic","",()->selectTab(Tab.DISCOVERY));
         item(body,"tower","Radio presets","Published and custom configurations","",()->selectTab(Tab.PRESETS));
-        item(body,"settings","Pi terminal","SSH and authenticated Pi management","",this::openTerminal);
+        section(body,"About and updates");
         item(body,"refresh","Updates","Check official DualMesh releases","",this::checkUpdates);
     }
 
@@ -1920,6 +1937,8 @@ public final class MainActivity extends Activity {
             actions.addView(ui.pill("Export",false,()->exportJson("dualmesh-presets.json",data)),margins(-2,-2,6,0,0,0));
             actions.addView(ui.pill("Save "+radio,false,this::saveCurrentPreset),margins(-2,-2,6,0,0,0));
             body.addView(actions,margins(-1,-2,0,0,0,8));
+            body.addView(ui.pill("Refresh published presets",false,()->authorizedPost("/api/presets/refresh",new JSONObject(),
+                    result->{toast(result.optInt("count")+" presets refreshed");show(false);})),margins(-2,-2,0,0,0,8));
             EditText search=field("Search presets","",true);body.addView(search,margins(-1,-2,0,0,0,8));
             LinearLayout list=ui.column();body.addView(list);
             Consumer<String> render=text->{
@@ -1928,10 +1947,15 @@ public final class MainActivity extends Activity {
                 ArrayList<JSONObject> values=new ArrayList<>();
                 if(presets!=null) for(int i=0;i<presets.length();i++){JSONObject it=presets.optJSONObject(i);if(it!=null)values.add(it);}
                 values.sort((a,b)->Boolean.compare(b.optBoolean("favorite"),a.optBoolean("favorite")));
+                java.util.Map<String,LinearLayout> groups=new java.util.LinkedHashMap<>();
                 for(JSONObject preset:values){
                     String title=preset.optString("name");
                     if(!Conversations.matches(text.toLowerCase(Locale.ROOT),title,presetLine(preset)))continue;
-                    item(list,"tower",(preset.optBoolean("favorite")?"★ ":"")+title,presetLine(preset),"",()->presetDetails(preset));
+                    String groupName=preset.optBoolean("favorite")?"Favorites":preset.optBoolean("custom")?"Custom":
+                            title.split("[ (:-]",2)[0];
+                    LinearLayout group=groups.get(groupName);
+                    if(group==null){group=ui.column();list.addView(group);section(group,groupName);groups.put(groupName,group);}
+                    item(group,"tower",(preset.optBoolean("favorite")?"★ ":"")+title,presetLine(preset),"",()->presetDetails(preset));
                 }
                 if(list.getChildCount()==0)empty(list,"No matching presets","Try another name or frequency.");
             };
@@ -2318,35 +2342,106 @@ public final class MainActivity extends Activity {
     private void repeaterDialog(JSONObject contact){repeaterDialog(contact,radio);}
     private void repeaterDialog(JSONObject contact,String network){
         String key=contact.optString("key"), endpoint=origin();
-        LinearLayout form=dialogFields();
-        EditText credential=field("Repeater guest or administrator password","",true),
-            command=field("Supported command, e.g. status","status",true);
+        LinearLayout outer=dialogFields();
+        EditText credential=field("Repeater guest or administrator password","",true);
         credential.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(ui.label("Use status, telemetry, a documented get/set command, or reboot.",13,ui.muted));
-        form.addView(credential);form.addView(command);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
-                .setView(form).setNegativeButton("Close",null).setNeutralButton("Presets / reference",null)
-                .setPositiveButton("Run",null).create();
-        dialog.setOnShowListener(ignored->{
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->repeaterPresetPicker(endpoint,command));
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
-            String password=credential.getText().toString(),text=command.getText().toString().trim();
-            if(password.isEmpty()||text.isEmpty()){toast("Credentials and command are required.");return;}
-            boolean disruptive=text.startsWith("set ")||text.equals("reboot");
-            Runnable run=()->withAdmin(token->{
-                android.widget.Button button=dialog.getButton(AlertDialog.BUTTON_POSITIVE);button.setEnabled(false);
+        outer.addView(credential);
+        LinearLayout tabs=ui.row();outer.addView(tabs,margins(-1,-2,0,7,0,5));
+        ScrollView scroller=new ScrollView(this);
+        LinearLayout area=ui.column(); scroller.addView(area);outer.addView(scroller,lp(-1,290));
+        EditText command=field("Repeater command","status",true);
+        TextView output=ui.label("Ready",13,ui.muted);output.setTextIsSelectable(true);
+        ArrayList<String> history=new ArrayList<>();
+        Runnable run=()->{
+            String password=credential.getText().toString(), text=command.getText().toString().trim();
+            if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
+            boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||
+                    java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors").contains(text);
+            Runnable execute=()->withAdmin(token->{
+                history.add(text);
+                output.setText("Waiting for "+text+"…");
                 submit(()->HubClient.request(endpoint,"/api/repeater/"+network,"POST",new JSONObject().put("key",key)
                         .put("password",password).put("command",text).put("confirm",disruptive),token),
-                        response->pollRepeater(endpoint,network,response.optLong("id"),token,0,button),
-                        ()->button.setEnabled(true),true);
+                        response->pollRepeater(endpoint,network,response.optLong("id"),token,0,output),
+                        ()->output.setText("Request could not be queued"),true);
             });
-            if(disruptive)new AlertDialog.Builder(this).setTitle("Confirm remote change")
-                    .setMessage(network+" · "+text+"\nThis may disconnect the repeater. The command will not be retried automatically.")
-                    .setNegativeButton("Cancel",null).setPositiveButton("Send once",(confirm,id)->run.run()).show();
-            else run.run();
-            });
-        });
-        dialog.show();
+            if(disruptive)new AlertDialog.Builder(this).setTitle("Send once to "+network+"?")
+                .setMessage(text+"\nA radio change can interrupt the link. Record current settings first and use a temporary setting when testing. This request will not retry automatically.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Send",(dialog,id)->execute.run()).show();
+            else execute.run();
+        };
+        Consumer<String> page=selected->{
+            area.removeAllViews();
+            if("Network".equals(selected)){
+                area.addView(ui.label(key,11,ui.muted));
+                area.addView(ui.label("Login is refreshed per operation. Guest and admin access are enforced by firmware.",13,ui.muted),margins(-1,-2,0,5,0,5));
+                repeaterChoice(area,command,run,"Status round-trip","status");
+                repeaterChoice(area,command,run,"Read neighbours","neighbors");
+                repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");
+                repeaterChoice(area,command,run,"Read home region","region home");
+                area.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
+                String favoriteKey="favorite:"+origin()+"|"+network+"|"+key;
+                area.addView(ui.pill(prefs.getBoolean(favoriteKey,false)?"Unfavorite repeater":"Favorite repeater",false,()->{
+                    prefs.edit().putBoolean(favoriteKey,!prefs.getBoolean(favoriteKey,false)).apply();
+                    toast("Repeater favorite updated");
+                }));
+                repeaterChoice(area,command,run,"Request direct advert","advert.zerohop");
+                if(hasNodeLocation(contact))area.addView(ui.pill("Show location",false,()->{
+                    switchForThread(network);mapNode=key;selectTab(Tab.MAP);
+                }));
+            }else if("State".equals(selected)){
+                repeaterChoice(area,command,run,"Status and round-trip time","status");
+                repeaterChoice(area,command,run,"Telemetry","telemetry");
+                repeaterChoice(area,command,run,"Firmware","ver");
+                repeaterChoice(area,command,run,"Owner","get owner.info");
+                repeaterChoice(area,command,run,"Clock","time");
+                repeaterChoice(area,command,run,"Repeat mode","get repeat");
+                repeaterChoice(area,command,run,"Read radio settings","get radio");
+                area.addView(ui.pill("Historical readings",false,()->withAdmin(token->submit(
+                    ()->HubClient.request(endpoint,"/api/repeater/"+network+"/history/"+key,"GET",null,token),data->{
+                        JSONArray samples=data.optJSONArray("samples");
+                        StringBuilder historyText=new StringBuilder();
+                        if(samples!=null)for(int i=0;i<Math.min(samples.length(),10);i++){
+                            JSONObject sample=samples.optJSONObject(i);if(sample==null)continue;
+                            historyText.append(shortTime((long)(sample.optDouble("at")*1000))).append(" · ").append(sample.optString("kind"))
+                                    .append("\n").append(repeaterText(sample.opt("payload"))).append("\n\n");
+                        }
+                        output.setText(historyText.length()==0?"No sampled readings":historyText.toString());
+                    },null,true))));
+            }else{
+                area.addView(command);
+                area.addView(ui.pill("Run",true,run));
+                area.addView(ui.pill("Presets / command reference",false,()->repeaterPresetPicker(endpoint,command)));
+                area.addView(ui.pill("Command history",false,()->{
+                    if(history.isEmpty()){toast("No commands sent in this session");return;}
+                    new AlertDialog.Builder(this).setTitle("Command history").setItems(history.toArray(new String[0]),
+                        (dialog,id)->command.setText(history.get(id))).show();
+                }));
+                area.addView(ui.pill("Copy response",false,()->copyText("Repeater response",output.getText().toString())));
+            }
+            if(output.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)output.getParent()).removeView(output);
+            area.addView(output,margins(-1,-2,0,8,0,4));
+        };
+        for(String name:new String[]{"Network","State","Console"})
+            tabs.addView(ui.pill(name,false,()->page.accept(name)),new LinearLayout.LayoutParams(0,-2,1));
+        page.accept("Network");
+        new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
+                .setView(outer).setNegativeButton("Close",null).show();
+    }
+    private void repeaterChoice(LinearLayout area,EditText command,Runnable run,String title,String value){
+        area.addView(ui.pill(title,false,()->{command.setText(value);run.run();}),margins(-2,-2,0,2,0,2));
+    }
+    private String repeaterText(Object result){
+        if(result==null||result==JSONObject.NULL)return "No authenticated response recorded.";
+        if(!(result instanceof JSONObject))return String.valueOf(result);
+        JSONObject data=(JSONObject)result;
+        StringBuilder text=new StringBuilder();
+        java.util.Iterator<String> keys=data.keys();
+        while(keys.hasNext()){
+            String key=keys.next();
+            text.append(key.replace('_',' ')).append(": ").append(data.opt(key)).append("\n");
+        }
+        return text.toString();
     }
     private void repeaterPresetPicker(String endpoint,EditText command){
         submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
@@ -2367,18 +2462,16 @@ public final class MainActivity extends Activity {
             }).setNegativeButton("Cancel",null).show();
         },null,true);
     }
-    private void pollRepeater(String endpoint,String network,long id,String token,int count,View runButton){
+    private void pollRepeater(String endpoint,String network,long id,String token,int count,TextView output){
         if(isDestroyed())return;
         submit(()->HubClient.request(endpoint,"/api/repeater/"+network+"/"+id,"GET",null,token),data->{
             String state=data.optString("state");
             if((state.equals("queued")||state.equals("running"))&&count<30){
-                handler.postDelayed(()->pollRepeater(endpoint,network,id,token,count+1,runButton),1700);
+                handler.postDelayed(()->pollRepeater(endpoint,network,id,token,count+1,output),1700);
                 return;
             }
-            runButton.setEnabled(true);
-            String response=data.isNull("result")?"No authenticated response recorded.":data.optString("result");
-            new AlertDialog.Builder(this).setTitle(network+" · "+state).setMessage(response).setPositiveButton("Done",null).show();
-        },()->runButton.setEnabled(true),true);
+            output.setText(network+" · "+state+"\n"+repeaterText(data.opt("result")));
+        },()->output.setText("Could not read repeater status"),true);
     }
 
     private String profileKey(String field){

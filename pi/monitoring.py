@@ -126,7 +126,7 @@ def install(app, connect, radios):
         data = {}
         kinds = {"self_info":"info", "stats_core":"core", "stats_radio":"signal", "stats_packets":"packets", "device_info":"device", "battery_info":"battery"}
         fields = {"info":("name","radio_freq","radio_bw","radio_sf","radio_cr","tx_power","max_tx_power","public_key","adv_loc_policy"),
-                  "device":("fw_ver","fw_ver_name","model","path_hash_mode","firmware_version","manufacturer"),
+                  "device":("fw ver","fw_build","ver","model","path_hash_mode","max_channels"),
                   "battery":("level","used_kb","total_kb"),
                   "core":("battery_mv","uptime_secs"),"signal":("noise_floor","last_rssi","last_snr"),
                   "packets":("recv","sent","recv_errors")}
@@ -187,6 +187,11 @@ def install(app, connect, radios):
                 return jsonify(error="Radio is offline"),409
             if db.execute("SELECT 1 FROM radio_commands WHERE radio=? AND state IN ('queued','applying')",(radio,)).fetchone():
                 return jsonify(error="A configuration change is already pending"),409
+            if "slot" in payload:
+                entry=db.execute("SELECT payload FROM events WHERE radio=? AND event_type='device_info' ORDER BY id DESC LIMIT 1",(radio,)).fetchone()
+                maximum=json.loads(entry[0]).get("max_channels") if entry else None
+                if type(maximum) is int and payload["slot"]>=maximum:
+                    return jsonify(error="Slot exceeds the firmware channel capacity"),400
             if action=="remove_channel" and channel_snapshot(db,radio,payload["slot"])[0] in (None,"","Public"):
                 return jsonify(error="Only confirmed non-Public channels can be removed"),409
             ident = db.execute("INSERT INTO radio_commands(radio,action,payload,state,created) VALUES(?,?,?,'queued',?)",

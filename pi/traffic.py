@@ -7,6 +7,7 @@ import re
 import time
 
 from flask import jsonify, request
+from Crypto.Signature import eddsa
 from meshcore.meshcore_parser import MeshcorePacketParser
 
 from monitoring import admin_token, authorize
@@ -139,10 +140,27 @@ def observed_hops(packet,known):
     return result
 
 
+def verified_advert(packet,known):
+    if packet.get("kind")!="ADVERT" or packet.get("hops")!=0 or packet.get("route") not in ("FLOOD","DIRECT","TC_FLOOD","TC_DIRECT"):
+        return None
+    raw=bytes.fromhex(packet["raw"])
+    offset=6 if (raw[0] & 3) in (0,3) else 2
+    payload=raw[offset:]
+    if not 101<=len(payload)<=132:
+        return None
+    try:
+        verifier=eddsa.new(eddsa.import_public_key(payload[:32]),"rfc8032")
+        verifier.verify(payload[:36]+payload[100:],payload[36:100])
+    except ValueError:
+        return None
+    key=payload[:32].hex()
+    return dict(identifier=key,state="signed advert",name=known.get(key))
+
+
 def enrich(packet,known):
     packet["bytes"]=len(packet["raw"])//2
     packet["observed_path"]=observed_hops(packet,known)
-    packet["transmitter"]=packet["observed_path"][-1] if packet["observed_path"] else None
+    packet["transmitter"]=packet["observed_path"][-1] if packet["observed_path"] else verified_advert(packet,known)
     decoded=packet.get("decoded") or ""
     sender,split,_=decoded.partition(": ")
     packet["sender"]=sender if split and len(sender)<=31 else None

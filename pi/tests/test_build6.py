@@ -43,6 +43,19 @@ class Build6(unittest.TestCase):
         self.assertIsNone(traffic.enrich(dict(flood,route="DIRECT"),known)["transmitter"])
         self.assertIsNone(traffic.enrich(dict(flood,path="ab"),known)["transmitter"])
 
+    def test_zero_hop_advert_requires_valid_signature(self):
+        from Crypto.PublicKey import ECC
+        from Crypto.Signature import eddsa
+        key=ECC.generate(curve="Ed25519")
+        public=key.public_key().export_key(format="raw")
+        tag=public+(1).to_bytes(4,"little")
+        data=b"\x82Fixture"
+        signature=eddsa.new(key,"rfc8032").sign(tag+data)
+        packet=dict(raw=(b"\x11\x00"+tag+signature+data).hex(),kind="ADVERT",route="FLOOD",hops=0,path="")
+        self.assertEqual(traffic.enrich(packet,{public.hex():"Known repeater"})["transmitter"]["name"],"Known repeater")
+        tampered=dict(packet,raw=packet["raw"][:-2]+"00")
+        self.assertIsNone(traffic.enrich(tampered,{})["transmitter"])
+
     def test_public_slot_and_unsupported_commands(self):
         with self.assertRaises(ValueError):
             monitoring.parse_command(dict(action="remove_channel",slot=0,confirm=True))

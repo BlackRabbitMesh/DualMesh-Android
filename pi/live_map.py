@@ -141,7 +141,9 @@ function selectBasemap(name,customUrl='',customAttribution='',cartoKey=''){
 }
 function escapeLabel(value){ const element=document.createElement('span');element.textContent=value;return element.innerHTML; }
 selectBasemap('Street');
-const nodes=L.layerGroup().addTo(map);
+const nodes=(L.markerClusterGroup?L.markerClusterGroup({showCoverageOnHover:false,maxClusterRadius:35}):L.layerGroup()).addTo(map);
+let visibleTypes=new Set([0,1,2,3,4]);
+function setNodeTypes(values){visibleTypes=new Set(values);refresh();}
 let nodeQuery='', follow=false, traffic=true, pendingNode=null, activeNode=null, activePacket=null;
 function setMapDark(dark){ selectBasemap(dark?'Dark':'Street'); }
 function findNodes(text){nodeQuery=text.trim().toLowerCase();refresh();}
@@ -216,8 +218,13 @@ async function refresh(){
   for(const node of data.nodes||[]){
    if(node.radio==='USA'&&!document.getElementById('usa').checked ||
       node.radio==='Philly'&&!document.getElementById('philly').checked)continue;
+   if(!visibleTypes.has(node.type||0))continue;
    if(nodeQuery && !((node.name||'')+' '+node.key).toLowerCase().includes(nodeQuery))continue;
-   const dot=L.circleMarker([node.latitude,node.longitude],{radius:9,color:node.radio==='USA'?'#268cff':'#ff9d32',fillOpacity:1}).addTo(nodes);
+   const ageSeconds=node.last_advert?Math.max(0,Date.now()/1000-node.last_advert):null;
+   const recent=ageSeconds!==null&&ageSeconds<900;
+   const dot=L.marker([node.latitude,node.longitude],{icon:L.divIcon({className:'mesh-dot',
+       html:'<span style="display:block;border-radius:100%;width:12px;height:12px;border:2px solid white;background:'
+          +(node.radio==='USA'?'#268cff':'#ff9d32')+';opacity:'+(recent?'1':'0.55')+'"></span>',iconSize:[16,16]})}).addTo(nodes);
    const label=document.createElement('span');label.textContent=node.name||node.key.slice(0,12);
    dot.bindTooltip(label,{direction:'top'});
    const info=document.createElement('div');info.style.whiteSpace='pre-line';
@@ -233,7 +240,10 @@ async function refresh(){
    const id=node.radio+':'+node.key;
    dot.on('click',()=>{activeNode=id;activePacket=null;});
    if(pendingNode?.key===node.key && pendingNode.radio===node.radio){map.setView(dot.getLatLng(),16);activeNode=id;activePacket=null;pendingNode=null;}
-   if(activeNode===id)dot.openPopup();
+   if(activeNode===id){
+     if(nodes.zoomToShowLayer&&pendingNode)nodes.zoomToShowLayer(dot,()=>dot.openPopup());
+     else dot.openPopup();
+   }
   }
 
   if(data.gps){

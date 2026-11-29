@@ -10,11 +10,13 @@ The Pi collects traffic continuously. Monitor retention applies to the new packe
 
 ## Copy and paste on the Pi
 
-After downloading the archive and checksum manifest to the Pi, enter this command from the directory that contains both files. The staging step excludes unrelated files and runs the updater's compatibility check before asking sudo to install.
+From an existing Build 5 Pi installation, use its verified release downloader. Type `INSTALL` at the prompt.
 
 ```sh
-sha256sum -c SHA256SUMS --ignore-missing && python3 -c 'import tempfile,tarfile,subprocess; t=tempfile.TemporaryDirectory(prefix="dualmesh-build6-"); a=tarfile.open("dualmesh-pi-update.tar.gz","r:gz"); entries=a.getmembers(); assert all(e.isfile() and "/" not in e.name and e.name not in (".","..") for e in entries); a.extractall(t.name,members=entries); u=t.name+"/update.py"; subprocess.run(["python3",u,"--check"],check=True); subprocess.run(["sudo","python3",u,"--apply"],check=True)'
+sudo python3 /home/pi/dualmesh/release_update.py --tag dualmesh-hub-build-6 --apply
 ```
+
+For a manually downloaded archive, verify the published checksum, extract it to a new directory, then run `python3 update.py --check` and `sudo python3 update.py --apply`. The installer prints the backup path for rollback.
 
 Open **Settings → Pi credentials** to verify and save the radio administrator token once. Repeater and SSH credentials are managed separately. The radio collector reads slot names periodically and immediately after a change. Legacy messages remain visible, and subsequent slot generations are archived separately when a slot changes.
 
@@ -44,3 +46,5 @@ Run the last command interactively and enter the PKCS#12 password. Alternatively
 - Check map tile policy, attribution, fallback, phone tracking and real advertised positions.
 - Verify SSH against the Pi, including a host fingerprint mismatch, reconnect, key authentication, sudo and Nano.
 - Test a real backup, compatibility check, upgrade and rollback on a staging Pi before deploying to a production mesh.
+
+Map clustering uses Leaflet.markercluster 1.5.3 (MIT), bundled with Leaflet and both licenses. Reception labels match signed zero-hop adverts or the final identifier in a forwarded flood path against known contacts. Unknown and ambiguous matches remain explicit. Documented serial-only repeater ACL reads are unavailable over the remote console.
