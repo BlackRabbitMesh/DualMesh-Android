@@ -9,10 +9,15 @@ on:
         description: Publish the Build 7 hardware-testing prerelease after verification
         type: boolean
         default: false
+      repair_candidate_metadata:
+        description: Refresh checksummed documentation for the published Build 7 candidate
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   verify:
+    if: ${{ !inputs.repair_candidate_metadata }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -182,3 +187,31 @@ jobs:
             DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
             --title "DualMesh HUB Build 7 — Hardware-testing candidate" --notes-file release-notes.md
+
+  refresh-candidate-metadata:
+    if: >-
+      github.repository == 'BlackRabbitMesh/DualMesh-Android' &&
+      github.ref == 'refs/heads/dualmesh-build-7' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.repair_candidate_metadata
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and refresh the published candidate manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=dualmesh-hub-build-7
+          expected=eff5109cedb5daefeee4f0fc306cc6db5c38759b
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$expected"
+          test "$(gh run view 46232219369 --json headSha,conclusion --jq '.headSha + " " + .conclusion')" = "$expected success"
+          mkdir candidate
+          gh release download "$tag" -D candidate -p DualMesh-HUB.apk -p dualmesh-pi-update.tar.gz -p DualMesh-screenshots.zip -p Android-test-results.zip -p PI-TEST-RESULTS.txt
+          cp BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md candidate/
+          (cd candidate && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md > SHA256SUMS && sha256sum -c SHA256SUMS)
+          gh release upload "$tag" candidate/BUILD7-ACCEPTANCE.md candidate/BUILD7-VERIFICATION.md candidate/SHA256SUMS --clobber
+          gh release view "$tag" --json body --jq .body | sed "s|blob/$expected/BUILD7-|blob/dualmesh-build-7/BUILD7-|g" > candidate/release-notes.md
+          gh release edit "$tag" --notes-file candidate/release-notes.md
