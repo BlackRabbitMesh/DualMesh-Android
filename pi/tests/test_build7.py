@@ -340,3 +340,18 @@ class Build7RepeaterRouting(unittest.TestCase):
             repeater.validate(command,True)
         with self.assertRaises(ValueError):
             repeater.validate("setperm "+"ab"*32+" 9",True)
+
+    def test_region_mutation_rejects_prefix_and_verifies_flood_flag(self):
+        import asyncio
+        import repeater
+        from unittest.mock import AsyncMock
+        command="region denyf #field"
+        operation=repeater.REGION_WRITE.fullmatch(command)
+        with patch.object(repeater,"cli",AsyncMock(return_value=("response"," #field-extra F"))) as cli:
+            state,_=asyncio.run(repeater.update_region(None,"key",command,operation))
+            self.assertIn("no change sent",state)
+            cli.assert_awaited_once()
+        with patch.object(repeater,"cli",AsyncMock(side_effect=[("response"," #field F"),("response","OK"),("response"," #field ")])) as cli:
+            state,_=asyncio.run(repeater.update_region(None,"key",command,operation))
+            self.assertEqual(state,"region verified")
+            self.assertEqual([call.args[2] for call in cli.await_args_list],["region get #field",command,"region get #field"])

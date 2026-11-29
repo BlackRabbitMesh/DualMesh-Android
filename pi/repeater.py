@@ -205,6 +205,29 @@ async def cli(mc,key,command):
         subscription.unsubscribe()
 
 
+async def update_region(mc,key,command,region_change):
+    operation,name=region_change.groups()
+    query="region get "+name
+    pattern=re.compile(re.escape(name)+r"(?: \([^)]+\))?( F)?")
+    state,before=await cli(mc,key,query)
+    if state!="response" or not isinstance(before,str) or not pattern.fullmatch(before.strip()):
+        return "region name not confirmed; no change sent",dict(readback=before,readback_state=state)
+    state,response=await cli(mc,key,command)
+    if state!="response":
+        return state,response
+    query="region "+operation if operation in ("home","default") else query
+    readback_state,readback=await cli(mc,key,query)
+    verified=False
+    if readback_state=="response" and isinstance(readback,str):
+        if operation in ("home","default"):
+            verified=readback.strip()==("home is " if operation=="home" else "default scope is ")+name
+        else:
+            match=pattern.fullmatch(readback.strip())
+            verified=bool(match and bool(match[1])==(operation=="allowf"))
+    return ("region verified" if verified else "region readback unconfirmed"),dict(
+        response=response,readback=readback,readback_state=readback_state)
+
+
 async def local_route(mc,key,command):
     address=bytes.fromhex(key)
     if command=="route discover":
@@ -271,15 +294,13 @@ async def run(mc,radio,connect):
                 if command=="telemetry" and value is not None and not isinstance(value,dict):
                     value=dict(sensors=json.loads(json.dumps(value,default=lpp_json_encoder)))
                 state="response" if value is not None else "unconfirmed"
+            elif region_change:=REGION_WRITE.fullmatch(command):
+                state,value=await update_region(mc,key,command,region_change)
             else:
                 state,value=await cli(mc,key,command)
                 if state=="response" and command=="get radio":
                     reading=read_radio(value)
                     value=dict(response=value,radio=reading)
-                if state=="response" and (region_change:=REGION_WRITE.fullmatch(command)):
-                    query="region "+region_change[1] if region_change[1] in ("home","default") else "region get "+region_change[2]
-                    readback_state,readback=await cli(mc,key,query)
-                    value=dict(response=value,readback=readback,readback_state=readback_state)
                 if state=="response" and command.startswith("neighbor.remove "):
                     readback_state,readback=await cli(mc,key,"neighbors")
                     value=dict(response=value,readback=readback,readback_state=readback_state)
