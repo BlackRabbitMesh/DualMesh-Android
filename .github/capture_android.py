@@ -6,7 +6,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
-PACKAGE = "com.dualmesh.hub"
+PACKAGE = os.environ.get("DUALMESH_ANDROID_PACKAGE", "com.dualmesh.hub")
 
 
 def adb(*args, output=None):

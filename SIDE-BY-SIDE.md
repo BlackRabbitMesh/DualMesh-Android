@@ -1,0 +1,7 @@
+# DualMesh HUB TEST
+
+Install the blue DualMesh HUB TEST app alongside DualMesh HUB. The test package is `com.dualmesh.hub.test` and its app data, pairing, SSH profiles, and notification settings are independent. Open the blue app, go to Settings → Pi connection, and use the existing Pi HTTPS address. Request a new pairing and run the exact approval command displayed by the app from the Pi's DualMesh installation directory.
+
+No new Pi update is needed if the consolidated test release's Pi bundle is already installed. To enable device pairing on an older Pi installation, download the Pi archive and SHA256SUMS from the [consolidated release](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/tag/dualmesh-hub-consolidated-test) and follow its [Pi installation and rollback instructions](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/download/dualmesh-hub-consolidated-test/CONSOLIDATED-TEST.md). The same two USB assignments and existing SQLite database are used. Actions performed in either app against the Pi can affect both apps' shared mesh data.
+
+Use the same dedicated TEST signing certificate for future APKs and increment the Android version code. The signer can be provided to CI through the repository's private `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD` secrets, or transferred encrypted to a single workflow runner's ephemeral certificate.
