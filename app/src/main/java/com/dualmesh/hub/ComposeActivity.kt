@@ -342,6 +342,10 @@ private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
         Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it }
         SearchField(search, { search = it }, "Search conversations")
         if (!state.paired) TextButton(pair, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Pair with the Pi to send") }
+        if (rows.isEmpty()) {
+            Text(if (search.isNotBlank()) "No conversations match your search." else "No conversations in this view.",
+                Modifier.padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+        }
         LazyColumn {
             items(rows, key = { it.ref.radio.label + it.ref.key }) { row ->
                 val last = row.thread.latest()

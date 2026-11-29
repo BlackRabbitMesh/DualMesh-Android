@@ -215,7 +215,14 @@ internal fun CoverageAndUpdatesPage(state: Dashboard, model: MeshViewModel) {
         }
         item {
             SettingRow("Official releases", "APK downloads, checksums and Pi recovery instructions") {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(OfficialUpdates.RELEASES)))
+                val release = if (context.packageName.endsWith(".test")) {
+                    "${OfficialUpdates.RELEASES}/tag/dualmesh-hub-test-comparison-1"
+                } else OfficialUpdates.RELEASES
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release)))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    model.fail("Install a web browser to open release downloads.")
+                }
             }
         }
     }
