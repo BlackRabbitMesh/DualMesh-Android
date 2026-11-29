@@ -12,6 +12,7 @@ import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -97,6 +98,32 @@ final class HubUi {
         label.setSelected(selected);
         action(label, selected ? tint : surface, 24, selected ? Color.TRANSPARENT : stroke, action);
         return label;
+    }
+
+    LinearLayout searchBar(EditText input){
+        LinearLayout bar=row();
+        bar.setBackground(shape(surface,14,stroke));
+        bar.setPadding(dp(8),0,dp(6),0);
+        bar.addView(icon("search",muted,19),new LinearLayout.LayoutParams(dp(28),dp(42)));
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setPadding(dp(5),dp(8),0,dp(8));
+        input.setMinHeight(dp(44));
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        bar.addView(input,new LinearLayout.LayoutParams(0,-2,1));
+        TextView clear=label("×",22,muted);
+        clear.setGravity(Gravity.CENTER);
+        clear.setContentDescription("Clear search");
+        action(clear,Color.TRANSPARENT,14,Color.TRANSPARENT,()->input.setText(""));
+        clear.setVisibility(input.length()==0?View.GONE:View.VISIBLE);
+        bar.addView(clear,new LinearLayout.LayoutParams(dp(44),dp(44)));
+        input.addTextChangedListener(new android.text.TextWatcher(){
+            @Override public void beforeTextChanged(CharSequence text,int start,int count,int after){}
+            @Override public void onTextChanged(CharSequence text,int start,int before,int count){
+                clear.setVisibility(text.length()==0?View.GONE:View.VISIBLE);
+            }
+            @Override public void afterTextChanged(android.text.Editable text){}
+        });
+        return bar;
     }
 
     void filterSheet(String title,View fields,String extra,Runnable extraAction,Runnable apply){

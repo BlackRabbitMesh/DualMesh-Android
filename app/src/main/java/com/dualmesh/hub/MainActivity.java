@@ -425,28 +425,12 @@ public final class MainActivity extends Activity {
     }
 
     private void search(String hint) {
-        LinearLayout bar = ui.row();
-        bar.setBackground(ui.shape(ui.surface, 16, ui.stroke));
-        bar.setPadding(dp(10),0,dp(12),0);
-        bar.addView(ui.icon("search",ui.muted,19),lp(28,42));
-        EditText input = field(hint, query, true);
-        input.setBackgroundColor(Color.TRANSPARENT);
-        input.setPadding(dp(5),dp(10),0,dp(10));
-        input.setMinHeight(dp(48));
-        input.setInputType(InputType.TYPE_CLASS_TEXT);
-        bar.addView(input, new LinearLayout.LayoutParams(0,-2,1));
-        TextView clear = ui.label("×", 23, ui.muted);
-        clear.setGravity(Gravity.CENTER);
-        clear.setContentDescription("Clear search");
-        ui.action(clear, Color.TRANSPARENT, 16, Color.TRANSPARENT, () -> input.setText(""));
-        clear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
-        bar.addView(clear,lp(44,44));
-        watch(input, value -> {
-            query = value;
-            clear.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
-            if(tab==Tab.TRAFFIC) updateTraffic(true); else renderCatalog();
+        EditText input=field(hint,query,true);
+        watch(input,value->{
+            query=value;
+            if(tab==Tab.TRAFFIC)updateTraffic(true);else renderCatalog();
         });
-        screen.addView(bar, margins(-1,-2,16,4,16,9));
+        screen.addView(ui.searchBar(input),margins(-1,-2,16,4,16,9));
     }
 
     private LinearLayout pageScroll() {
@@ -1746,7 +1730,7 @@ public final class MainActivity extends Activity {
         fields.addView(ui.pill("Choose preset",false,()->submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
             if(!page.isShowing())return;
             LinearLayout list=dialogFields();ScrollView pickerScroll=new ScrollView(this);pickerScroll.addView(list);
-            EditText search=field("Search usable presets","",true);list.addView(search);
+            EditText search=field("Search usable presets","",true);list.addView(ui.searchBar(search));
             LinearLayout results=ui.column();list.addView(results);
             android.app.Dialog picker=fullScreenPage("Radio presets",pickerScroll);
             Consumer<String> render=query->{
@@ -2148,7 +2132,7 @@ public final class MainActivity extends Activity {
             if(!isVisible(body)||tab!=Tab.DISCOVERY||!radio.equals(network))return;
             JSONArray channels=data.optJSONArray("channels"), candidates=data.optJSONArray("candidates");
             EditText search=field("Search heard channels","",true);
-            body.addView(search,margins(-1,-2,0,7,0,8));
+            body.addView(ui.searchBar(search),margins(-1,-2,0,7,0,8));
             LinearLayout list=ui.column();body.addView(list);
             Consumer<String> draw=text->{
                 list.removeAllViews();
@@ -2237,7 +2221,7 @@ public final class MainActivity extends Activity {
             body.addView(actions,margins(-1,-2,0,0,0,8));
             body.addView(ui.pill("Refresh published presets",false,()->authorizedPost("/api/presets/refresh",new JSONObject(),
                     result->{toast(result.optInt("count")+" presets available"+(result.optBoolean("offband_refreshed")?"":" · Offband cache retained"));show(false);})),margins(-2,-2,0,0,0,8));
-            EditText search=field("Search presets","",true);body.addView(search,margins(-1,-2,0,0,0,8));
+            EditText search=field("Search presets","",true);body.addView(ui.searchBar(search),margins(-1,-2,0,0,0,8));
             LinearLayout list=ui.column();body.addView(list);
             Consumer<String> render=text->{
                 list.removeAllViews();
@@ -2692,8 +2676,12 @@ public final class MainActivity extends Activity {
                         response->pollRepeater(endpoint,network,response.optLong("id"),token,0,output,reading->lastRadioReading[0]=reading),
                         ()->output.setText("Request could not be queued"),true);
             });
+            String impact=text.startsWith("setperm ")?"This may change who can administer the repeater. Verify the result over serial.":
+                    localRoute?"This uses the selected companion and can change how it reaches this repeater.":
+                    text.startsWith("region ")?"This affects repeater forwarding. Read back the change before saving it.":
+                    "A radio change can interrupt the link. Record current settings before applying it.";
             if(disruptive)new AlertDialog.Builder(this).setTitle("Send once to "+network+"?")
-                .setMessage(text+"\nA radio change can interrupt the link. Record current settings first and use a temporary setting when testing. This request will not retry automatically.")
+                .setMessage(text+"\n"+impact+" This request will not retry automatically.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Send",(dialog,id)->execute.run()).show();
             else execute.run();
         };
@@ -2741,14 +2729,25 @@ public final class MainActivity extends Activity {
 
                 repeaterChoice(area,command,run,"Read home region","region home");
                 repeaterChoice(area,command,run,"Read region tree","region");
-                area.addView(ui.pill("Region forwarding",false,()->{
-                    EditText name=field("Region name or wildcard","",true);
-                    new AlertDialog.Builder(this).setTitle("Region forwarding").setView(name)
-                        .setNegativeButton("Cancel",null).setNeutralButton("Allow",(dialog,which)->{
-                            command.setText("region allowf "+name.getText().toString().trim());run.run();
-                        }).setPositiveButton("Deny",(dialog,which)->{
-                            command.setText("region denyf "+name.getText().toString().trim());run.run();
-                        }).show();
+                repeaterChoice(area,command,run,"Read default region","region default");
+                area.addView(ui.pill("Manage region",false,()->{
+                    LinearLayout form=dialogFields();
+                    EditText name=field("Exact region name or wildcard","",true);
+                    form.addView(name);
+                    String[] actions={"Read region","Allow flood traffic","Deny flood traffic","Set home region","Set default region"};
+                    String[] verbs={"get","allowf","denyf","home","default"};
+                    android.widget.Spinner choice=new android.widget.Spinner(this);
+                    choice.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,actions));
+                    form.addView(choice,lp(-1,48));
+                    ui.filterSheet("Manage region",form,null,null,()->{
+                        String region=name.getText().toString().trim();
+                        if(!region.matches("(?:\\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})")){
+                            toast("Enter an exact region name or *.");
+                            return;
+                        }
+                        command.setText("region "+verbs[choice.getSelectedItemPosition()]+" "+region);
+                        run.run();
+                    });
                 }));
                 repeaterChoice(area,command,run,"Save region configuration","region save");
                 area.addView(ui.pill("Access permissions",false,()->{

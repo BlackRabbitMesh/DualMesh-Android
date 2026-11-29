@@ -117,6 +117,9 @@ public class MainActivityUiTest {
             EditText search = withHint(root,"Search contacts");
             search.setText("unknown");
             assertNull(withText(root,"Ridge Relay"));
+            assertTrue(withDescription(root,"Clear search").performClick());
+            assertEquals("",search.getText().toString());
+            assertNotNull(withText(root,"Ridge Relay"));
             search.setText("ridge");
             assertTrue(withDescription(root,"Favorite Ridge Relay").performClick());
             assertTrue(prefs.getBoolean("favorite:" + USA + "|" + KEY,false));
