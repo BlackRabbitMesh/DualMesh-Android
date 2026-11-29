@@ -3,8 +3,12 @@ package com.dualmesh.hub
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -147,7 +151,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
         }
     ) { insets ->
         NavHost(controller, initial, modifier = Modifier.padding(insets)) {
-            composable("chats") { ChatDirectory(state, model::network, { controller.navigate("pair") }) {
+            composable("chats") { ChatDirectory(state, model, model::network, { controller.navigate("pair") }) {
                 controller.navigate("chat/${it.radio.label}/${android.net.Uri.encode(it.key)}")
             } }
             composable("nodes") { NodeDirectory(state, model::network) {
@@ -164,7 +168,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                         SettingRow("Pi connection", if (state.paired) "Paired to ${state.origin}" else "Pair a phone", { controller.navigate("pair") })
                         SettingRow("Pi Terminal", "Saved SSH profiles and interactive sessions", {
                             context.startActivity(Intent(context, TerminalActivity::class.java)
-                                .putExtra("origin", state.origin).putExtra("dark", dark))
+                                .putExtra("origin", state.origin).putExtra("dark", dark).putExtra("connectDefault", true))
                         })
                     } }
                     item { Group("Appearance") { Segments(listOf("System", "Light", "Dark"), state.theme, model::theme) } }
@@ -277,10 +281,13 @@ internal fun SettingRow(title: String, caption: String, action: (() -> Unit)? = 
         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatDirectory(state: Dashboard, network: (String) -> Unit, pair: () -> Unit, open: (ThreadRef) -> Unit) {
+private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (String) -> Unit, pair: () -> Unit, open: (ThreadRef) -> Unit) {
     var filter by remember { mutableStateOf("All") }
     var search by remember { mutableStateOf("") }
+    var options by remember { mutableStateOf<ThreadRef?>(null) }
+    val preferencesRevision = state.revision
     val rows = state.chats.filter { row ->
         state.visible(row.ref.radio) && when (filter) {
             "Channels" -> row.thread.channel
@@ -288,7 +295,7 @@ private fun ChatDirectory(state: Dashboard, network: (String) -> Unit, pair: () 
             "Rooms" -> row.room
             else -> true
         } && (row.thread.title.contains(search, true) || (row.thread.latest()?.body ?: "").contains(search, true))
-    }.sortedByDescending { it.thread.latest()?.time ?: 0 }
+    }.sortedWith(compareByDescending<ChatRow> { model.preference(it.ref, "pin") }.thenByDescending { it.thread.latest()?.time ?: 0 })
     Column {
         Segments(networks, state.network, network)
         Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it }
@@ -306,11 +313,20 @@ private fun ChatDirectory(state: Dashboard, network: (String) -> Unit, pair: () 
                             Text(row.ref.radio.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             if (row.thread.unread.isNotEmpty()) Badge { Text(row.thread.unread.size.toString()) }
                         }
-                    }, modifier = Modifier.clickable { open(row.ref) })
+                    }, modifier = Modifier.combinedClickable(onClick = { open(row.ref) }, onLongClick = { options = row.ref }))
                 HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.surfaceVariant)
             }
         }
     }
+    options?.let { ref ->
+        val values = remember(ref, preferencesRevision) { model.preference(ref, "pin") to model.preference(ref, "mute") }
+        AlertDialog(onDismissRequest = { options = null }, title = { Text("Conversation options") },
+            text = { Column {
+                SettingRow(if (values.first) "Unpin conversation" else "Pin conversation", "Conversation order") { model.toggle(ref, "pin"); options = null }
+                SettingRow(if (values.second) "Unmute" else "Mute", "Message notifications") { model.toggle(ref, "mute"); options = null }
+            } }, confirmButton = { TextButton(onClick = { options = null }) { Text("Done") } })
+    }
+
 }
 
 @Composable
@@ -466,17 +482,39 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
     var query by remember { mutableStateOf("") }
     var paused by remember { mutableStateOf(false) }
     var detail by remember { mutableStateOf<JSONObject?>(null) }
+    val context = LocalContext.current
+    var export by remember { mutableStateOf<JSONObject?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { target ->
+        val snapshot = export
+        export = null
+        if (target != null && snapshot != null) model.exportTraffic(context.contentResolver, target, snapshot)
+    }
     LaunchedEffect(state.origin, state.network, query, paused) {
         if (!paused) while (true) { model.traffic(state.network, query).join(); delay(4_000) }
     }
     Column {
         Segments(networks, state.network, model::network)
         SearchField(query, { query = it }, "Search packets")
-        TextButton(onClick = { paused = !paused }) { Text(if (paused) "Resume" else "Pause") }
+        Row {
+            TextButton(onClick = { paused = !paused }) { Text(if (paused) "Resume" else "Pause") }
+            TextButton(onClick = {
+                val radio = if (state.network == "Both") "All" else state.network
+                val filter = java.net.URLEncoder.encode(query, "UTF-8")
+                model.load("/api/traffic?radio=$radio&limit=5000&q=$filter") {
+                    export = it
+                    launcher.launch("dualmesh-traffic.json")
+                }
+            }) { Text("Export") }
+        }
         LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(data.optJSONArray("stats").objects().filter { state.network == "Both" || it.optString("radio") == state.network }) { stats ->
-                SettingRow("${stats.optString("radio")} · ${stats.optInt("count")} retained",
-                    "${stats.field("avg_rssi", " dBm")} · ${stats.field("avg_snr", " dB")} · ${stats.optInt("duplicates")} duplicate")
+                val radio = stats.optString("radio")
+                val kinds = data.optJSONArray("kinds").objects().filter { it.optString("radio") == radio }
+                Group("$radio · ${stats.optInt("count")} retained") {
+                    SettingRow("Signals and traffic", "${stats.field("avg_rssi", " dBm")} · ${stats.field("avg_snr", " dB")} · ${stats.field("recent", "/min")}")
+                    SettingRow("Routing", "${stats.field("direct")} direct · ${stats.field("flood")} flood · ${stats.optInt("duplicates")} duplicates")
+                    if (kinds.isNotEmpty()) SettingRow("Packet types", kinds.joinToString(" · ") { "${it.optString("kind")} ${it.optInt("count")}" })
+                }
             }
             items(data.optJSONArray("packets").objects(), key = { it.optLong("id") }) { packet ->
                 SettingRow("${packet.field("radio")} · ${packet.field("kind")}",

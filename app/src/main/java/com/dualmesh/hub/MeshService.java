@@ -62,6 +62,10 @@ public final class MeshService extends Service {
                             JSONObject payload=new JSONObject(message.optString("payload","{}"));
                             String address=Conversations.address(payload.optString("channel_idx"),payload.optInt("channel_generation"));
                             if(getSharedPreferences("hub",0).getBoolean("channel:"+scope+"|"+address+"|mute",false))continue;
+                        }else if(message.optString("event_type").startsWith("contact")){
+                            JSONObject payload=new JSONObject(message.optString("payload","{}"));
+                            String key=Conversations.resolveKey(store.contacts(scope),payload.optString("public_key",payload.optString("pubkey_prefix")));
+                            if(getSharedPreferences("hub",0).getBoolean("direct:"+scope+"|"+key+"|mute",false))continue;
                         }
                         notifications.notify(scope, (int) message.getLong("id"),
                                 notification("messages", "New message · " + radio, "Open DualMesh to read")

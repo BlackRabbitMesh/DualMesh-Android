@@ -266,9 +266,13 @@ def install(app,connect,radios):
                 if len(packets)==limit:
                     break
             stats=[dict(row) for row in db.execute("""SELECT radio,COUNT(*) AS count,SUM(duplicate) AS duplicates,
-                       AVG(rssi) AS avg_rssi,AVG(snr) AS avg_snr,MAX(rssi) AS peak_rssi FROM rx_packets GROUP BY radio""")]
+                       AVG(rssi) AS avg_rssi,AVG(snr) AS avg_snr,MAX(rssi) AS peak_rssi,
+                       SUM(route IN ('DIRECT','TC_DIRECT')) AS direct,
+                       SUM(route IN ('FLOOD','TC_FLOOD')) AS flood,
+                       SUM(at>=?) AS recent FROM rx_packets GROUP BY radio""",(time.time()-60,))]
+            kinds=[dict(row) for row in db.execute("SELECT radio,kind,COUNT(*) AS count FROM rx_packets GROUP BY radio,kind")]
             max_rows=retention(db)
-        return jsonify(packets=packets,stats=stats,retention=max_rows)
+        return jsonify(packets=packets,stats=stats,kinds=kinds,retention=max_rows)
 
     @app.post("/api/traffic/retention")
     def set_retention():

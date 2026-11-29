@@ -223,7 +223,7 @@ jobs:
   stage-interface-review:
     if: >-
       github.repository == 'BlackRabbitMesh/DualMesh-Android' &&
-      github.ref == 'refs/heads/dualmesh-native-interface' &&
+      (github.ref == 'refs/heads/dualmesh-native-interface' || github.ref == 'refs/heads/dualmesh-compose') &&
       github.event_name == 'workflow_dispatch' &&
       inputs.interface_review_run != ''
     runs-on: ubuntu-latest
@@ -233,14 +233,15 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REVIEW_RUN: ${{ inputs.interface_review_run }}
+      REVIEW_BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify the source workflow and commit
         run: |
           [[ "$REVIEW_RUN" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN" > "$RUNNER_TEMP/interface-run.json"
-          jq -e --arg sha "$GITHUB_SHA" '
-            .head_branch == "dualmesh-native-interface" and .head_sha == $sha and
+          jq -e --arg sha "$GITHUB_SHA" --arg branch "$REVIEW_BRANCH" '
+            .head_branch == $branch and .head_sha == $sha and
             .path == ".github/workflows/integration.yml" and .conclusion == "success"
           ' "$RUNNER_TEMP/interface-run.json" >/dev/null
       - uses: actions/download-artifact@v4
@@ -266,6 +267,15 @@ jobs:
           zip -q -r dist/DualMesh-screenshots.zip screenshots
           zip -q -r dist/Android-test-results.zip android-test-results
           cp INTERFACE-REVIEW.md dist/
+          if [[ "$REVIEW_BRANCH" == dualmesh-compose ]]; then
+            cp COMPOSE-PREVIEW.md dist/
+            cd dist
+            sha256sum --check SHA256SUMS
+            sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt COMPOSE-PREVIEW.md > SHA256SUMS
+            sha256sum --check SHA256SUMS
+            gh release create dualmesh-hub-compose-preview DualMesh-HUB.apk dualmesh-pi-update.tar.gz SHA256SUMS DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt COMPOSE-PREVIEW.md --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "DualMesh HUB Compose preview" --notes "Compose migration and revocable device pairing. See the preview notes for feature coverage. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"
+            exit
+          fi
           cd dist
           sha256sum --check SHA256SUMS
           sha256sum DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md > SHA256SUMS

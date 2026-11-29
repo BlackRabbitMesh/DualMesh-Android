@@ -35,7 +35,8 @@ internal data class Dashboard(
     val paired: Boolean = false,
     val pairing: PairingStatus? = null,
     val error: String? = null,
-    val theme: String = "System"
+    val theme: String = "System",
+    val revision: Long = 0
 )
 
 internal fun JSONArray?.objects(): List<JSONObject> =
@@ -118,6 +119,10 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
     fun write(path: String, data: JSONObject, onSuccess: (JSONObject) -> Unit) = api(path, "POST", data, onSuccess)
     private fun api(path: String, method: String, data: JSONObject?, onSuccess: (JSONObject) -> Unit) = viewModelScope.launch {
         val origin = view.value.origin
+        if (method != "GET" && !view.value.paired) {
+            fail("Pair this phone in Pi connection settings first.")
+            return@launch
+        }
         runCatching { withContext(Dispatchers.IO) { HubClient.request(origin, path, method, data) } }
             .onSuccess { if (view.value.origin == origin) onSuccess(it) }
             .onFailure { if (view.value.origin == origin) fail(it.message ?: "Pi request failed.") }
@@ -186,11 +191,23 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.IO) { repository.markRead(origin, row) }
     }
 
+    private fun conversationPreference(ref: ThreadRef, field: String): String {
+        val type = if (ref.key.startsWith("channel:")) "channel" else "direct"
+        return "$type:${view.value.origin}|${ref.radio.label}|${ref.key.substringAfter(':')}|$field"
+    }
+    fun preference(ref: ThreadRef, field: String) = preferences.getBoolean(conversationPreference(ref, field), false)
+    fun toggle(ref: ThreadRef, field: String) {
+        val key = conversationPreference(ref, field)
+        preferences.edit().putBoolean(key, !preferences.getBoolean(key, false)).apply()
+        view.update { it.copy(revision = it.revision + 1) }
+    }
+
     fun draft(ref: ThreadRef): String = preferences.getString(draftKey(ref), "") ?: ""
     fun draft(ref: ThreadRef, value: String) = preferences.edit().putString(draftKey(ref), value).apply()
     private fun draftKey(ref: ThreadRef) = "draft:${view.value.origin}|${ref.radio.label}|${ref.key}"
 
     fun send(row: ChatRow, value: String, done: () -> Unit) {
+        if (!view.value.paired) { fail("Pair this phone before sending."); return }
         if (sendingState.value || !row.writable || value.isBlank() || value.trim().toByteArray().size > 120) return
         val origin = view.value.origin
         val requestKey = "request:${draftKey(row.ref)}"
@@ -227,6 +244,12 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { withContext(Dispatchers.IO) { repository.get(origin, "/api/traffic?radio=${if (network == "Both") "All" else network}&limit=120&q=$encoded") } }
             .onSuccess { if (view.value.origin == origin) packetState.value = it }
             .onFailure { fail(it.message ?: "Packet history is unavailable.") }
+    }
+
+    fun exportTraffic(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) = viewModelScope.launch {
+        runCatching { withContext(Dispatchers.IO) {
+            requireNotNull(resolver.openOutputStream(target)).use { it.write(snapshot.toString(2).toByteArray()) }
+        } }.onFailure { fail("Could not export packet history.") }
     }
 
     fun fail(message: String) = view.update { it.copy(error = message) }

@@ -151,6 +151,7 @@ public final class TerminalActivity extends Activity {
         scroll.addView(keys);
         root.addView(scroll);
         setContentView(root);
+        if(state==null&&getIntent().getBooleanExtra("connectDefault",false))root.post(this::connectDefaultProfile);
     }
 
     private LinearLayout.LayoutParams lp(int width,int height){
@@ -174,6 +175,26 @@ public final class TerminalActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:0));
         input.setSingleLine(true);
         return input;
+    }
+
+    private void connectDefaultProfile() {
+        String origin=getIntent().getStringExtra("origin");
+        if(origin==null)return;
+        String host=URI.create(origin).getHost();
+        ArrayList<JSONObject> matches=new ArrayList<>();
+        for(String entry:getPreferences(0).getStringSet("ssh_profiles",java.util.Collections.emptySet())){
+            try {
+                JSONObject profile=new JSONObject(entry);
+                if(profile.optString("host").equalsIgnoreCase(host))matches.add(profile);
+            } catch(org.json.JSONException ignored) { /* Skip unreadable records. */ }
+        }
+        if(matches.size()==1){
+            JSONObject profile=matches.get(0);
+            int port=profile.optInt("port",22);
+            if(!getPreferences(0).getString(pinKey(host,port),"").isEmpty())
+                connectSaved(profile.optString("host"),port,profile.optString("user"));
+            else savedConnections();
+        }else if(matches.size()>1)savedConnections();
     }
 
     private void savedConnections() {

@@ -42,6 +42,18 @@ class DevicePairingTest(unittest.TestCase):
         self.assertEqual(403, client.get("/api/admin/session", headers=wrong).status_code)
         with messaging.connect() as db:
             self.assertEqual(messaging.RADIOS, tuple(row[0] for row in db.execute("SELECT radio FROM outbox ORDER BY id")))
-            db.execute("UPDATE paired_devices SET revoked=1 WHERE id=?", (device_id,))
+        self.assertEqual(200, client.post("/api/device/revoke", headers=proof, json={}).status_code)
         self.assertEqual(403, client.get("/api/admin/session", headers=proof).status_code)
         self.assertEqual("revoked", client.post("/api/pairing/request", headers=proof).json["status"])
+
+    def test_unpaired_writes_and_expired_requests(self):
+        for path in ("/api/radio/Philly", "/api/rules/USA", "/api/repeater/Philly", "/api/gps",
+                     "/api/presets", "/api/device/revoke"):
+            self.assertEqual(403, self.client.post(path, json={}).status_code, path)
+        proof = {"Authorization": "Bearer dm-device-v1." + "c"*64}
+        first = self.client.post("/api/pairing/request", headers=proof, json={}).json["id"]
+        with messaging.connect() as db:
+            db.execute("UPDATE paired_devices SET requested=0 WHERE id=?", (first,))
+        second = self.client.post("/api/pairing/request", headers=proof, json={}).json["id"]
+        self.assertNotEqual(first, second)
+        self.assertEqual(403, self.client.get("/api/admin/session", headers=proof).status_code)

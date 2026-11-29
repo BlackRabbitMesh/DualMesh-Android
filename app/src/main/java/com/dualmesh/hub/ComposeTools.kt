@@ -47,7 +47,7 @@ internal fun ChannelsPage(model: MeshViewModel, radio: Radio) {
                     singleLine = true, visualTransformation = PasswordVisualTransformation())
             } }, confirmButton = { TextButton(onClick = {
                 model.write(path, JSONObject().put("action", "channel").put("confirm", true)
-                    .put("slot", index).put("name", name.trim()).put("key", key.trim())
+                    .put("slot", index).put("name", name.trim()).put("secret", if (name.startsWith("#")) "" else key.trim())
                     .put("require_empty", slot.optString("name").isEmpty())) { queued = it.optLong("id"); edit = null }
             }) { Text("Apply on ${radio.label}") } }, dismissButton = {
                 Row {
