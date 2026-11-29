@@ -211,3 +211,9 @@ class Build7ChannelSafety(unittest.TestCase):
                                {"action":"channel"},{"slot":2,"name":"#new","require_empty":True}))
         self.assertEqual(state,"rejected")
         cmd.set_channel.assert_not_awaited()
+
+    def test_malformed_retained_advert_is_not_attributed(self):
+        import traffic
+        for raw in ("","non-hex","15"):
+            packet={"kind":"ADVERT","route":"FLOOD","hops":0,"raw":raw}
+            self.assertIsNone(traffic.verified_advert(packet,{}))

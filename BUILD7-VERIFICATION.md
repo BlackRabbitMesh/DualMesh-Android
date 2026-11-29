@@ -29,3 +29,20 @@
 5. Use an authorized repeater. Check guest and administrator behavior, readback, and path telemetry. Keep physical access and the original settings available for recovery.
 6. On the phone, verify fresh GPS and stale-fix handling, both themes, and the terminal using host verification, a saved profile, a private key, sudo and Nano.
 7. Roll back on the staging Pi. Check that messages recorded after the upgrade remain present and both collectors resume.
+
+## Stage a candidate from GitHub Actions
+
+1. From the candidate workflow run, download and unzip the **DualMesh-integration** artifact. It includes `DualMesh-HUB.apk`, `dualmesh-pi-update.tar.gz` and `SHA256SUMS`.
+2. Verify the files together with `sha256sum -c SHA256SUMS`. Treat a mismatch as a failed download.
+3. Copy the Pi update archive and checksum file to a staging Pi. Verify the archive again. Extract into a new directory, then run the checks and apply the update.
+
+   ```sh
+   sha256sum -c SHA256SUMS --ignore-missing
+   mkdir build7-stage
+   tar -xzf dualmesh-pi-update.tar.gz -C build7-stage
+   cd build7-stage
+   python3 update.py --check && sudo python3 update.py --apply
+   ```
+
+4. Save the printed backup path. To roll back, run `sudo python3 update.py --rollback "$BACKUP_PATH"` from the extracted directory with `BACKUP_PATH` set to that exact path.
+5. Install the candidate APK on a test phone or emulator. If the signing certificate differs from the installed app, use a separate test device to preserve that app's local data. Configure the same staging Pi HTTPS address on the test installation.

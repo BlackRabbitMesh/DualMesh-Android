@@ -1166,6 +1166,7 @@ public final class MainActivity extends Activity {
                 String endpoint = HubClient.origin(address.getText().toString());
                 if (!endpoint.equals(origin())) {
                     phoneFix = null;
+                    unlockedPiOrigin="";unlockedPiToken="";
                     stopService(new Intent(this,TrackingService.class));
                     prefs.edit().putString("url",endpoint).apply();
                     historyLimit = 100;
@@ -1446,7 +1447,7 @@ public final class MainActivity extends Activity {
         item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
         section(body,"Raspberry Pi, SSH and notifications");
         item(body,"settings","Pi terminal","SSH and authenticated Pi management","",this::openTerminal);
-        item(body,"settings","Settings","Appearance, Pi connection, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
+        item(body,"settings","Appearance and connection","Theme, Pi address, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
         item(body,"sensor","Diagnostics","Pi dashboard and recent collector events","",() -> { dashboard=true; show(true); });
         section(body,"Contacts, channels and traffic");
         item(body,"tower","Packet monitor","Traffic from both networks","",()->selectTab(Tab.TRAFFIC));
@@ -1798,36 +1799,38 @@ public final class MainActivity extends Activity {
         String endpoint=origin();
         submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"GET",null),data -> {
             JSONArray channels=data.optJSONArray("channels");
-            String[] slots=new String[8],names=new String[8];
-            int available=-1;
-            for (int i=0;i<slots.length;i++) { names[i]=""; slots[i]="Slot "+i+" · Unavailable"; }
-            if (channels!=null) for (int i=0;i<channels.length();i++) {
-                JSONObject channel=channels.optJSONObject(i);
-                if (channel==null) continue;
-                int slot=channel.optInt("slot",-1);
-                if (slot<0||slot>=slots.length) continue;
-                names[slot]=channel.optString("name","");
-                if(slot>0&&names[slot].isEmpty()&&(available<0||slot<available))available=slot;
-                slots[slot]="Slot "+slot+" · "+(names[slot].isEmpty()?"Empty":names[slot]);
-            }
+            LinearLayout form=dialogFields();
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            android.app.Dialog page=fullScreenPage(network+" channels",scroll);
             JSONArray commands=data.optJSONArray("commands");
-            String last=commands!=null && commands.length()>0 ? " · "+commands.optJSONObject(0).optString("state") : "";
-            ArrayList<Integer> used=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
-            for(int slot=0;slot<slots.length;slot++)if(!names[slot].isEmpty()){
-                used.add(slot);labels.add(slots[slot]);
+            JSONObject last=commands==null?null:commands.optJSONObject(0);
+            if(last!=null)form.addView(ui.label("Last radio command · "+last.optString("state"),13,ui.muted));
+            section(form,"Configured slots");
+            int available=-1,configured=0;
+            if(channels!=null)for(int i=0;i<channels.length();i++){
+                JSONObject channel=channels.optJSONObject(i);if(channel==null||channel.isNull("name"))continue;
+                int slot=channel.optInt("slot",-1);
+                if(slot<0||slot>7)continue;
+                String name=channel.optString("name");
+                if(name.isEmpty()){
+                    if(slot>0&&(available<0||slot<available))available=slot;
+                    continue;
+                }
+                configured++;
+                item(form,"channel",name,"Slot "+slot+(slot==0?" · Public":""),"",()->{
+                    if(!endpoint.equals(origin())){toast("The Pi address changed.");return;}
+                    channelEditor(network,slot,name);
+                });
             }
-            int free=available;
-            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(network+" channels"+last)
-                .setNegativeButton("Done",null);
-            if(labels.isEmpty())dialog.setMessage("No configured slots have been confirmed.");
-            else dialog.setItems(labels.toArray(new String[0]),(view,index)->{
-                int slot=used.get(index);
-                channelEditor(network,slot,names[slot]);
-            });
-            dialog.setPositiveButton("Add channel",(view,id)->{
-                if(free<0)toast("No empty channel slot confirmed for this radio.");
-                else channelEditor(network,free,"",true);
-            }).show();
+            if(configured==0)empty(form,"No confirmed channels","Connect to the radio to read its firmware slots.");
+            if(available>=0){
+                int slot=available;
+                form.addView(ui.pill("Add channel",true,()->{
+                    if(!endpoint.equals(origin())){toast("The Pi address changed.");return;}
+                    channelEditor(network,slot,"",true);
+                }));
+            }else form.addView(ui.label("No empty slot has been confirmed.",13,ui.muted));
+            form.addView(ui.pill("Refresh channels",false,()->{page.dismiss();channelList(network); }));
         },null,true);
     }
 
@@ -1928,25 +1931,30 @@ public final class MainActivity extends Activity {
     }
 
     private void channelEditor(String network,int slot,String existing,boolean requireEmpty) {
+        String endpoint=origin();
         LinearLayout fields=dialogFields();
-        EditText name=field("#Public or private name",existing,true);
+        ScrollView scroll=new ScrollView(this);scroll.addView(fields);
+        EditText name=field("Channel name",existing,true);
         EditText key=field("Private key · 32 hex characters","",true);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        fields.addView(name); fields.addView(key,margins(-1,-2,0,7,0,0));
-        new AlertDialog.Builder(this).setTitle(network+" · Slot "+slot).setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Review",(dialog,id) -> {
-                    String label=name.getText().toString().trim(),secret=key.getText().toString().trim();
-                    if (label.isEmpty() || label.getBytes(StandardCharsets.UTF_8).length>31 ||
-                            (label.startsWith("#") ? label.length()==1 || !secret.isEmpty() : !secret.matches("[a-fA-F0-9]{32}"))) {
-                        toast("Use a #name with no key, or a private name with a 32-character hexadecimal key.");
-                        return;
-                    }
-                    try {
-                        confirmCommand(network,"Replacing slot "+slot+" may prevent peers using the old channel from hearing you.",
-                                new JSONObject().put("action","channel").put("slot",slot).put("name",label).put("secret",secret)
-                                        .put("require_empty",requireEmpty));
-                    } catch (org.json.JSONException error) { toast("Invalid channel"); }
-                }).show();
+        fields.addView(ui.label("Use a #hashtag for a derived key. Private channels require a 16-byte hexadecimal key.",14,ui.muted));
+        fields.addView(name,margins(-1,-2,0,8,0,0));fields.addView(key,margins(-1,-2,0,7,0,0));
+        android.app.Dialog page=fullScreenPage(network+" · Channel slot "+slot,scroll);
+        fields.addView(ui.pill("Review channel",true,()->{
+            String label=name.getText().toString().trim(),secret=key.getText().toString().trim();
+            if(label.isEmpty()||label.getBytes(StandardCharsets.UTF_8).length>31||
+                    (label.startsWith("#")?label.length()==1||!secret.isEmpty():!secret.matches("[a-fA-F0-9]{32}"))){
+                toast("Check the channel name and key above.");return;
+            }
+            if(!endpoint.equals(origin())){toast("The Pi address changed.");return;}
+            try{
+                JSONObject command=new JSONObject().put("action","channel").put("slot",slot).put("name",label)
+                        .put("secret",secret).put("require_empty",requireEmpty);
+                page.dismiss();
+                confirmCommand(network,requireEmpty?"Install "+label+" in empty slot "+slot+"?":
+                        "Replacing slot "+slot+" may prevent peers using the old channel from hearing you.",command);
+            }catch(org.json.JSONException invalid){toast("Invalid channel.");}
+        }),margins(-2,-2,0,10,0,0));
     }
 
     private void confirmCommand(String network,String warning,JSONObject command) {

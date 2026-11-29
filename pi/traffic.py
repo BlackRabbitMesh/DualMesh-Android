@@ -143,7 +143,12 @@ def observed_hops(packet,known):
 def verified_advert(packet,known):
     if packet.get("kind")!="ADVERT" or packet.get("hops")!=0 or packet.get("route") not in ("FLOOD","DIRECT","TC_FLOOD","TC_DIRECT"):
         return None
-    raw=bytes.fromhex(packet["raw"])
+    try:
+        raw=bytes.fromhex(packet["raw"])
+    except (TypeError,ValueError):
+        return None
+    if len(raw)<2:
+        return None
     offset=6 if (raw[0] & 3) in (0,3) else 2
     payload=raw[offset:]
     if not 101<=len(payload)<=132:
