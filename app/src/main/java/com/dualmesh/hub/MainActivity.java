@@ -2289,27 +2289,31 @@ public final class MainActivity extends Activity {
     }
     private void directReception(String network){
         String endpoint=origin();
-        LinearLayout list=ui.column();
+        LinearLayout body=ui.column(), controls=ui.row(), list=ui.column();
         ScrollView scroll=new ScrollView(this);scroll.addView(list);
-        list.setPadding(dp(16),dp(4),dp(16),dp(4));
+        body.addView(controls);
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         empty(list,"Loading observations",network);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · Direct Reception").setView(scroll)
-                .setNegativeButton("Done",null).setPositiveButton("Full traffic",(view,id)->{
-                    trafficNet=network;selectTab(Tab.TRAFFIC);
-                }).show();
-        submit(()->HubClient.request(endpoint,"/api/reception?radio="+network,"GET",null),data->{
-            if(!dialog.isShowing())return;
+        android.app.Dialog page=fullScreenPage(network+" · Direct Reception",body);
+        ArrayList<JSONObject> stations=new ArrayList<>();
+        Consumer<Integer> render=sort->{
             list.removeAllViews();
-            JSONArray stations=object(object(data,"radios"),network).optJSONArray("stations");
-            if(stations==null||stations.length()==0){empty(list,"No attributable last hops","Forwarded flood packets appear when received.");return;}
-            for(int i=0;i<stations.length();i++){
-                JSONObject station=stations.optJSONObject(i);
-                if(station==null)continue;
+            if(stations.isEmpty()){
+                empty(list,"No attributable last hops","Signed adverts and forwarded flood packets appear here.");
+                return;
+            }
+            if(sort==1)stations.sort((a,b)->Double.compare(object(b,"latest").optDouble("rssi",Double.NEGATIVE_INFINITY),
+                    object(a,"latest").optDouble("rssi",Double.NEGATIVE_INFINITY)));
+            else if(sort==2)stations.sort((a,b)->observedName(object(a,"identity")).compareToIgnoreCase(observedName(object(b,"identity"))));
+            else stations.sort((a,b)->Long.compare(object(b,"latest").optLong("id"),object(a,"latest").optLong("id")));
+            for(JSONObject station:stations){
                 JSONObject latest=object(station,"latest"),identity=object(station,"identity");
-                LinearLayout group=ui.column();list.addView(group);
-                LinearLayout history=ui.column();
-                item(group,"tower",observedName(identity),identity.optString("identifier")+" · "+station.optInt("count")+" packets · "+age(latest.optLong("at")),
-                        prettySignal(latest,"snr"," dB"),()->history.setVisibility(history.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+                LinearLayout group=ui.column(),history=ui.column();
+                list.addView(group);
+                String recent=station.optInt("count")+" packets · "+age(latest.optLong("at"));
+                item(group,"tower",observedName(identity),identity.optString("identifier")+" · "+recent,
+                     prettySignal(latest,"rssi"," dBm")+" · "+prettySignal(latest,"snr"," dB"),
+                     ()->history.setVisibility(history.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
                 JSONArray samples=station.optJSONArray("history");
                 if(samples!=null)for(int j=0;j<samples.length();j++){
                     JSONObject sample=samples.optJSONObject(j);if(sample==null)continue;
@@ -2318,7 +2322,21 @@ public final class MainActivity extends Activity {
                 }
                 history.setVisibility(View.GONE);group.addView(history);
             }
-        },()->{if(dialog.isShowing()){list.removeAllViews();empty(list,"Reception unavailable","Connect to the Build 6 Pi service.");}},false);
+        };
+        controls.addView(ui.pill("Full traffic",false,()->{
+            page.dismiss();trafficNet=network;selectTab(Tab.TRAFFIC);
+        }));
+        submit(()->HubClient.request(endpoint,"/api/reception?radio="+network,"GET",null),data->{
+            if(!page.isShowing())return;
+            JSONArray received=object(object(data,"radios"),network).optJSONArray("stations");
+            if(received!=null)for(int i=0;i<received.length();i++){
+                JSONObject station=received.optJSONObject(i);
+                if(station!=null)stations.add(station);
+            }
+            controls.addView(ui.pill("Sort",false,()->new AlertDialog.Builder(this).setTitle("Sort receptions")
+                    .setItems(new String[]{"Most recent","Strongest RSSI","Node name"},(dialog,index)->render.accept(index)).show()));
+            render.accept(0);
+        },()->{if(page.isShowing()){list.removeAllViews();empty(list,"Reception unavailable","Check the Pi connection.");}},false);
     }
 
     private void openTerminal(){
