@@ -188,7 +188,7 @@ class DualMeshTest(unittest.TestCase):
             commands.set_channel.assert_awaited_once_with(2,"Private",bytes.fromhex(key))
             info = self.client.get("/api/radio/USA").json
             self.assertNotIn(key,json.dumps(info))
-            self.assertEqual(info["channels"],[dict(slot=2,name="Private")])
+            self.assertEqual(info["channels"],[dict(slot=2,name="Private",generation=0)])
 
     def test_original_rules_writer_still_works_after_rollback(self):
         with messaging.connect() as db:

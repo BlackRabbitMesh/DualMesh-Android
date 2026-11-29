@@ -10,7 +10,7 @@ import time
 from meshcore import EventType, MeshCore
 
 from messaging import RADIOS, connect, enqueue, initialize
-from monitoring import decode_secret, save_node
+from monitoring import channel_snapshot, decode_secret, save_node
 import traffic
 import repeater
 import bot_library
@@ -18,7 +18,7 @@ import bot_library
 CHANNEL = EventType.CHANNEL_MSG_RECV
 DIRECT = EventType.CONTACT_MSG_RECV
 EVENTS = (EventType.SELF_INFO, EventType.RAW_DATA, EventType.LOG_DATA,
-          EventType.STATS_CORE, EventType.STATS_RADIO, EventType.STATS_PACKETS, EventType.RX_LOG_DATA,
+          EventType.DEVICE_INFO, EventType.BATTERY, EventType.STATS_CORE, EventType.STATS_RADIO, EventType.STATS_PACKETS, EventType.RX_LOG_DATA,
           EventType.ADVERTISEMENT, EventType.NEW_CONTACT, DIRECT, CHANNEL, EventType.ACK)
 
 
@@ -80,6 +80,9 @@ def record(radio, event):
     now = time.time()
     payload = event.payload
     with connect() as db:
+        if event.type==CHANNEL and type(payload.get("channel_idx")) is int:
+            name,generation=channel_snapshot(db,radio,payload["channel_idx"])
+            payload=dict(payload,channel_generation=generation,channel_name=name)
         db.execute("INSERT INTO events(timestamp,radio,event_type,payload) VALUES(?,?,?,?)",
                    (datetime.now(timezone.utc).isoformat(), radio, event.type.value,
                     json.dumps(payload, default=encode)))
@@ -113,6 +116,11 @@ def claim(radio):
         db.execute("""UPDATE outbox SET status='ACK timed out' WHERE radio=?
                       AND status='awaiting ACK' AND deadline<?""", (radio,time.time()))
         job = db.execute("SELECT * FROM outbox WHERE radio=? AND status='queued' ORDER BY id LIMIT 1", (radio,)).fetchone()
+        if job and job["kind"]=="channel":
+            name,generation=channel_snapshot(db,radio,int(job["target"]))
+            if name=="" or generation!=(job["channel_generation"] or 0):
+                db.execute("UPDATE outbox SET status='failed',detail='Channel slot changed' WHERE id=?",(job["id"],))
+                return None
         if job:
             db.execute("UPDATE outbox SET status='sending' WHERE id=?", (job["id"],))
         return job
@@ -183,8 +191,9 @@ async def monitor(radio, port, paths):
             info = await mc.commands.send_appstart()
             if info.type != EventType.SELF_INFO:
                 raise RuntimeError("Companion handshake failed")
-            next_contacts = next_stats = 0
+            next_contacts = next_stats = next_device = 0
             next_slot = 0
+            next_channel_read = 0
             delay = 1
             consecutive_timeouts = 0
             while mc.is_connected:
@@ -197,6 +206,10 @@ async def monitor(radio, port, paths):
                             save_contact(db, radio, key, contact.get("adv_name"))
                             save_node(db,radio,encode(key),contact)
                     next_contacts = now + 30
+                if now >= next_device:
+                    await mc.commands.send_device_query()
+                    await mc.commands.get_bat()
+                    next_device=now+45
                 if now >= next_stats:
                     await mc.commands.get_stats_core()
                     await mc.commands.get_stats_radio()
@@ -210,9 +223,11 @@ async def monitor(radio, port, paths):
                         raise ConnectionError("Companion stopped responding")
                     if incoming.type in (EventType.NO_MORE_MSGS, EventType.ERROR):
                         break
-                if next_slot < 8:
-                    await read_channel(mc,radio,next_slot)
-                    next_slot += 1
+                if next_slot < 8 or now >= next_channel_read:
+                    slot=next_slot%8
+                    await read_channel(mc,radio,slot)
+                    next_slot+=1
+                    next_channel_read=now+4
                 await configure(mc,radio)
                 await repeater.run(mc,radio,connect)
                 job = claim(radio)
@@ -236,8 +251,16 @@ async def read_channel(mc,radio,slot):
     result = await mc.commands.get_channel(slot)
     if result.type == EventType.CHANNEL_INFO and result.payload.get("channel_idx") == slot:
         with connect() as db:
-            db.execute("INSERT OR REPLACE INTO radio_channels VALUES(?,?,?)",
-                       (radio,slot,result.payload.get("channel_name","")))
+            name=result.payload.get("channel_name","")
+            secret=result.payload.get("channel_secret")
+            fingerprint=hashlib.sha256(secret).hexdigest() if isinstance(secret,bytes) else None
+            db.execute("BEGIN IMMEDIATE")
+            previous,generation=channel_snapshot(db,radio,slot)
+            known=db.execute("SELECT fingerprint FROM channel_generation WHERE radio=? AND slot=?",(radio,slot)).fetchone()
+            changed=previous is not None and (previous!=name or known and known[0] and fingerprint and known[0]!=fingerprint)
+            db.execute("INSERT OR REPLACE INTO channel_generation VALUES(?,?,?,?)",
+                       (radio,slot,generation+int(bool(changed)),fingerprint))
+            db.execute("INSERT OR REPLACE INTO radio_channels VALUES(?,?,?)",(radio,slot,name))
         return result.payload
     return None
 
@@ -252,30 +275,72 @@ async def configure(mc,radio):
         db.execute("UPDATE radio_commands SET state='applying',payload='{}' WHERE id=?", (job["id"],))
     try:
         args = json.loads(job["payload"])
-        if job["action"] == "radio":
-            result = await mc.commands.set_radio(**args)
-        else:
-            channel_key = decode_secret(args)
-            result = await mc.commands.set_channel(args["slot"],args["name"],channel_key)
-        timeout = result.type == EventType.ERROR and isinstance(result.payload,dict) and result.payload.get("reason")=="timeout"
-        state = "applied" if result.type == EventType.OK else "unconfirmed" if timeout else "rejected"
-        if state == "applied":
-            if job["action"] == "radio":
-                readback = await mc.commands.send_appstart()
-                fields={"freq":"radio_freq","bw":"radio_bw","sf":"radio_sf","cr":"radio_cr"}
-                if readback.type != EventType.SELF_INFO or not all(
-                        isinstance(readback.payload.get(field),(int,float)) and
-                        abs(readback.payload[field]-args[name]) <= 0.001 for name,field in fields.items()):
-                    state = "unconfirmed"
+        action=job["action"]
+        if action=="local_restart":
+            # Reboot often interrupts transport before an acknowledgement is possible.
+            await mc.commands.reboot()
+            state="unconfirmed"
+        elif action=="local_advert":
+            result=await mc.commands.send_advert(flood=False)
+            state="submitted" if result.type==EventType.OK else "unconfirmed"
+        elif action in ("local_path","local_location","local_power"):
+            value=args["value"]
+            if action=="local_path":
+                before=await mc.commands.send_device_query()
+                if before.type!=EventType.DEVICE_INFO or "path_hash_mode" not in before.payload:
+                    return finish_radio_command(job["id"],"unsupported")
+                result=await mc.commands.set_path_hash_mode(value)
+                readback=await mc.commands.send_device_query()
+                field="path_hash_mode"
             else:
-                readback = await read_channel(mc,radio,args["slot"])
-                expected = channel_key or hashlib.sha256(args["name"].encode()).digest()[:16]
-                if not readback or readback.get("channel_name") != args["name"] or readback.get("channel_secret") != expected:
-                    state = "unconfirmed"
+                before=await mc.commands.send_appstart()
+                if before.type!=EventType.SELF_INFO or (action=="local_power" and value>before.payload.get("max_tx_power",0)):
+                    return finish_radio_command(job["id"],"unsupported")
+                result=await (mc.commands.set_advert_loc_policy(value) if action=="local_location" else mc.commands.set_tx_power(value))
+                readback=await mc.commands.send_appstart()
+                field="adv_loc_policy" if action=="local_location" else "tx_power"
+            state="applied" if result.type==EventType.OK and readback.payload.get(field)==value else "unconfirmed"
+        else:
+            state=await configure_channels_or_radio(mc,radio,job,args)
     except Exception:
-        state = "unconfirmed"
+        state="unconfirmed"
+    finish_radio_command(job["id"],state)
+
+
+def finish_radio_command(ident,state):
     with connect() as db:
-        db.execute("UPDATE radio_commands SET state=? WHERE id=?", (state,job["id"]))
+        db.execute("UPDATE radio_commands SET state=? WHERE id=?",(state,ident))
+
+
+async def configure_channels_or_radio(mc,radio,job,args):
+    if job["action"] == "radio":
+        result = await mc.commands.set_radio(**args)
+    else:
+        if job["action"]=="remove_channel":
+            with connect() as db:
+                if channel_snapshot(db,radio,args["slot"])[0] in (None,"","Public"):
+                    raise ValueError("Protected or unavailable slot")
+            args["name"]=""
+            channel_key=bytes(16)
+        else:
+            channel_key=decode_secret(args)
+        result=await mc.commands.set_channel(args["slot"],args["name"],channel_key)
+    timeout = result.type == EventType.ERROR and isinstance(result.payload,dict) and result.payload.get("reason")=="timeout"
+    state = "applied" if result.type == EventType.OK else "unconfirmed" if timeout else "rejected"
+    if state == "applied":
+        if job["action"] == "radio":
+            readback = await mc.commands.send_appstart()
+            fields={"freq":"radio_freq","bw":"radio_bw","sf":"radio_sf","cr":"radio_cr"}
+            if readback.type != EventType.SELF_INFO or not all(
+                    isinstance(readback.payload.get(field),(int,float)) and
+                    abs(readback.payload[field]-args[name]) <= 0.001 for name,field in fields.items()):
+                state = "unconfirmed"
+        else:
+            readback = await read_channel(mc,radio,args["slot"])
+            expected = channel_key or hashlib.sha256(args["name"].encode()).digest()[:16]
+            if not readback or readback.get("channel_name") != args["name"] or readback.get("channel_secret") != expected:
+                state = "unconfirmed"
+    return state
 
 
 def recover():

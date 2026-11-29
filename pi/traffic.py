@@ -116,7 +116,66 @@ async def reprocess(rows,name):
     return matches
 
 
+def identities(db,radios):
+    result={radio:{} for radio in radios}
+    for row in db.execute("SELECT radio,key,name,alias FROM contacts"):
+        if row["radio"] in result:
+            result[row["radio"]][row["key"]]=row["alias"] or row["name"]
+    return result
+
+
+def observed_hops(packet,known):
+    path=packet.get("path") or ""
+    hops=packet.get("hops") or 0
+    if packet.get("route") not in ("FLOOD","TC_FLOOD") or not hops or len(path) not in (2*hops,4*hops,6*hops):
+        return []
+    width=len(path)//hops
+    result=[]
+    for index in range(0,len(path),width):
+        prefix=path[index:index+width]
+        matches=[key for key in known if key.startswith(prefix)]
+        state="resolved" if len(matches)==1 else "ambiguous" if matches else "unknown"
+        result.append(dict(identifier=prefix,state=state,name=known[matches[0]] if state=="resolved" else None))
+    return result
+
+
+def enrich(packet,known):
+    packet["bytes"]=len(packet["raw"])//2
+    packet["observed_path"]=observed_hops(packet,known)
+    packet["transmitter"]=packet["observed_path"][-1] if packet["observed_path"] else None
+    decoded=packet.get("decoded") or ""
+    sender,split,_=decoded.partition(": ")
+    packet["sender"]=sender if split and len(sender)<=31 else None
+    packet["destination"]=packet.get("channel")
+    return packet
+
+
 def install(app,connect,radios):
+    @app.get("/api/reception")
+    def reception():
+        radio=request.args.get("radio")
+        if radio and radio not in radios:
+            return jsonify(error="Invalid network"),400
+        groups={}
+        with connect() as db:
+            names=identities(db,radios)
+            for network in (radio,) if radio else radios:
+                rows=db.execute("SELECT * FROM rx_packets WHERE radio=? ORDER BY id DESC LIMIT 500",(network,))
+                packets=[enrich(dict(row),names[network]) for row in rows]
+                recent={}
+                for packet in packets:
+                    hop=packet["transmitter"]
+                    if not hop:
+                        continue
+                    item=recent.setdefault(hop["identifier"],dict(identity=hop,count=0,latest=packet,history=[]))
+                    item["count"]+=1
+                    if len(item["history"])<12:
+                        item["history"].append(packet)
+                groups[network]=dict(latest=next((packet for packet in packets if packet["transmitter"]),None),
+                                     stations=list(recent.values())[:40] if radio else [])
+        return jsonify(radios=groups)
+
+
     @app.get("/api/traffic")
     def traffic():
         radio=request.args.get("radio","All")
@@ -137,7 +196,8 @@ def install(app,connect,radios):
         ordering=dict(latest="id DESC",oldest="id",strongest="rssi IS NULL,rssi DESC,id DESC")[sort]
         with connect() as db:
             rows=db.execute("SELECT * FROM rx_packets WHERE "+" AND ".join(terms)+f" ORDER BY {ordering} LIMIT ?",(*args,limit))
-            packets=[dict(row) for row in rows]
+            known=identities(db,radios)
+            packets=[enrich(dict(row),known[row["radio"]]) for row in rows]
             stats=[dict(row) for row in db.execute("""SELECT radio,COUNT(*) AS count,SUM(duplicate) AS duplicates,
                        AVG(rssi) AS avg_rssi,AVG(snr) AS avg_snr,MAX(rssi) AS peak_rssi FROM rx_packets GROUP BY radio""")]
             max_rows=retention(db)

@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import socket
+import subprocess
 import threading
 
 import paramiko
@@ -63,13 +64,23 @@ class Fixture:
                     self.output.set()
                     channel.settimeout(15)
                     try:
+                        line=bytearray()
                         while True:
                             data=channel.recv(1024)
                             if not data:
                                 break
-                            if b"\r" in data:
+                            line.extend(data)
+                            if len(line)>128:
+                                break
+                            if b"\r" in line:
+                                command=line.partition(b"\r")[0]
+                                if command!=b"echo dualmesh-execution-check":
+                                    channel.send(b"\r\nUnexpected fixture command\r\n")
+                                    break
+                                result=subprocess.run(["/bin/sh","-c","echo dualmesh-execution-check"],
+                                                      check=True,capture_output=True,timeout=5)
+                                channel.send(b"\r\n"+result.stdout.replace(b"\n",b"\r\n")+b"pi@fixture:~$ ")
                                 self.send_enter.set()
-                                channel.send(b"\r\nEnter received\r\npi@fixture:~$ ")
                                 break
                     except OSError:
                         pass

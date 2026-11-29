@@ -16,18 +16,38 @@ import java.util.Map;
 final class Conversations {
     final Map<String, Thread> threads = new LinkedHashMap<>();
     final JSONArray contacts;
+    private final Map<String,String> names=new LinkedHashMap<>();
+    private final java.util.Set<String> activeChannels=new java.util.HashSet<>();
     final List<JSONObject> incoming, outgoing;
 
     Conversations(JSONArray contacts, List<JSONObject> incoming, List<JSONObject> outgoing,
                   List<JSONObject> unread) throws JSONException {
+        this(contacts,incoming,outgoing,unread,null);
+    }
+
+    Conversations(JSONArray contacts,List<JSONObject> incoming,List<JSONObject> outgoing,
+                  List<JSONObject> unread,JSONArray channels) throws JSONException {
         this.contacts = contacts;
         this.incoming = incoming;
         this.outgoing = outgoing;
-        for (int i = 0; i < 8; i++) thread("channel:" + i);
+        if(channels==null || channels.length()==0) {
+            for(int i=0;i<8;i++){activeChannels.add(Integer.toString(i));thread("channel:"+i);}
+        } else {
+            for(int i=0;i<channels.length();i++){
+                JSONObject slot=channels.optJSONObject(i);
+                if(slot==null||slot.optString("name").isEmpty())continue;
+                String address=address(slot.optString("slot"),slot.optInt("generation"));
+                names.put(address,slot.optString("name"));
+                activeChannels.add(address);
+            }
+        }
+        for(String slot:names.keySet())thread("channel:"+slot);
+        if(names.isEmpty() && activeChannels.contains("0"))thread("channel:0");
         for (JSONObject event : incoming) {
             JSONObject payload = new JSONObject(event.getString("payload"));
             String key = key(event, payload, contacts);
             if (key != null) {
+                rememberName(key,payload);
                 Thread conversation = thread(key);
                 String body = payload.optString("text");
                 String sender = conversation.channel ? "" : conversation.title;
@@ -40,13 +60,17 @@ final class Conversations {
             }
         }
         for (JSONObject event : outgoing) {
-            String key = event.getString("kind") + ":" + event.getString("target");
+            String direction=event.getString("kind"),target=event.getString("target");
+            String key = direction + ":" + (direction.equals("channel")?address(target,event.optInt("channel_generation")):target);
+            rememberName(key,event);
             thread(key).messages.add(new Message(event.optLong("id"), Math.round(event.optDouble("created", 0) * 1000),
                     event.optString("body"), event.optString("status"), true,"",
                     event.isNull("bot_trigger") ? "" : event.optString("bot_trigger")));
         }
         for (JSONObject event : unread) {
-            String key = key(event, new JSONObject(event.getString("payload")), contacts);
+            JSONObject payload=new JSONObject(event.getString("payload"));
+            String key = key(event,payload, contacts);
+            if(key!=null)rememberName(key,payload);
             if (key != null) thread(key).unread.add(event);
         }
         for (Thread thread : threads.values()) thread.messages.sort(Comparator
@@ -57,7 +81,8 @@ final class Conversations {
         return threads.computeIfAbsent(key, value -> {
             boolean channel = value.startsWith("channel:");
             String address = value.substring(value.indexOf(':') + 1);
-            String title = channel ? channelName(address) : shortKey(address);
+            String title = channel ? names.getOrDefault(address,channelName(slot(address))) : shortKey(address);
+            if(channel&&!activeChannels.contains(address))title+=" · Archived";
             for (int i = 0; !channel && i < contacts.length(); i++) {
                 JSONObject contact = contacts.optJSONObject(i);
                 if (contact != null && address.equals(contact.optString("key"))) title = contactName(contact);
@@ -65,6 +90,23 @@ final class Conversations {
             return new Thread(channel, address, title);
         });
     }
+
+    boolean configured(String address){return names.containsKey(address)&&activeChannels.contains(address);}
+    boolean canSend(String address){return activeChannels.contains(address);}
+    boolean isRoom(String key){
+        for(int i=0;i<contacts.length();i++){
+            JSONObject contact=contacts.optJSONObject(i);
+            if(contact!=null&&key.equals(contact.optString("key")))return contact.optInt("type")==3;
+        }
+        return false;
+    }
+    private void rememberName(String key,JSONObject payload){
+        if(key.startsWith("channel:")&&!payload.isNull("channel_name"))
+            names.putIfAbsent(key.substring(8),payload.optString("channel_name"));
+    }
+    static String address(String slot,int generation){return generation==0?slot:slot+"@"+generation;}
+    static String slot(String address){return address.split("@",2)[0];}
+    static int generation(String address){return address.contains("@")?Integer.parseInt(address.split("@",2)[1]):0;}
 
     static String contactName(JSONObject contact) {
         String alias = contact.optString("alias");
@@ -98,7 +140,7 @@ final class Conversations {
     private static String key(JSONObject event, JSONObject payload, JSONArray contacts) {
         if (event.optString("event_type").startsWith("channel")) {
             String index = payload.optString("channel_idx");
-            return index.matches("[0-7]") ? "channel:" + index : null;
+            return index.matches("[0-7]") ? "channel:" + address(index,payload.optInt("channel_generation")) : null;
         }
         String key = resolveKey(contacts, payload.optString("public_key", payload.optString("pubkey_prefix")));
         return key.isEmpty() ? null : "direct:" + key;

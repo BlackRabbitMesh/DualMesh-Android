@@ -1,12 +1,22 @@
-# DualMesh HUB · Build 5
+# DualMesh HUB · Build 6
 
-1. Download the Android APK, Pi archive and SHA-256 manifest from [Build 5](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/tag/dualmesh-hub-build-5).
+1. Download the Android APK, Pi archive and SHA-256 manifest from [Build 6](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/tag/dualmesh-hub-build-6).
 2. Verify downloads with `sha256sum -c SHA256SUMS --ignore-missing`. Save your Pi address and previous APK. If Android reports a signing conflict, uninstall the previous app before installing. Uninstall clears phone-only history, settings, credentials and drafts. Pi history remains intact.
 3. Use [Pi deployment and rollback](pi/DEPLOY.md). The update preserves the existing service names, database, certificate and USB assignments. Use `python3 update.py --check` before `sudo python3 update.py --apply`.
-4. In **More → Settings**, restore the Pi HTTPS address, notifications and location permissions. Use the top-left reception control to open the packet monitor.
-5. **More → Pi terminal** opens direct SSH. Verify the fingerprint independently on the Pi, for example with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Enter this fingerprint in Android. If sshd negotiates another host key, verify that key on the Pi before trusting it. Saved account credentials use Android Keystore. Forwarded SSH input is sent only to the authenticated SSH session.
+4. In **Settings → Settings**, restore the Pi HTTPS address, notifications and location permissions. Use the top-left reception control to open the packet monitor.
+5. **Settings → Pi terminal** opens direct SSH. Verify the fingerprint independently on the Pi, for example with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Enter this fingerprint in Android. If sshd negotiates another host key, verify that key on the Pi before trusting it. Saved account credentials use Android Keystore. Forwarded SSH input is sent only to the authenticated SSH session.
 
 The Pi collects traffic continuously. Monitor retention applies to the new packet table and leaves the legacy events database intact for existing mapping consumers. Discovered channels begin muted and do not occupy or change radio slots. Configure a firmware slot explicitly before transmitting on a discovered channel.
+
+## Copy and paste on the Pi
+
+After downloading the archive and checksum manifest to the Pi, enter this command from the directory that contains both files. The staging step excludes unrelated files and runs the updater's compatibility check before asking sudo to install.
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing && python3 -c 'import tempfile,tarfile,subprocess; t=tempfile.TemporaryDirectory(prefix="dualmesh-build6-"); a=tarfile.open("dualmesh-pi-update.tar.gz","r:gz"); entries=a.getmembers(); assert all(e.isfile() and "/" not in e.name and e.name not in (".","..") for e in entries); a.extractall(t.name,members=entries); u=t.name+"/update.py"; subprocess.run(["python3",u,"--check"],check=True); subprocess.run(["sudo","python3",u,"--apply"],check=True)'
+```
+
+Open **Settings → Pi credentials** to verify and save the radio administrator token once. Repeater and SSH credentials are managed separately. The radio collector reads slot names periodically and immediately after a change. Legacy messages remain visible, and subsequent slot generations are archived separately when a slot changes.
 
 ## Maps and sources
 

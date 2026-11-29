@@ -58,6 +58,11 @@ public final class MeshService extends Service {
                     JSONObject response = HubClient.request(origin, path, "GET", null);
                     if (!running || !origin.equals(getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN))) break;
                     for (JSONObject message : store.apply(scope, response, true)) {
+                        if(message.optString("event_type").startsWith("channel")){
+                            JSONObject payload=new JSONObject(message.optString("payload","{}"));
+                            String address=Conversations.address(payload.optString("channel_idx"),payload.optInt("channel_generation"));
+                            if(getSharedPreferences("hub",0).getBoolean("channel:"+scope+"|"+address+"|mute",false))continue;
+                        }
                         notifications.notify(scope, (int) message.getLong("id"),
                                 notification("messages", "New message · " + radio, "Open DualMesh to read")
                                         .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build());

@@ -23,15 +23,15 @@ final class HubUi {
     HubUi(Context context, boolean dark) {
         this.context = context;
         this.dark = dark;
-        background = dark ? 0xff101b20 : 0xfff3f5f4;
-        surface = dark ? 0xff17262c : Color.WHITE;
-        raised = dark ? 0xff23363e : 0xffeaf0ef;
-        stroke = dark ? 0xff2a4149 : 0xffdbe5e3;
+        background = dark ? 0xff101110 : 0xfff3f5f4;
+        surface = dark ? 0xff191b19 : Color.WHITE;
+        raised = dark ? 0xff262926 : 0xffeaf0ef;
+        stroke = dark ? 0xff333a34 : 0xffdbe5e3;
         text = dark ? 0xffedf5f4 : 0xff142a30;
         muted = dark ? 0xffacbfc2 : 0xff496368;
-        accent = dark ? 0xff8de5ce : 0xff086b62;
+        accent = dark ? 0xff8ce99a : 0xff086b62;
         onAccent = dark ? 0xff0b302b : Color.WHITE;
-        tint = dark ? 0xff234842 : 0xffd7efe8;
+        tint = dark ? 0xff213b27 : 0xffd7efe8;
         danger = dark ? 0xffffaea6 : 0xff9c311f;
         pending = dark ? 0xffffd290 : 0xff815210;
     }

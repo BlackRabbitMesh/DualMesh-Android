@@ -20,6 +20,7 @@ function fit(){
 }
 function appendOutput(base64){terminal.write(Uint8Array.from(atob(base64), char=>char.charCodeAt(0)));}
 function focusTerminal(){terminal.focus();}
+document.getElementById('terminal').addEventListener('click',focusTerminal);
 new ResizeObserver(fit).observe(document.body);
 fit(); NativeTerminal.ready();
 </script></body></html>

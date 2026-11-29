@@ -148,7 +148,7 @@ jobs:
           sha256sum DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt >> SHA256SUMS
           sha256sum -c SHA256SUMS
           cat > release-notes.md <<NOTES
-          DualMesh HUB Build 5 adds retained packet monitoring, public-channel discovery, radio presets, authenticated repeater controls, a repaired basemap, SSH terminal and verified release updates. Install the Pi update for the added server endpoints.
+          DualMesh HUB Build 6 adds channel readback and history isolation, last-hop reception details, dual-radio controls, saved Pi authentication, and SSH command-execution verification. Install the matching Pi update first.
 
           $(cat signing.txt) Physical radio verification remains pending.
 
@@ -156,7 +156,7 @@ jobs:
 
           [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES
-          gh release create "dualmesh-hub-build-5" \
+          gh release create "dualmesh-hub-build-6" \
             DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DualMesh HUB Build 5" --notes-file release-notes.md
+            --title "DualMesh HUB Build 6" --notes-file release-notes.md

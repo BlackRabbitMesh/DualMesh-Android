@@ -31,7 +31,6 @@ import com.jcraft.jsch.JSch;
 import com.jcraft.jsch.Session;
 import com.jcraft.jsch.UserInfo;
 
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -116,7 +115,8 @@ public final class TerminalActivity extends Activity {
         keys.addView(ui.pill("Paste",false,()->{
             if(clipboard().hasPrimaryClip()){
                 ClipData data=clipboard().getPrimaryClip();
-                if(data!=null) send(data.getItemAt(0).coerceToText(this).toString(),false);
+                if(data!=null && ready) web.evaluateJavascript("terminal.paste("+JSONObject.quote(
+                        data.getItemAt(0).coerceToText(this).toString())+")",null);
             }
         }));
         keys.addView(ui.pill("Tools",false,this::tools));
@@ -263,9 +263,15 @@ public final class TerminalActivity extends Activity {
                 if(connection.closed){session.disconnect();return;}
                 ChannelShell shell=(ChannelShell)session.openChannel("shell");
                 connection.shell=shell;shell.setPtyType("xterm-256color",cols,rows,0,0);
-                InputStream source=shell.getInputStream();
-                connection.input=shell.getOutputStream();
+                shell.setOutputStream(new OutputStream(){
+                    @Override public void write(int value){write(new byte[]{(byte)value},0,1);}
+                    @Override public void write(byte[] source,int offset,int count){
+                        byte[] part=Arrays.copyOfRange(source,offset,offset+count);
+                        runOnUiThread(()->output(connection,part));
+                    }
+                });
                 shell.connect(10000);
+                connection.input=shell.getOutputStream();
                 if(connection.closed){shell.disconnect();session.disconnect();return;}
                 if(remember){
                     try{
@@ -276,10 +282,8 @@ public final class TerminalActivity extends Activity {
                 }
                 getPreferences(0).edit().putString("host:"+host,fingerprint).apply();
                 runOnUiThread(()->{if(selected==connection)status.setText(connection.name);});
-                byte[] buffer=new byte[8192];
-                for(int count;(count=source.read(buffer))>=0;){
-                    byte[] part=Arrays.copyOf(buffer,count);
-                    runOnUiThread(()->output(connection,part));
+                while(!connection.closed && session.isConnected() && !shell.isClosed()){
+                    Thread.sleep(300);
                 }
             }catch(Exception error){
                 String reason=pin.seen!=null&&!pin.seen.equals(fingerprint) ?
@@ -325,13 +329,24 @@ public final class TerminalActivity extends Activity {
     }
     private void send(String value,boolean fromKey){
         Connection connection=selected;
-        if(connection==null||connection.closed||connection.input==null)return;
+        if(connection==null||connection.closed||connection.input==null){
+            toast("No connected SSH session. Open Sessions to reconnect.");
+            return;
+        }
         if(fromKey&&control){
             control=false;
             if(value.length()==1 && value.charAt(0)>=64&&value.charAt(0)<=127)value=String.valueOf((char)(value.charAt(0)&31));
         }
         byte[] bytes=value.getBytes(StandardCharsets.UTF_8);
-        writes.execute(()->{try{connection.input.write(bytes);connection.input.flush();}catch(Exception ignored){}});
+        writes.execute(()->{
+            try{connection.input.write(bytes);connection.input.flush();}
+            catch(java.io.IOException error){
+                connection.close();
+                runOnUiThread(()->{if(!isDestroyed()&&selected==connection){
+                    status.setText("Disconnected · "+connection.name);toast("SSH input could not be sent.");
+                }});
+            }
+        });
     }
     private void tools(){
         String[] labels={"Service status","Live logs","System resources","USB devices","Network status","Backup database","Restart services","Reboot Pi","Verify latest Pi update","Apply latest Pi update","Command history / favorites"};

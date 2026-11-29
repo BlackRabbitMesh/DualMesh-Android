@@ -51,7 +51,7 @@ import java.util.function.Consumer;
 
 public final class MainActivity extends Activity {
     private enum Tab {
-        HOME("Home","brand"), MESSAGES("Chats", "messages"), CONTACTS("Nodes", "person"), MAP("Map", "map"), MORE("More","settings"),
+        HOME("My Nodes","brand"), MESSAGES("Chats", "messages"), CONTACTS("Nodes", "person"), MAP("Map", "map"), MORE("Settings","settings"),
         RADIO("Radio configuration","tower"), TRAFFIC("Packet monitor","tower"),
         DISCOVERY("Discovered channels","channel"), PRESETS("Radio presets","tower"),
         BOTS("Bots", "bot"), SETTINGS("Settings", "settings");
@@ -63,6 +63,9 @@ public final class MainActivity extends Activity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private HubStore store;
+    private PiCredentials piCredentials;
+    private String unlockedPiOrigin="",unlockedPiToken="";
+    private String chatFilter="All";
     private HubUi ui;
     private LinearLayout root, screen, top, nav, rows;
     private FrameLayout content;
@@ -71,7 +74,7 @@ public final class MainActivity extends Activity {
     private View sendButton;
     private ScrollView chatScroll;
     private WebView web;
-    private Tab tab = Tab.HOME, threadReturn = Tab.MESSAGES;
+    private Tab tab = Tab.MESSAGES, threadReturn = Tab.MESSAGES;
     private String radio = "USA", thread, query = "";
     private boolean dashboard, favoritesOnly, paging, moreHistory = true, sending, active, showAllChannels;
     private boolean mapUsa = true, mapPhilly = true;
@@ -92,6 +95,7 @@ public final class MainActivity extends Activity {
             paintStatus();
             if (tab == Tab.HOME) updateHome();
             if (tab == Tab.TRAFFIC) updateTraffic(false);
+            paintReception();updateReception();
             if (!prefs.getBoolean("mesh_enabled", true) && !dashboard &&
                     (tab == Tab.MESSAGES || tab == Tab.CONTACTS) &&
                     android.os.SystemClock.elapsedRealtime() >= refreshAt) refresh(false);
@@ -116,6 +120,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         ui = new HubUi(this, dark);
         store = HubStore.get(this);
+        piCredentials=new PiCredentials(getSharedPreferences("pi-admin-encrypted",MODE_PRIVATE));
         radio = prefs.getString("radio", "USA");
         combined = prefs.getBoolean("combined_inbox",false);
         darkMap = prefs.getBoolean("dark_map",dark);
@@ -338,6 +343,7 @@ public final class MainActivity extends Activity {
             bar.addView(radios());
         }
         top.addView(bar);
+        if(thread==null&&!dashboard)receptionBar();else receptionIndicators.clear();
     }
 
     private LinearLayout radios() {
@@ -385,7 +391,7 @@ public final class MainActivity extends Activity {
         nav.setBackgroundColor(ui.surface);
         nav.setPadding(dp(3), dp(3), dp(3), dp(4));
         nav.setVisibility(thread != null || dashboard ? View.GONE : View.VISIBLE);
-        for (Tab option : new Tab[]{Tab.HOME,Tab.MESSAGES,Tab.CONTACTS,Tab.MAP,Tab.MORE}) {
+        for (Tab option : new Tab[]{Tab.MESSAGES,Tab.CONTACTS,Tab.MAP,Tab.HOME,Tab.MORE}) {
             boolean selected = tab == option || option == Tab.MORE && (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO || tab == Tab.TRAFFIC || tab == Tab.DISCOVERY || tab == Tab.PRESETS);
             LinearLayout button = ui.column();
             button.setMinimumHeight(dp(63));
@@ -466,6 +472,11 @@ public final class MainActivity extends Activity {
         options.addView(ui.pill("Channels",false,() -> channelList(radio)),lp(-2,-2));
         options.addView(ui.pill("Discover",false,()->selectTab(Tab.DISCOVERY)),margins(-2,-2,6,0,0,0));
         screen.addView(options,margins(-1,-2,16,4,16,0));
+        LinearLayout filters=ui.row();
+        for(String choice:new String[]{"All","Channels","Direct","Rooms"}){
+            filters.addView(ui.pill(choice,chatFilter.equals(choice),()->{chatFilter=choice;show(false);}),margins(-2,-2,0,0,3,0));
+        }
+        screen.addView(filters,margins(-1,-2,12,2,12,2));
         search("Search conversations");
         rows = pageScroll();
         updateCatalog();
@@ -492,13 +503,14 @@ public final class MainActivity extends Activity {
             List<JSONObject> in = store.messages(key,"in",0,historyLimit);
             List<JSONObject> out = store.messages(key,"out",0,historyLimit);
             List<JSONObject> unread = store.unread(key);
-            String signature = key + contacts + in + out + unread;
+            JSONArray channels=store.channels(key);
+            String signature = key + contacts + in + out + unread + channels;
             if (signature.equals(catalogSignature)) {
                 if (thread != null) renderChat(false);
                 else if (combined && tab == Tab.MESSAGES) renderCatalog();
                 return;
             }
-            catalog = new Conversations(contacts,in,out,unread);
+            catalog = new Conversations(contacts,in,out,unread,channels);
             catalogSignature = signature;
         } catch (Exception error) {
             android.util.Log.w("DualMesh", "Could not read history", error);
@@ -529,6 +541,8 @@ public final class MainActivity extends Activity {
         String filter = query.trim().toLowerCase(Locale.ROOT);
         ArrayList<Conversations.Thread> channels = new ArrayList<>(), direct = new ArrayList<>();
         for (Conversations.Thread entry : data.threads.values()) {
+            if(chatFilter.equals("Channels")&&!entry.channel || chatFilter.equals("Direct")&&(entry.channel||data.isRoom(entry.address)) ||
+                    chatFilter.equals("Rooms")&&(entry.channel||!data.isRoom(entry.address)))continue;
             Conversations.Message latest = entry.latest();
             boolean matches = Conversations.matches(filter, entry.title, entry.address,
                     entry.channel ? "channel " + entry.address : "private", latest == null ? "" : latest.body)
@@ -536,11 +550,13 @@ public final class MainActivity extends Activity {
             if (matches) (entry.channel ? channels : direct).add(entry);
         }
         direct.sort((a,b) -> Long.compare(b.latest() == null ? 0 : b.latest().time, a.latest() == null ? 0 : a.latest().time));
+        channels.sort((a,b)->Boolean.compare(prefs.getBoolean(channelPreference(network,b.address,"pin"),false),
+                prefs.getBoolean(channelPreference(network,a.address,"pin"),false)));
         if (!channels.isEmpty()) {
             section(rows,"Channels");
             boolean canExpand = false;
             for (Conversations.Thread entry : channels) {
-                boolean inactive = entry.latest() == null && entry.unread.isEmpty() && !entry.address.equals("0");
+                boolean inactive = !data.configured(entry.address) && entry.latest() == null && entry.unread.isEmpty() && !entry.address.equals("0");
                 if (inactive) canExpand = true;
                 if (!inactive || showAllChannels || !filter.isEmpty()) conversationRow(rows,entry,network);
             }
@@ -551,7 +567,7 @@ public final class MainActivity extends Activity {
                 }),margins(-2,-2,0,2,0,4));
             }
         }
-        if (!direct.isEmpty() || filter.isEmpty()) {
+        if (!direct.isEmpty() || filter.isEmpty()&& !chatFilter.equals("Channels")) {
             section(rows,"Private conversations");
             for (Conversations.Thread entry : direct) conversationRow(rows,entry,network);
             if (direct.isEmpty()) empty(rows,"No private conversations","Open a contact or enter a public key to start one.");
@@ -568,6 +584,7 @@ public final class MainActivity extends Activity {
         String trailing = latest == null ? "" : shortTime(latest.time);
         LinearLayout row = item(parent, entry.channel ? "channel" : "person", entry.title, description,
                 trailing, () -> { switchForThread(network); openThread(entry.key()); });
+        if(entry.channel) row.setOnLongClickListener(view->{channelOptions(network,entry);return true;});
         if (combined) {
             TextView tag = ui.label(network,11,ui.accent);
             tag.setPadding(dp(6),0,0,0);
@@ -678,9 +695,10 @@ public final class MainActivity extends Activity {
         if (composer == null) return;
         String body = composer.getText().toString().trim();
         int size = body.getBytes(StandardCharsets.UTF_8).length;
-        boolean resolved = !thread.startsWith("direct:") || thread.matches("direct:[0-9a-f]{64}");
+        boolean resolved = thread.startsWith("channel:") ?
+                catalog==null || catalog.canSend(thread.substring(8)) : thread.matches("direct:[0-9a-f]{64}");
         counter.setText(resolved ? body.codePointCount(0,body.length()) + " chars · " + size + "/120 bytes" :
-                "Full public key required to reply");
+                "Conversation is read-only");
         counter.setTextColor(size > 120 || !resolved ? ui.danger : ui.muted);
         boolean enabled = size > 0 && size <= 120 && !sending && resolved;
         sendButton.setEnabled(enabled);
@@ -691,6 +709,7 @@ public final class MainActivity extends Activity {
         if (catalog == null || chatScroll == null || thread == null) return;
         Conversations.Thread entry = catalog.thread(thread);
         if (active) store.markRead(scope(),entry.unread);
+        updateComposer();
         StringBuilder fingerprint = new StringBuilder().append(moreHistory).append(paging);
         for (Conversations.Message message : entry.messages) {
             fingerprint.append('|').append(message.id).append(':').append(message.outgoing).append(':').append(message.status);
@@ -778,7 +797,7 @@ public final class MainActivity extends Activity {
             if (tab != Tab.MESSAGES || dashboard) return;
             try {
                 catalog = new Conversations(store.contacts(key),store.messages(key,"in",0,historyLimit),
-                        store.messages(key,"out",0,historyLimit),store.unread(key));
+                        store.messages(key,"out",0,historyLimit),store.unread(key),store.channels(key));
                 if (thread == null) renderCatalog(); else renderChat(true);
             } catch (Exception error) { toast("Could not read older history"); }
         }, () -> { if (scope().equals(key)) paging = false; }, true);
@@ -797,7 +816,7 @@ public final class MainActivity extends Activity {
         int revision = chatRevision;
         updateComposer();
         submit(() -> HubClient.request(endpoint,"/api/messages/" + network,"POST",new JSONObject()
-                .put("kind",parts[0]).put("target",parts[1]).put("body",body).put("request_id",id)), result -> {
+                .put("kind",parts[0]).put("target",Conversations.slot(parts[1])).put("channel_generation",Conversations.generation(parts[1])).put("body",body).put("request_id",id)), result -> {
             sending = false;
             if (prefs.getString(key,"").trim().equals(body)) {
                 prefs.edit().remove(key).remove(key + ":sent").remove(key + ":request").apply();
@@ -1247,7 +1266,7 @@ public final class MainActivity extends Activity {
     }
 
     private void home() {
-        title("Home","refresh","Refresh radio status",this::updateHome);
+        title("My Nodes","refresh","Refresh radio status",this::updateHome);
         homeContent = pageScroll();
         paintHome();
         updateHome();
@@ -1290,6 +1309,13 @@ public final class MainActivity extends Activity {
             header.addView(main,new LinearLayout.LayoutParams(0,-2,1));
             header.addView(ui.label(network + " · " + (online ? "Online" : "Offline"),12,online ? ui.accent : ui.muted));
             radioCard.addView(header);
+            JSONObject device=object(data,"device"),battery=object(data,"battery");
+            TextView identityLine=ui.label(identity.optString("public_key","Public key unavailable"),11,ui.muted);
+            identityLine.setTextIsSelectable(true);
+            radioCard.addView(identityLine,margins(-1,-2,0,4,0,0));
+            metricRow(radioCard,"Firmware",device.optString("firmware_version",device.optString("fw_ver","—")),
+                    "Storage",value(battery,"used_kb"," KB")+" / "+value(battery,"total_kb"," KB"));
+            metricRow(radioCard,"Temperature","Unavailable","Path mode",value(device,"path_hash_mode",""));
             metricRow(radioCard,"Frequency",value(identity,"radio_freq"," MHz"),"Bandwidth",value(identity,"radio_bw"," kHz"));
             metricRow(radioCard,"Spreading factor",value(identity,"radio_sf",""),"Coding rate",
                     identity.has("radio_cr") ? "4/" + identity.optInt("radio_cr") : "—");
@@ -1302,6 +1328,7 @@ public final class MainActivity extends Activity {
                             value(packets,"recv","") + " / " + value(packets,"sent","") : "—",
                     "Uptime",online ? value(core,"uptime_secs"," s") : "—");
             metricRow(radioCard,"Known nodes",value(data,"nodes",""),"Link",online ? "USB online" : "Unavailable");
+            radioCard.addView(ui.pill("Manage "+network,false,()->manageLocalRadio(network)),margins(-2,-2,0,7,0,0));
         }
         section(homeContent,"Quick access");
         item(homeContent,"messages","Open chats","Channels and private messages","",() -> selectTab(Tab.MESSAGES));
@@ -1332,8 +1359,10 @@ public final class MainActivity extends Activity {
     }
 
     private void more() {
-        title("More",null,"",null);
+        title("Settings",null,"",null);
         LinearLayout body = pageScroll();
+        section(body,"Security and credentials");
+        item(body,"settings","Pi credentials","Sign in, replace or forget the admin credential","",this::credentialSettings);
         section(body,"Tools");
         item(body,"bot","Bots","Manage automatic replies for " + radio,"",() -> selectTab(Tab.BOTS));
         item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
@@ -1349,7 +1378,7 @@ public final class MainActivity extends Activity {
     private Conversations readCatalog(String network) throws Exception {
         String key = origin()+"|"+network;
         return new Conversations(store.contacts(key),store.messages(key,"in",0,historyLimit),
-                store.messages(key,"out",0,historyLimit),store.unread(key));
+                store.messages(key,"out",0,historyLimit),store.unread(key),store.channels(key));
     }
 
     private void switchForThread(String network) {
@@ -1437,7 +1466,7 @@ public final class MainActivity extends Activity {
         String endpoint=origin(), network=radio;
         String[] destination=thread.split(":",2);
         submit(() -> HubClient.request(endpoint,"/api/messages/"+network,"POST",new JSONObject().put("kind",destination[0])
-                .put("target",destination[1]).put("body",body).put("request_id",UUID.randomUUID().toString())),
+                .put("target",Conversations.slot(destination[1])).put("channel_generation",Conversations.generation(destination[1])).put("body",body).put("request_id",UUID.randomUUID().toString())),
                 result -> refresh(true),null,true);
     }
 
@@ -1548,6 +1577,7 @@ public final class MainActivity extends Activity {
         submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"GET",null),data -> {
             JSONArray channels=data.optJSONArray("channels");
             String[] slots=new String[8],names=new String[8];
+            int available=-1;
             for (int i=0;i<slots.length;i++) { names[i]=""; slots[i]="Slot "+i+" · Unavailable"; }
             if (channels!=null) for (int i=0;i<channels.length();i++) {
                 JSONObject channel=channels.optJSONObject(i);
@@ -1555,13 +1585,73 @@ public final class MainActivity extends Activity {
                 int slot=channel.optInt("slot",-1);
                 if (slot<0||slot>=slots.length) continue;
                 names[slot]=channel.optString("name","");
+                if(slot>0&&names[slot].isEmpty()&&(available<0||slot<available))available=slot;
                 slots[slot]="Slot "+slot+" · "+(names[slot].isEmpty()?"Empty":names[slot]);
             }
             JSONArray commands=data.optJSONArray("commands");
             String last=commands!=null && commands.length()>0 ? " · "+commands.optJSONObject(0).optString("state") : "";
-            new AlertDialog.Builder(this).setTitle(network+" channels"+last)
-                    .setItems(slots,(dialog,slot) -> channelEditor(network,slot,names[slot])).setNegativeButton("Done",null).show();
+            ArrayList<Integer> used=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+            for(int slot=0;slot<slots.length;slot++)if(!names[slot].isEmpty()){
+                used.add(slot);labels.add(slots[slot]);
+            }
+            int free=available;
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(network+" channels"+last)
+                .setNegativeButton("Done",null);
+            if(labels.isEmpty())dialog.setMessage("No configured slots have been confirmed.");
+            else dialog.setItems(labels.toArray(new String[0]),(view,index)->{
+                int slot=used.get(index);
+                channelEditor(network,slot,names[slot]);
+            });
+            dialog.setPositiveButton("Add channel",(view,id)->{
+                if(free<0)toast("No empty channel slot confirmed for this radio.");
+                else channelEditor(network,free,"");
+            }).show();
         },null,true);
+    }
+
+    private String channelPreference(String network,String address,String field){
+        return "channel:"+origin()+"|"+network+"|"+address+"|"+field;
+    }
+    private void channelOptions(String network,Conversations.Thread entry){
+        String pin=channelPreference(network,entry.address,"pin");
+        String mute=channelPreference(network,entry.address,"mute");
+        String slot=Conversations.slot(entry.address);
+        boolean current=false;
+        try{current=readCatalog(network).canSend(entry.address);}catch(Exception ignored){}
+        ArrayList<String> choices=new ArrayList<>();
+        choices.add(prefs.getBoolean(pin,false)?"Unpin":"Pin");
+        choices.add(prefs.getBoolean(mute,false)?"Unmute":"Mute");
+        if(current){choices.add("Edit");if(!slot.equals("0")&&!entry.title.equals("Public"))choices.add("Remove");}
+        new AlertDialog.Builder(this).setTitle(network+" · "+entry.title).setItems(choices.toArray(new String[0]),(dialog,index)->{
+            if(index<2){
+                String key=index==0?pin:mute;
+                prefs.edit().putBoolean(key,!prefs.getBoolean(key,false)).apply();
+                renderCatalog();
+            }else if(index==2)channelEditor(network,Integer.parseInt(slot),entry.title);
+            else try{confirmCommand(network,"Remove this channel from the radio? Archived messages will remain.",
+                new JSONObject().put("action","remove_channel").put("slot",Integer.parseInt(slot)));}catch(org.json.JSONException ignored){}
+        }).setNegativeButton("Done",null).show();
+    }
+    private void manageLocalRadio(String network){
+        String[] tools={"Read and configure radio","Channels","Broadcast direct advert","Restart radio","Set path hash size","Advertised location policy","Set transmit power"};
+        new AlertDialog.Builder(this).setTitle(network+" USB radio").setItems(tools,(dialog,index)->{
+            if(index==0){radioDetail(network);return;}
+            if(index==1){channelList(network);return;}
+            if(index<4)try{
+                confirmCommand(network,tools[index]+" on "+network+"?",new JSONObject().put("action",index==2?"local_advert":"local_restart"));
+            }catch(org.json.JSONException ignored){}
+            else{
+                String action=index==4?"local_path":index==5?"local_location":"local_power";
+                LinearLayout form=dialogFields();EditText value=field(index==4?"Mode 0–2":index==5?"Policy 0–2":"Power 1–22 dBm","",true);
+                value.setInputType(InputType.TYPE_CLASS_NUMBER);form.addView(value);
+                new AlertDialog.Builder(this).setTitle(tools[index]).setView(form).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Review",(view,id)->{
+                        try{confirmCommand(network,"Apply "+tools[index]+" to "+network+"?",new JSONObject().put("action",action)
+                                .put("value",Integer.parseInt(value.getText().toString())));}
+                        catch(Exception error){toast("Enter a supported numeric setting.");}
+                    }).show();
+            }
+        }).setNegativeButton("Done",null).show();
     }
 
     private void channelEditor(String network,int slot,String existing) {
@@ -1588,17 +1678,11 @@ public final class MainActivity extends Activity {
     private void confirmCommand(String network,String warning,JSONObject command) {
         LinearLayout fields=dialogFields();
         fields.addView(ui.label(warning,14,ui.text));
-        EditText token=field("Pi radio admin token","",true);
-        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        fields.addView(token,margins(-1,-2,0,8,0,0));
         String endpoint=origin();
         new AlertDialog.Builder(this).setTitle("Confirm "+network+" change").setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Apply",(dialog,id) -> {
-                    String access=token.getText().toString().trim();
-                    if (access.length()<32) { toast("Enter the radio admin token from the Pi."); return; }
-                    submit(() -> HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
-                            result -> pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true);
-                }).show();
+                .setPositiveButton("Apply",(dialog,id)->withAdmin(access->submit(
+                    ()->HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
+                    result->pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true))).show();
     }
 
     private void pollRadioCommand(String endpoint,String network,long command,int attempt) {
@@ -1609,7 +1693,13 @@ public final class MainActivity extends Activity {
                 JSONObject candidate=commands.optJSONObject(i);
                 if (candidate==null||candidate.optLong("id")!=command) continue;
                 String state=candidate.optString("state");
-                if (!state.equals("queued")&&!state.equals("applying")) { toast(network+" command "+state); return; }
+                if (!state.equals("queued")&&!state.equals("applying")) {
+                    JSONArray slots=data.optJSONArray("channels");
+                    if(slots!=null)store.saveChannels(endpoint+"|"+network,slots);
+                    if(tab==Tab.MESSAGES){catalogSignature=null;updateCatalog();}
+                    toast(network+" command "+state);
+                    return;
+                }
             }
             if (attempt<18) handler.postDelayed(() -> pollRadioCommand(endpoint,network,command,attempt+1),2000);
             else toast(network+" command status unavailable");
@@ -1618,7 +1708,7 @@ public final class MainActivity extends Activity {
 
     private LinearLayout trafficContent;
     private String trafficNet="All", trafficSort="latest", trafficKind="", trafficRoute="";
-    private boolean uniquePackets, loadingTraffic;
+    private boolean uniquePackets, loadingTraffic, pausedTraffic;
     private long trafficUpdated;
     private int trafficLimit=120;
     private JSONObject pendingExport;
@@ -1633,13 +1723,16 @@ public final class MainActivity extends Activity {
         }
         screen.addView(choices,margins(-1,-2,16,0,16,4));
         search("Search packets");
+        screen.addView(ui.pill(pausedTraffic?"Resume live traffic":"Pause live traffic",pausedTraffic,()->{
+            pausedTraffic=!pausedTraffic;show(false);
+        }),margins(-2,-2,16,0,0,3));
         trafficContent=pageScroll();
         empty(trafficContent,"Waiting for the Pi","Packet collection runs on the Pi.");
         updateTraffic(true);
     }
 
     private void updateTraffic(boolean force){
-        if(tab!=Tab.TRAFFIC||trafficContent==null||loadingTraffic||
+        if(tab!=Tab.TRAFFIC||trafficContent==null||loadingTraffic||pausedTraffic&&!force||
                 !force&&android.os.SystemClock.elapsedRealtime()-trafficUpdated<3000)return;
         loadingTraffic=true;trafficUpdated=android.os.SystemClock.elapsedRealtime();
         LinearLayout content=trafficContent;
@@ -1694,6 +1787,10 @@ public final class MainActivity extends Activity {
         String detail=DateFormat.getDateTimeInstance().format(new Date(packet.optLong("at")*1000))
                 +"\n"+packet.optString("route","Unavailable")+" · "+value(packet,"hops"," hops")
                 +"\nRSSI "+prettySignal(packet,"rssi"," dBm")+" · SNR "+prettySignal(packet,"snr"," dB")
+                +"\nSize: "+packet.optInt("bytes")+" bytes · ID "+packet.optString("signature")
+                +"\nSender: "+(packet.isNull("sender")?"Unavailable":packet.optString("sender"))
+                +" · Destination: "+(packet.isNull("destination")?"Unavailable":packet.optString("destination"))
+                +"\nLast hop: "+(packet.isNull("transmitter")?"Unavailable":observedName(object(packet,"transmitter")))
                 +"\nObserved path: "+(packet.optString("path").isEmpty()?"No hop data":packet.optString("path"))
                 +(packet.isNull("decoded")?"":"\n"+packet.optString("channel")+": "+packet.optString("decoded"))
                 +"\n\n"+packet.optString("raw");
@@ -1916,16 +2013,7 @@ public final class MainActivity extends Activity {
 
     private void authorizedPost(String path,JSONObject payload,Consumer<JSONObject> done){
         String endpoint=origin();
-        LinearLayout form=dialogFields();
-        EditText token=field("Pi radio admin token","",true);
-        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(token);
-        new AlertDialog.Builder(this).setTitle("Authorize Pi changes").setView(form).setNegativeButton("Cancel",null)
-                .setPositiveButton("Continue",(dialog,id)->{
-                    String access=token.getText().toString().trim();
-                    if(access.length()<32){toast("Enter the authorized Pi token.");return;}
-                    submit(()->HubClient.request(endpoint,path,"POST",payload,access),done,null,true);
-                }).show();
+        withAdmin(access->submit(()->HubClient.request(endpoint,path,"POST",payload,access),done,null,true));
     }
 
     private void copyText(String label,String text){
@@ -1981,6 +2069,164 @@ public final class MainActivity extends Activity {
                 }
             },null,true);
         }
+    }
+
+    private void credentialSettings(){
+        String endpoint=origin();
+        LinearLayout form=dialogFields();
+        form.addView(ui.label(piCredentials.has(endpoint)?"A credential is saved for this Pi.":"No Pi credential saved.",14,ui.muted));
+        Switch biometric=toggle("Require device unlock",piCredentials.requiresDeviceAuth(endpoint));
+        biometric.setVisibility(Build.VERSION.SDK_INT>=30?View.VISIBLE:View.GONE);
+        form.addView(biometric);
+        biometric.setOnCheckedChangeListener((view,checked)->{
+            piCredentials.requireDeviceAuth(endpoint,checked);
+            unlockedPiToken="";
+        });
+        new AlertDialog.Builder(this).setTitle("Pi credentials").setView(form)
+                .setNegativeButton("Done",null).setNeutralButton("Forget",(dialog,id)->{
+                    piCredentials.forget(endpoint);unlockedPiToken="";toast("Pi credential removed");
+                }).setPositiveButton("Set or replace",(dialog,id)->enterPiToken(endpoint,access->toast("Pi credential verified"))).show();
+    }
+
+    private void enterPiToken(String endpoint,Consumer<String> action){
+        LinearLayout form=dialogFields();
+        EditText token=field("Pi radio admin token","",true);
+        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(token);
+        new AlertDialog.Builder(this).setTitle("Sign in to the Pi").setView(form).setNegativeButton("Cancel",null)
+                .setPositiveButton("Verify and save",(dialog,id)->{
+                    String access=token.getText().toString().trim();
+                    if(access.length()<32){toast("Enter the authorized Pi token.");return;}
+                    submit(()->{
+                        JSONObject response=HubClient.request(endpoint,"/api/admin/session","GET",null,access);
+                        piCredentials.save(endpoint,access);
+                        return response;
+                    },response->{if(origin().equals(endpoint)){
+                        unlockedPiOrigin=endpoint;unlockedPiToken=access;action.accept(access);
+                    }},null,true);
+                }).show();
+    }
+
+    private void withAdmin(Consumer<String> action){
+        String endpoint=origin();
+        if(endpoint.equals(unlockedPiOrigin)&&!unlockedPiToken.isEmpty()){action.accept(unlockedPiToken);return;}
+        if(!piCredentials.has(endpoint)){enterPiToken(endpoint,action);return;}
+        Runnable open=()->{
+            try{
+                unlockedPiToken=piCredentials.load(endpoint);unlockedPiOrigin=endpoint;
+                if(!unlockedPiToken.isEmpty())action.accept(unlockedPiToken);
+                else enterPiToken(endpoint,action);
+            }catch(Exception error){toast("Unable to unlock the credential. Replace it in Settings.");}
+        };
+        if(!piCredentials.requiresDeviceAuth(endpoint)){open.run();return;}
+        if(Build.VERSION.SDK_INT<30){toast("Device authentication is unavailable.");return;}
+        int methods=android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        android.hardware.biometrics.BiometricManager manager=getSystemService(android.hardware.biometrics.BiometricManager.class);
+        if(manager==null||manager.canAuthenticate(methods)!=android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS){
+            toast("Set up device authentication in Android settings first.");return;
+        }
+        new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Unlock Pi administration")
+                .setAllowedAuthenticators(methods).build().authenticate(new android.os.CancellationSignal(),getMainExecutor(),
+                new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){
+                        if(!isDestroyed()&&origin().equals(endpoint))open.run();
+                    }
+                });
+    }
+
+    private final java.util.Map<String,TextView> receptionIndicators=new java.util.LinkedHashMap<>();
+    private JSONObject receptionState=new JSONObject();
+    private boolean loadingReception;
+    private long receptionUpdated;
+    private String receptionOrigin="";
+    private void receptionBar(){
+        LinearLayout bar=ui.row();
+        bar.setPadding(dp(12),0,dp(12),dp(3));
+        receptionIndicators.clear();
+        for(String network:HubClient.NETWORKS){
+            TextView label=ui.label("",12,ui.muted);
+            label.setMinHeight(dp(43));
+            label.setMaxLines(2);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            label.setPadding(dp(8),dp(4),dp(6),dp(4));
+            ui.action(label,ui.surface,11,ui.stroke,()->directReception(network));
+            LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(0,-2,1);
+            placement.setMargins(dp(2),0,dp(2),0);
+            bar.addView(label,placement);
+            receptionIndicators.put(network,label);
+        }
+        top.addView(bar);
+        paintReception();
+        updateReception();
+    }
+    private void updateReception(){
+        if(loadingReception||receptionIndicators.isEmpty()||android.os.SystemClock.elapsedRealtime()-receptionUpdated<4000)return;
+        loadingReception=true;receptionUpdated=android.os.SystemClock.elapsedRealtime();
+        String endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/reception","GET",null),response->{
+            loadingReception=false;
+            if(!endpoint.equals(origin()))return;
+            receptionState=object(response,"radios");receptionOrigin=endpoint;paintReception();
+        },()->{loadingReception=false;paintReception();},false);
+    }
+    private void paintReception(){
+        for(String network:HubClient.NETWORKS){
+            TextView label=receptionIndicators.get(network);
+            if(label==null)continue;
+            JSONObject sample=receptionOrigin.equals(origin())?object(object(receptionState,network),"latest"):new JSONObject();
+            double snr=sample.optDouble("snr");
+            boolean has=sample.has("at");
+            int bars=!Double.isFinite(snr)?0:snr>=8?4:snr>=2?3:snr>=-5?2:1;
+            String signal=new String[]{"—","▂","▂▄","▂▄▆","▂▄▆█"}[bars];
+            String info=network+" "+signal+" "+(has?prettySignal(sample,"snr"," dB"):"—");
+            label.setText(info+"\n"+(has?observedName(object(sample,"transmitter"))+" · "+age(sample.optLong("at")):"No identified last hop"));
+            label.setTextColor(bars>=3?ui.accent:bars==2?ui.pending:bars==1?ui.danger:ui.muted);
+            label.setContentDescription(network+" direct reception");
+        }
+    }
+    private String age(long seconds){
+        long elapsed=Math.max(0,System.currentTimeMillis()/1000-seconds);
+        return elapsed<60?elapsed+"s":elapsed<3600?elapsed/60+"m":elapsed/3600+"h";
+    }
+    private String observedName(JSONObject identity){
+        String name=identity.isNull("name")?"":identity.optString("name");
+        if(!name.isEmpty())return name;
+        String prefix=identity.optString("identifier","—");
+        return "ambiguous".equals(identity.optString("state"))?"Ambiguous "+prefix:"Unknown "+prefix;
+    }
+    private void directReception(String network){
+        String endpoint=origin();
+        LinearLayout list=ui.column();
+        ScrollView scroll=new ScrollView(this);scroll.addView(list);
+        list.setPadding(dp(16),dp(4),dp(16),dp(4));
+        empty(list,"Loading observations",network);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · Direct Reception").setView(scroll)
+                .setNegativeButton("Done",null).setPositiveButton("Full traffic",(view,id)->{
+                    trafficNet=network;selectTab(Tab.TRAFFIC);
+                }).show();
+        submit(()->HubClient.request(endpoint,"/api/reception?radio="+network,"GET",null),data->{
+            if(!dialog.isShowing())return;
+            list.removeAllViews();
+            JSONArray stations=object(object(data,"radios"),network).optJSONArray("stations");
+            if(stations==null||stations.length()==0){empty(list,"No attributable last hops","Forwarded flood packets appear when received.");return;}
+            for(int i=0;i<stations.length();i++){
+                JSONObject station=stations.optJSONObject(i);
+                if(station==null)continue;
+                JSONObject latest=object(station,"latest"),identity=object(station,"identity");
+                LinearLayout group=ui.column();list.addView(group);
+                LinearLayout history=ui.column();
+                item(group,"tower",observedName(identity),identity.optString("identifier")+" · "+station.optInt("count")+" packets · "+age(latest.optLong("at")),
+                        prettySignal(latest,"snr"," dB"),()->history.setVisibility(history.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE));
+                JSONArray samples=station.optJSONArray("history");
+                if(samples!=null)for(int j=0;j<samples.length();j++){
+                    JSONObject sample=samples.optJSONObject(j);if(sample==null)continue;
+                    item(history,"tower",shortTime(sample.optLong("at")*1000),
+                            prettySignal(sample,"rssi"," dBm")+" · "+prettySignal(sample,"snr"," dB"),"",()->packetDetails(sample));
+                }
+                history.setVisibility(View.GONE);group.addView(history);
+            }
+        },()->{if(dialog.isShowing()){list.removeAllViews();empty(list,"Reception unavailable","Connect to the Build 6 Pi service.");}},false);
     }
 
     private void openTerminal(){
@@ -2073,27 +2319,27 @@ public final class MainActivity extends Activity {
     private void repeaterDialog(JSONObject contact,String network){
         String key=contact.optString("key"), endpoint=origin();
         LinearLayout form=dialogFields();
-        EditText admin=field("Pi radio admin token","",true), credential=field("Repeater guest or administrator password","",true),
+        EditText credential=field("Repeater guest or administrator password","",true),
             command=field("Supported command, e.g. status","status",true);
-        for(EditText secret:new EditText[]{admin,credential})secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        credential.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(ui.label("Use status, telemetry, a documented get/set command, or reboot.",13,ui.muted));
-        form.addView(admin);form.addView(credential);form.addView(command);
+        form.addView(credential);form.addView(command);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
                 .setView(form).setNegativeButton("Close",null).setNeutralButton("Presets / reference",null)
                 .setPositiveButton("Run",null).create();
         dialog.setOnShowListener(ignored->{
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->repeaterPresetPicker(endpoint,command));
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
-            String token=admin.getText().toString().trim(),password=credential.getText().toString(),text=command.getText().toString().trim();
-            if(token.length()<32||password.isEmpty()||text.isEmpty()){toast("Credentials and command are required.");return;}
+            String password=credential.getText().toString(),text=command.getText().toString().trim();
+            if(password.isEmpty()||text.isEmpty()){toast("Credentials and command are required.");return;}
             boolean disruptive=text.startsWith("set ")||text.equals("reboot");
-            Runnable run=()->{
+            Runnable run=()->withAdmin(token->{
                 android.widget.Button button=dialog.getButton(AlertDialog.BUTTON_POSITIVE);button.setEnabled(false);
                 submit(()->HubClient.request(endpoint,"/api/repeater/"+network,"POST",new JSONObject().put("key",key)
                         .put("password",password).put("command",text).put("confirm",disruptive),token),
                         response->pollRepeater(endpoint,network,response.optLong("id"),token,0,button),
                         ()->button.setEnabled(true),true);
-            };
+            });
             if(disruptive)new AlertDialog.Builder(this).setTitle("Confirm remote change")
                     .setMessage(network+" · "+text+"\nThis may disconnect the repeater. The command will not be retried automatically.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Send once",(confirm,id)->run.run()).show();
@@ -2374,8 +2620,8 @@ public final class MainActivity extends Activity {
 
     private LinearLayout item(LinearLayout parent,String glyph,String name,String subtitle,String trailing,Runnable action) {
         LinearLayout row = ui.row();
-        row.setPadding(dp(9),dp(9),dp(9),dp(9));
-        row.setMinimumHeight(dp(65));
+        row.setPadding(dp(8),dp(5),dp(8),dp(5));
+        row.setMinimumHeight(dp(54));
         View icon = ui.icon(glyph,ui.accent,20);
         icon.setBackground(ui.shape(ui.tint,13,Color.TRANSPARENT));
         row.addView(icon,lp(42,42));

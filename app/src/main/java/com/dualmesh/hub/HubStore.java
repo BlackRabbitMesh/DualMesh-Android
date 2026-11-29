@@ -22,21 +22,38 @@ final class HubStore extends SQLiteOpenHelper {
     }
 
     private HubStore(Context context) {
-        super(context, "dualmesh-history.db", null, 2);
+        super(context, "dualmesh-history.db", null, 3);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE messages(scope TEXT, direction TEXT, id INTEGER, body TEXT, PRIMARY KEY(scope,direction,id))");
         db.execSQL("CREATE TABLE sync(scope TEXT PRIMARY KEY, cursor INTEGER, online INTEGER, checked INTEGER, contacts TEXT)");
         createUnread(db);
+        createChannels(db);
     }
 
     private void createUnread(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE unread(scope TEXT, id INTEGER, PRIMARY KEY(scope,id))");
     }
 
+    private void createChannels(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE radio_channels(scope TEXT PRIMARY KEY, contents TEXT NOT NULL)");
+    }
+
+    JSONArray channels(String scope) throws JSONException {
+        try (Cursor rows=getReadableDatabase().rawQuery("SELECT contents FROM radio_channels WHERE scope=?",new String[]{scope})){
+            return rows.moveToFirst()?new JSONArray(rows.getString(0)):null;
+        }
+    }
+
+    void saveChannels(String scope,JSONArray channels) {
+        ContentValues values=new ContentValues();values.put("scope",scope);values.put("contents",channels.toString());
+        getWritableDatabase().insertWithOnConflict("radio_channels",null,values,SQLiteDatabase.CONFLICT_REPLACE);
+    }
+
     @Override public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         if (oldVersion < 2) createUnread(db);
+        if (oldVersion < 3) createChannels(db);
     }
 
     long cursor(String scope) {
@@ -145,6 +162,7 @@ final class HubStore extends SQLiteOpenHelper {
                 }
             }
             if (forward || preview) {
+                if(response.optJSONArray("channels")!=null)saveChannels(scope,response.getJSONArray("channels"));
                 ContentValues sync = new ContentValues();
                 sync.put("scope", scope);
                 sync.put("cursor", preview ? previous : next);

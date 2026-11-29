@@ -1,4 +1,4 @@
-"""Capture actual Build 5 screens on an Android emulator at three logical sizes."""
+"""Capture actual Build 6 screens on an Android emulator at three logical sizes."""
 from pathlib import Path
 import re
 import subprocess
@@ -59,6 +59,7 @@ def capture(name, size):
     adb("shell","wm","size",size)
     adb("shell","am","force-stop",PACKAGE)
     adb("shell","am","start","-W","-n",PACKAGE + "/.MainActivity")
+    tap("My Nodes")
     find("Frequency")
     shot(folder,"01-home")
     tap("Reception · open packet monitor")
@@ -73,16 +74,16 @@ def capture(name, size):
     shot(folder,"04-nodes")
     tap("Map")
     shot(folder,"05-map")
-    tap("More")
+    tap("Settings")
     shot(folder,"06-more")
     tap("Bots")
     find("Could not load rules")
     shot(folder,"07-bots")
     back()
-    tap("Radio configuration")
+    tap_scrolling("Radio configuration")
     shot(folder,"08-radio-configuration")
     back()
-    tap("Settings")
+    find("Pi credentials")
     shot(folder,"09-settings")
 
 
@@ -101,8 +102,9 @@ def verify_ssh():
     adb("shell","wm","size","400x820")
     adb("shell","am","force-stop",PACKAGE)
     adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
+    tap("My Nodes")
     find("Frequency")
-    tap("More")
+    tap("Settings")
     tap_scrolling("Pi terminal")
     tap("New")
     tap("22")
@@ -119,13 +121,15 @@ def verify_ssh():
     if not fixture.shell.wait(25) or not fixture.output.wait(5):
         raise RuntimeError("Authenticated Android SSH PTY did not connect")
     find("pi@127.0.0.1:2222")
+    adb("shell","input","tap","140","215")
+    adb("shell","input","text","echo%sdualmesh-execution-check")
     tap("Enter")
     if not fixture.send_enter.wait(10):
-        raise RuntimeError("Terminal keystroke did not reach the authenticated SSH PTY")
+        raise RuntimeError("Shell command did not execute through the authenticated SSH PTY")
     time.sleep(1.5)
     shot(Path("screenshots")/"standard-dark","11-ssh-fixture")
     adb("reverse","--remove","tcp:2222")
-    print("Verified Android JSch authentication, verified host fingerprint and xterm PTY output.")
+    print("Verified Android JSch authentication, verified host fingerprint, shell command execution and xterm PTY output.")
 
 
 if __name__ == "__main__":

@@ -64,6 +64,7 @@ public class MainActivityUiTest {
             MainActivity activity = controller.get();
             View root = activity.findViewById(android.R.id.content);
             layout(root,320,568);
+            assertTrue(withDescription(root,"My Nodes").performClick());
             assertNotNull(withText(root,"Packets RX / TX"));
             assertTrue(withDescription(root,"Reception · open packet monitor").performClick());
             assertNotNull(withText(root,"Packet monitor"));
@@ -137,7 +138,7 @@ public class MainActivityUiTest {
             AlertDialog layers = ShadowAlertDialog.getLatestAlertDialog();
             assertTrue(layers.isShowing());
             layers.dismiss();
-            assertTrue(withDescription(root,"More").performClick());
+            assertTrue(withDescription(root,"Settings").performClick());
             assertNotNull(withText(root,"Radio configuration"));
             assertTrue(withDescription(root,"Settings, Appearance, Pi connection, notifications and GPS").performClick());
             assertNotNull(withText(root,"Background messaging"));

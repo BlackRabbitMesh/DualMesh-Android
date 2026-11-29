@@ -39,6 +39,17 @@ def details(db, radio, key):
     return json.loads(row[0]) if row else {}
 
 
+def channel_snapshot(db,radio,slot):
+    item=db.execute("SELECT c.name,COALESCE(g.generation,0) generation FROM radio_channels c "
+                    "LEFT JOIN channel_generation g USING(radio,slot) WHERE c.radio=? AND c.slot=?",(radio,slot)).fetchone()
+    return (item["name"],item["generation"]) if item else (None,0)
+
+
+def channel_list(db,radio):
+    return [dict(row) for row in db.execute("SELECT c.slot,c.name,COALESCE(g.generation,0) generation FROM radio_channels c "
+                    "LEFT JOIN channel_generation g USING(radio,slot) WHERE c.radio=? ORDER BY c.slot",(radio,))]
+
+
 def parse_command(body):
     if body.get("confirm") is not True:
         raise ValueError("Explicit confirmation required")
@@ -50,6 +61,19 @@ def parse_command(body):
                 or type(sf) is not int or not 7 <= sf <= 12 or type(cr) is not int or not 5 <= cr <= 8):
             raise ValueError("Use 902–928 MHz, bandwidth 62.5/125/250/500 kHz, SF 7–12 and CR 5–8")
         return action, dict(freq=freq,bw=bw,sf=sf,cr=cr)
+    if action in ("local_advert","local_restart"):
+        return action,{}
+    if action in ("local_path","local_location","local_power"):
+        value=body.get("value")
+        lo,hi=(1,22) if action=="local_power" else (0,2)
+        if type(value) is not int or not lo<=value<=hi:
+            raise ValueError("Invalid or unsupported radio setting")
+        return action,dict(value=value)
+    if action == "remove_channel":
+        slot=body.get("slot")
+        if type(slot) is not int or not 1<=slot<=7:
+            raise ValueError("Public or invalid slot cannot be removed")
+        return action,dict(slot=slot)
     if action == "channel":
         slot, name, key = body.get("slot"), body.get("name"), body.get("secret","")
         if (type(slot) is not int or not 0 <= slot <= 7 or not isinstance(name,str)
@@ -100,8 +124,10 @@ def install(app, connect, radios):
     @app.get("/api/monitor")
     def monitor():
         data = {}
-        kinds = {"self_info":"info", "stats_core":"core", "stats_radio":"signal", "stats_packets":"packets"}
-        fields = {"info":("name","radio_freq","radio_bw","radio_sf","radio_cr","tx_power"),
+        kinds = {"self_info":"info", "stats_core":"core", "stats_radio":"signal", "stats_packets":"packets", "device_info":"device", "battery_info":"battery"}
+        fields = {"info":("name","radio_freq","radio_bw","radio_sf","radio_cr","tx_power","max_tx_power","public_key","adv_loc_policy"),
+                  "device":("fw_ver","fw_ver_name","model","path_hash_mode","firmware_version","manufacturer"),
+                  "battery":("level","used_kb","total_kb"),
                   "core":("battery_mv","uptime_secs"),"signal":("noise_floor","last_rssi","last_snr"),
                   "packets":("recv","sent","recv_errors")}
         with connect() as db:
@@ -115,7 +141,7 @@ def install(app, connect, radios):
                     if not row:
                         continue
                     try:
-                        if name != "info" and (not online or (datetime.now(timezone.utc)-datetime.fromisoformat(row["timestamp"])).total_seconds()>60):
+                        if name not in ("info","device") and (not online or (datetime.now(timezone.utc)-datetime.fromisoformat(row["timestamp"])).total_seconds()>60):
                             continue
                         payload = json.loads(row["payload"])
                         info[name] = {key: payload[key] for key in fields[name] if key in payload}
@@ -124,12 +150,16 @@ def install(app, connect, radios):
                 data[radio] = info
         return jsonify(radios=data)
 
+    @app.get("/api/admin/session")
+    def session_check():
+        return (jsonify(authenticated=True),200) if authorize(admin_token()) else (jsonify(error="Pi credentials rejected"),403)
+
     @app.get("/api/radio/<radio>")
     def channels(radio):
         if radio not in radios:
             return jsonify(error="Invalid network"),400
         with connect() as db:
-            slots = [dict(row) for row in db.execute("SELECT slot,name FROM radio_channels WHERE radio=? ORDER BY slot",(radio,))]
+            slots = channel_list(db,radio)
             jobs = [dict(row) for row in db.execute("SELECT id,action,state,created FROM radio_commands WHERE radio=? ORDER BY id DESC LIMIT 8",(radio,))]
         return jsonify(channels=slots, commands=jobs)
 
@@ -157,6 +187,8 @@ def install(app, connect, radios):
                 return jsonify(error="Radio is offline"),409
             if db.execute("SELECT 1 FROM radio_commands WHERE radio=? AND state IN ('queued','applying')",(radio,)).fetchone():
                 return jsonify(error="A configuration change is already pending"),409
+            if action=="remove_channel" and channel_snapshot(db,radio,payload["slot"])[0] in (None,"","Public"):
+                return jsonify(error="Only confirmed non-Public channels can be removed"),409
             ident = db.execute("INSERT INTO radio_commands(radio,action,payload,state,created) VALUES(?,?,?,'queued',?)",
                                (radio,action,json.dumps(payload),now)).lastrowid
         return jsonify(id=ident,state="queued"),202

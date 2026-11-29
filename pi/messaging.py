@@ -26,11 +26,12 @@ def initialize():
         CREATE TABLE IF NOT EXISTS radio_state(radio TEXT PRIMARY KEY, online INTEGER, updated REAL);
         CREATE TABLE IF NOT EXISTS bot_seen(radio TEXT, fingerprint TEXT, seen REAL, PRIMARY KEY(radio,fingerprint));
         CREATE TABLE IF NOT EXISTS bot_last(radio TEXT PRIMARY KEY, sent REAL);
+        CREATE TABLE IF NOT EXISTS channel_generation(radio TEXT,slot INTEGER,generation INTEGER,fingerprint TEXT,PRIMARY KEY(radio,slot));
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
         """ + monitoring.SCHEMA + traffic.SCHEMA + presets.SCHEMA + repeater.SCHEMA + bot_library.SCHEMA)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
-        for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL"}.items():
+        for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL", "channel_generation": "INTEGER", "channel_name": "TEXT"}.items():
             if name not in columns:
                 db.execute(f"ALTER TABLE outbox ADD COLUMN {name} {kind}")
         db.execute("CREATE UNIQUE INDEX IF NOT EXISTS retry_key ON outbox(radio,request_id)")
@@ -56,10 +57,12 @@ def request_object():
 
 
 def enqueue(db,radio,kind,target,body):
-    return db.execute('INSERT INTO outbox(radio,kind,target,body,created) VALUES(?,?,?,?,?)',(radio,kind,target,body,time.time())).lastrowid
+    name,generation=monitoring.channel_snapshot(db,radio,int(target)) if kind=='channel' else (None,0)
+    return db.execute('INSERT INTO outbox(radio,kind,target,body,created,channel_generation,channel_name) VALUES(?,?,?,?,?,?,?)',
+                      (radio,kind,target,body,time.time(),generation,name)).lastrowid
 
 OUTBOX_FIELDS = ("id,kind,target,body,CASE WHEN status='awaiting ACK' AND deadline<CAST(strftime('%s','now') AS INTEGER) "
-                 "THEN 'ACK timed out' ELSE status END AS status,detail,created,(SELECT trigger FROM bot_activity WHERE outbox_id=outbox.id) AS bot_trigger")
+                 "THEN 'ACK timed out' ELSE status END AS status,detail,created,channel_generation,channel_name,(SELECT trigger FROM bot_activity WHERE outbox_id=outbox.id) AS bot_trigger")
 RULES_QUERY = """SELECT r.radio,r.trigger,r.reply,r.enabled,c.channel FROM bot_rules r
     LEFT JOIN bot_channels c USING(radio,trigger) WHERE r.radio=? ORDER BY r.trigger"""
 MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "channel_msg_recv")
@@ -87,6 +90,7 @@ def install(app):
             return jsonify(error='Invalid watched messages'),400
         watched = [int(value) for value in watch.split(',')] if watch else []
         with connect() as db:
+            channel_entries=monitoring.channel_list(db,radio)
             eligible = "radio=? AND event_type IN (?,?,?,?)"
             if after is not None:
                 events = db.execute(f"SELECT * FROM events WHERE {eligible} AND id>? ORDER BY id LIMIT 101",
@@ -108,7 +112,7 @@ def install(app):
                 ",".join("?" for _ in watched) + ")", (radio,*watched)).fetchall() if watched else []
         return jsonify(events=[dict(row) for row in events[:100]], more=len(events)>100,
                        outgoing=[dict(row) for row in outgoing[:100]], more_outgoing=len(outgoing)>100,
-                       pending=[dict(row) for row in pending], contacts=contacts,
+                       pending=[dict(row) for row in pending], contacts=contacts, channels=channel_entries,
                        online=bool(state and state['online'] and time.time()-state['updated']<30))
 
     @app.post('/api/contacts/<radio>/<key>')
@@ -158,6 +162,11 @@ def install(app):
                 if (old['kind'],old['target'],old['body']) != (kind,target,body):
                     return jsonify(error='Request ID already used for a different message'),409
                 return jsonify(id=old['id'],status=old['status'])
+            if kind=='channel':
+                name,generation=monitoring.channel_snapshot(db,radio,int(target))
+                expected=d.get('channel_generation')
+                if name=="" or (expected is not None and (type(expected) is not int or expected!=generation)):
+                    return jsonify(error='Channel slot changed or is empty'),409
             ident = enqueue(db,radio,kind,target,body)
             db.execute('UPDATE outbox SET request_id=? WHERE id=?',(req,ident))
         return jsonify(id=ident,status='queued')
