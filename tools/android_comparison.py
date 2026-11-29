@@ -10,30 +10,56 @@ import xml.etree.ElementTree as ET
 
 PACKAGES = {"kiekr": "app.kiekr", "dualmesh": "com.dualmesh.hub.test"}
 # Only read-only navigation. Live connections, submission, reset and destructive actions are excluded.
-REFERENCE = {"chat", "chats", "messages", "contacts", "nodes", "map", "settings", "more", "about",
-             "appearance", "theme", "language", "notifications", "traffic", "monitor", "live traffic",
-             "my nodes", "my node", "radio", "channels", "repeaters", "connection", "bluetooth",
-             "device", "devices", "help", "advanced", "general", "display", "privacy"}
-# A breadcrumb is replayed for each capture. A missing breadcrumb becomes an explicit coverage gap.
+NAV = {"chats", "chat", "messages", "nodes", "contacts", "map", "my nodes", "my node", "radios", "settings"}
+REFERENCE = {
+    "appearance", "about", "more options", "search conversations", "general", "display",
+    "app settings", "contacts", "repeaters", "channel settings", "node details", "traffic monitor",
+    "privacy", "help", "live traffic", "traffic", "packet monitor", "connection",
+    "notifications", "language", "channels", "repeaters", "all", "direct", "rooms",
+    "filter", "filters", "layers", "map layers", "diagnostics", "radio settings", "channel list",
+    "network", "state", "radio", "console", "contact settings", "repeater administration",
+}
+PI_FAILURE = re.compile(
+    r"pi (?:connection unavailable|unreachable)|waiting for (?:the )?pi|failed to connect to|"
+    r"connection refused|no route to host|network is unreachable|"
+    r"certificate (?:verify|validation)|ssl handshake|timed? out|unable to resolve host",
+    re.I,
+)
 DUALMESH = {
-    "chats": ([], "Chats"), "compact-radio-label": ([], "Radios"), "chat-public": (["Public"], "Message"),
-    "nodes": (["Nodes"], "Nodes"), "node-detail": (["Nodes", "TEST USA Repeater"], "Contact settings"),
-    "repeater": (["Nodes", "TEST USA Repeater", "Repeater administration"], "Repeater"),
-    "map": (["Map"], "Fit nodes"), "radios": (["My Nodes"], "My Nodes"),
+    "chats": (["Chats"], "Search conversations"),
+    "compact-radio-label": (["Chats"], "Radios"),
+    "chat-public": (["Chats", "@conversation"], "Conversation"),
+    "chat-channel": (["Chats", "Channels", "@conversation"], "Conversation"),
+    "chat-direct": (["Chats", "Direct", "@conversation"], "Conversation"),
+    "nodes": (["Nodes"], "Find by name or public key"),
+    "node-detail": (["Nodes", "@node"], "Public key"),
+    "contact-dialog": (["Nodes", "@node", "Contact settings"], "Alias"),
+    "repeater": (["Nodes", "Repeaters", "@node", "Repeater administration"], "Read path"),
+    "repeater-state": (["Nodes", "Repeaters", "@node", "Repeater administration", "State"], "Telemetry"),
+    "repeater-console": (["Nodes", "Repeaters", "@node", "Repeater administration", "Console"], "Firmware command"),
+    "repeater-radio": (["Nodes", "Repeaters", "@node", "Repeater administration", "Radio"], "Read configuration"),
+    "map": (["Map"], "Fit nodes"), "radios": (["My Nodes"], "LoRa radio"),
     "radio-settings": (["My Nodes", "LoRa radio"], "Choose preset"),
     "radio-preset-picker": (["My Nodes", "LoRa radio", "Choose preset"], "Search presets"),
     "radio-controls": (["My Nodes", "LoRa radio", "Additional radio controls"], "Restart radio"),
     "settings": (["Settings"], "Pi connection"), "pairing": (["Settings", "Pi connection"], "Pi IP address or hostname"),
     "terminal": (["Settings", "Pi Terminal"], "SSH command"),
-    "terminal-new": (["Settings", "Pi Terminal", "New SSH connection"], "Connect"),
+    "terminal-saved": (["Settings", "Pi Terminal", "Saved"], "Saved SSH connections"),
+    "terminal-new": (["Settings", "Pi Terminal", "New SSH connection"], "New SSH connection"),
     "channels-usa": (["Settings", "USA channels"], "USA channel slots"),
     "channels-philly": (["Settings", "Philly channels"], "Philly channel slots"),
+    "channel-detail": (["Settings", "USA channels", "@channel"], "Apply on USA"),
+    "discovered-channel": (["Settings", "Discovered channels", "@discovered"], "Pin channel"),
+    "preset-new": (["Settings", "Radio presets", "Create custom preset"], "Custom preset"),
+    "bot-new": (["Settings", "USA bots", "Add custom rule"], "Bot rule"),
+    "direct-reception": (["Chats", "@reception"], "See full live traffic"),
+    "map-types": (["Map", "All types"], "Repeaters"),
     "discovery": (["Settings", "Discovered channels"], "Search heard channels"),
     "preset-manager": (["Settings", "Radio presets"], "Search presets"),
     "bots-usa": (["Settings", "USA bots"], "USA automation"),
     "bots-philly": (["Settings", "Philly bots"], "Philly automation"),
     "bot-policy": (["Settings", "USA bots", "Response limits"], "Cooldown (30–600 seconds)"),
-    "traffic": (["Live Traffic"], "Pause"), "packet-detail": (["Live Traffic", "USA · GRP_TXT"], "Observed path"),
+    "traffic": (["Live Traffic"], "Pause"), "packet-detail": (["Live Traffic", "@packet"], "Observed path"),
     "gps-notifications": (["Settings", "GPS and notifications"], "Background messaging"),
     "coverage": (["Settings", "Coverage and updates"], "Official releases"),
 }
@@ -44,41 +70,139 @@ def labels(node):
 
 
 def match(nodes, label):
-    target = label.casefold()
-    targets = (target, "radios") if target == "my nodes" else (target,)
-    for node in nodes:
-        if any(v.casefold() == name or v.casefold().startswith((name + ", ", name + "\n"))
-               for v in labels(node) for name in targets):
+    aliases = {"my nodes": {"my nodes", "my node", "radios"}, "nodes": {"nodes", "contacts"},
+               "chats": {"chats", "chat", "messages"}}
+    names = aliases.get(label.casefold(), {label.casefold()})
+    return next((node for node in nodes if any(
+        value.casefold() == name or value.casefold().startswith((name + ", ", name + "\n"))
+        for value in labels(node) for name in names)), None)
+
+
+def bounds(node):
+    box = tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
+    return box if len(box) == 4 and box[0] < box[2] and box[1] < box[3] else ()
+
+
+def hierarchy(xml, package):
+    root = ET.fromstring(xml)
+    nodes = []
+    def walk(element, ancestors):
+        attrs = dict(element.attrib)
+        chain = ancestors
+        if element.tag == "node" and attrs.get("package") == package:
+            attrs["_parents"] = ancestors
+            attrs["_descendant_labels"] = [v for child in element.iter("node") for v in labels(child.attrib)]
+            nodes.append(attrs)
+            chain = (attrs, *ancestors)
+        for child in element:
+            walk(child, chain)
+    walk(root, ())
+    return nodes
+
+
+def target(node, allow_selected=False):
+    if not bounds(node) or node.get("enabled") == "false":
+        return None
+    for parent in (node, *node.get("_parents", ())):
+        if parent.get("enabled") == "false" or parent.get("checkable") == "true":
+            return None
+        if parent.get("clickable") == "true" and bounds(parent):
+            # A clickable ancestor may wrap a row. Tap within the verified label bounds.
+            return node
+        if allow_selected and parent.get("selected") == "true" and bounds(parent):
             return node
     return None
 
 
+def navigation(nodes):
+    # A real bottom bar exposes several sibling tabs at the same vertical position.
+    candidates = [n for n in nodes if bounds(n) and target(n, allow_selected=True)
+                  and any(v.casefold() in NAV or v.casefold() == "my node" for v in labels(n))]
+    for n in sorted(candidates, key=lambda item: bounds(item)[1], reverse=True):
+        row = [other for other in candidates if abs(bounds(other)[1] - bounds(n)[1]) <= 45]
+        if len({v.casefold() for other in row for v in labels(other)}) >= 3:
+            return row
+    return []
+
+
+def dynamic(nodes, kind):
+    for n in nodes:
+        words = labels(n)
+        if not words or not target(n):
+            continue
+        text = words[0]
+        if kind == "@node" and n.get("text") and n["_parents"] and any(
+                v == f"Toggle favorite for {text}" or v.startswith(("Direct · ", "Repeater · ", "Room · "))
+                for v in n["_parents"][0]["_descendant_labels"]):
+            return n
+        if kind == "@conversation" and n.get("text") and any(
+                v in {"USA", "Philly"} or v.startswith("Direct · ") or v.startswith("Room · ")
+                for p in n["_parents"][:1] for v in p.get("_descendant_labels", ())):
+            if text not in {"USA", "Philly"} and not text.startswith(("Direct · ", "Room · ")):
+                return n
+        if kind == "@channel" and n.get("text") and text != "Public" and any(
+                re.fullmatch(r"Slot [1-9]\d*", v) for p in n["_parents"][:2] for v in p.get("_descendant_labels", ())):
+            if not re.match(r"^(Slot |Empty)", text):
+                return n
+        if kind == "@discovered" and n.get("text", "").startswith("#") and not text.startswith("#channel"):
+            return n
+        if kind == "@reception" and re.match(r"^(USA|Philly)\s{2}(?:[+−-]?[0-9.]+ dB|—)$", text):
+            return n
+        if kind == "@packet" and re.match(r"^(USA|Philly) · [A-Z][A-Z_0-9]+$", text):
+            return n
+    return None
+
+
+def control(nodes, label):
+    if label.startswith("@"):
+        return dynamic(nodes, label)
+    if label.casefold() in NAV:
+        return match(navigation(nodes), label)
+    return next((n for n in nodes if match([n], label) is not None and target(n, allow_selected=True)), None)
+
+
+def connection_warnings(nodes):
+    return sorted({v for n in nodes for v in labels(n) if PI_FAILURE.search(v)})
+
+
+
 class Device:
-    def __init__(self, serial, preserve_connection=False):
+    def __init__(self, serial):
         self.prefix = ["adb"] + (["-s", serial] if serial else [])
-        self.preserve_connection = preserve_connection
 
     def adb(self, *args):
-        return subprocess.check_output([*self.prefix, *args], timeout=45)
+        return subprocess.check_output([*self.prefix, *args], timeout=15)
 
     def launch(self, package):
-        if not self.preserve_connection:
-            self.adb("shell", "am", "force-stop", package)
-        self.adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
-        time.sleep(2)
+        # Start/resume explicitly. Avoid monkey and force-stop so Bluetooth can stay active.
+        self.adb("shell", "am", "start", "-a", "android.intent.action.MAIN",
+                 "-c", "android.intent.category.LAUNCHER", "-p", package)
+        time.sleep(.6)
 
     def snapshot(self, package):
-        for _ in range(3):
+        for _ in range(2):
             try:
-                self.adb("shell", "uiautomator", "dump", "/sdcard/dualmesh-comparison.xml")
-                xml = self.adb("exec-out", "cat", "/sdcard/dualmesh-comparison.xml")
-                nodes = [n.attrib for n in ET.fromstring(xml).iter("node")]
-                if any(n.get("package") == package for n in nodes):
+                remote = "/sdcard/dualmesh-comparison.xml"
+                self.adb("shell", "rm", "-f", remote)
+                self.adb("shell", "uiautomator", "dump", remote)
+                xml = self.adb("exec-out", "cat", remote)
+                self.adb("shell", "rm", "-f", remote)
+                nodes = hierarchy(xml, package)
+                if nodes:
                     return xml, nodes
             except (subprocess.SubprocessError, ET.ParseError):
                 pass
-            time.sleep(1)
-        raise RuntimeError("App window inaccessible, covered by a system dialog, or no longer active")
+        raise RuntimeError("App window inaccessible or blocked by a system dialog")
+
+    def recover(self, package):
+        self.launch(package)
+        for _ in range(5):
+            _, nodes = self.snapshot(package)
+            if navigation(nodes) or match(nodes, "Community rules"):
+                return nodes
+            self.adb("shell", "input", "keyevent", "4")
+            time.sleep(.5)
+        raise RuntimeError("Could not recover to the app's bottom navigation")
 
     def tap(self, node):
         bounds = [int(x) for x in re.findall(r"-?\d+", node.get("bounds", ""))]
@@ -106,31 +230,33 @@ class Device:
         return True
 
     def replay(self, package, path):
-        self.launch(package)
-        for step, label in enumerate(path):
-            for attempt in range(5):
-                _, nodes = self.snapshot(package)
-                node = match([n for n in nodes if n.get("package") == package], label)
+        nodes = self.recover(package)
+        warnings = set(connection_warnings(nodes))
+        for label in path:
+            for attempt in range(4):
+                node = control(nodes, label)
                 if node is not None:
                     self.tap(node)
+                    _, nodes = self.snapshot(package)
+                    warnings.update(connection_warnings(nodes))
                     break
-                if attempt == 4:
-                    raise RuntimeError(f"Control absent: {label}")
-                if self.scroll(nodes, package):
-                    continue
-                if self.preserve_connection and step == 0:
-                    self.adb("shell", "input", "keyevent", "4")
-                    time.sleep(.7)
-                    continue
-                raise RuntimeError(f"Control absent: {label}")
+                if attempt == 0 and label == "@node" and (older := control(nodes, "Older or unknown")):
+                    self.tap(older)
+                elif attempt == 3 or not self.scroll(nodes, package):
+                    reason = f"No visible data row for {label}" if label.startswith("@") else f"Control absent: {label}"
+                    raise LookupError(reason, sorted(warnings), label.startswith("@"))
+                _, nodes = self.snapshot(package)
+                warnings.update(connection_warnings(nodes))
+        return sorted(warnings)
 
 
-def capture(device, package, directory, name, path, marker=None):
+def capture(device, package, directory, name, path, marker=None, expected_change=None):
     screenshot = directory / f"{name}.png"
     xml_file = directory / f"{name}.xml"
     record = {"name": name, "path": path}
+    print(f"Capturing {name}: {' / '.join(path) or 'entry'}", flush=True)
     try:
-        device.replay(package, path)
+        warnings = device.replay(package, path)
         xml, nodes = device.snapshot(package)
         selected = [n for n in nodes if n.get("package") == package]
         for _ in range(3):
@@ -141,42 +267,85 @@ def capture(device, package, directory, name, path, marker=None):
             selected = [n for n in nodes if n.get("package") == package]
             if xml == previous:
                 break
+        warnings = sorted(set(warnings + connection_warnings(selected)))
         xml_file.write_bytes(xml)
         screenshot.write_bytes(device.adb("exec-out", "screencap", "-p"))
         controls = [{"labels": labels(n), "class": n.get("class"), "bounds": n.get("bounds"),
                      "enabled": n.get("enabled"), "selected": n.get("selected")}
                     for n in selected if labels(n)]
-        record.update(status="captured" if not marker or match(selected, marker) is not None else "marker-missing",
+        content = content_signature(selected)
+        footer = navigation(selected)
+        tab = match(footer, path[-1]) if path and path[-1].casefold() in NAV else None
+        selected_tab = tab is not None and any(
+            n.get("selected") == "true" for n in (tab, *tab["_parents"][:3]))
+        active_footer = any(n.get("selected") == "true" for tab_label in footer
+                            for n in (tab_label, *tab_label["_parents"][:3]))
+        verified = (not marker or match(selected, marker) is not None) and (
+            expected_change is None or bool(content - expected_change)) and (
+            not active_footer or not path or path[-1].casefold() not in NAV or selected_tab)
+        status = "captured" if verified else "pi-connectivity" if warnings else "marker-missing"
+        record.update(status=status, pi_connectivity=warnings,
                       marker=marker, screenshot=screenshot.name, hierarchy=xml_file.name, controls=controls,
                       signature=hashlib.sha256(json.dumps(sorted({v.casefold() for n in selected for v in labels(n)})).encode()).hexdigest())
         return record, selected
+    except LookupError as error:
+        reason, warnings, data_missing = error.args
+        record.update(status="pi-connectivity" if warnings else "no-data" if data_missing else "unavailable",
+                      reason=reason, pi_connectivity=warnings)
+        return record, []
     except (RuntimeError, subprocess.SubprocessError) as error:
         record.update(status="unavailable", reason=str(error))
         return record, []
 
 
-def reference(device, folder, max_screens):
-    pending = [()]
+def content_signature(nodes):
+    footer = {id(n) for n in navigation(nodes)}
+    return {v.casefold() for n in nodes if id(n) not in footer
+            for v in labels(n) if not re.search(r"\b(?:ago|dB|minutes?|seconds?)$", v, re.I)}
+
+
+def reference(device, folder, max_screens, checkpoint=lambda results, pending: None):
+    pending = [((), None)]
     seen_paths = {()}
     signatures = set()
     records = []
     while pending and len(records) < max_screens:
-        path = pending.pop(0)
-        record, nodes = capture(device, PACKAGES["kiekr"], folder, f"route-{len(records):02d}", list(path))
+        path, before = pending.pop(0)
+        record, nodes = capture(device, PACKAGES["kiekr"], folder, f"route-{len(records):02d}", list(path),
+                                expected_change=before)
         records.append(record)
-        if record.get("signature") in signatures or len(path) >= 3:
+        checkpoint(records, [list(path) for path, _ in pending])
+        if record["status"] != "captured" or record.get("signature") in signatures or len(path) >= 4:
             continue
         signatures.add(record.get("signature"))
-        for node in nodes:
-            if node.get("clickable") != "true" or node.get("checkable") == "true" or node.get("enabled") == "false":
-                continue
-            for value in labels(node):
-                if value.casefold() in REFERENCE and value not in path:
-                    next_path = (*path, value)
-                    if next_path not in seen_paths:
-                        seen_paths.add(next_path)
-                        pending.append(next_path)
-    return records, [list(p) for p in pending]
+        footer = navigation(nodes)
+        options = [v for n in footer for v in labels(n)] if not path else []
+        options += [v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE]
+        if path and path[-1].casefold() in {"settings", "more options", "advanced", "general"}:
+            package = PACKAGES["kiekr"]
+            for _ in range(2):
+                if not device.scroll(nodes, package):
+                    break
+                _, nodes = device.snapshot(package)
+                options += [v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE]
+        # Open visible conversation/channel rows only on the known conversation list.
+        if match(nodes, "Search conversations"):
+            options += ["@conversation"]
+        if path and path[-1].casefold() in {"nodes", "contacts"}:
+            options += ["@node"]
+        for value in options:
+            next_path = (*path, value)
+            if next_path not in seen_paths and value not in path:
+                seen_paths.add(next_path)
+                pending.append((next_path, content_signature(nodes)))
+    return records, [list(path) for path, _ in pending]
+
+
+def write_inventory(args, results, pending):
+    data = {"app": args.app, "package": PACKAGES[args.app], "environment": args.run_label,
+            "screens": results, "pending_reference_paths": pending,
+            "scope": "Read-only navigation. BLE-gated, unknown and unavailable routes are reported separately."}
+    (args.output / "inventory.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf8")
 
 
 def main():
@@ -190,19 +359,20 @@ def main():
     parser.add_argument("--require", nargs="*", default=[], help="Names of DualMesh scenarios required to pass")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    device = Device(args.serial, preserve_connection=args.run_label == "physical")
+    device = Device(args.serial)
     if args.app == "dualmesh":
-        results = [capture(device, PACKAGES[args.app], args.output, name, path, marker)[0]
-                   for name, (path, marker) in DUALMESH.items() if args.only is None or name in args.only]
+        results = []
+        for name, (path, marker) in DUALMESH.items():
+            if args.only is None or name in args.only:
+                results.append(capture(device, PACKAGES[args.app], args.output, name, path, marker)[0])
+                write_inventory(args, results, [])
+
         pending = []
     else:
-        results, pending = reference(device, args.output, args.reference_limit)
-    data = {"app": args.app, "package": PACKAGES[args.app], "environment": args.run_label,
-            "screens": results, "pending_reference_paths": pending,
-            "scope": "Bounded read-only navigation. BLE-gated, unknown, destructive and unavailable paths require separate verification."}
-    (args.output / "inventory.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf8")
+        results, pending = reference(device, args.output, args.reference_limit, lambda records, paths: write_inventory(args, records, paths))
+    write_inventory(args, results, pending)
     for item in results:
-        print(item["status"], item["name"], " / ".join(item["path"]), item.get("reason", ""))
+        print(item["status"], item["name"], " / ".join(item["path"]), item.get("reason", ""), flush=True)
     passing = {i["name"] for i in results if i["status"] == "captured"}
     return 1 if set(args.require)-passing else 0
 

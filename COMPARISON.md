@@ -19,3 +19,11 @@ powershell -ExecutionPolicy Bypass -File .\tools\Compare-Android.ps1
 The script uses the two installed apps, leaves app storage intact and writes PNGs, XML hierarchies and JSON inventories to a local folder. On a physical phone it brings the app to the foreground without force-stopping it, so an existing Bluetooth session can stay connected. Review captures before sharing because they can include personal messages, device names, or location information. The script does not upload anything.
 
 The reference crawl follows an allowlist of read-only navigation, has a finite depth and screen limit, and reports unobserved routes. It does not click destructive controls, submit data, or infer BLE/RF results. Public CI downloads the official KiekR build only if it matches the supplied APK byte for byte. Raw reference captures remain on the temporary runner.
+
+## Capture from Chromebook Linux
+
+Enable the Chromebook Linux development environment and share the phone with Linux if ChromeOS prompts. Turn on USB debugging on the Samsung, accept its authorization prompt, and leave the apps configured as usual. Install `adb`, `python3`, `curl` and GNU coreutils in the Linux container if needed. A previously paired wireless ADB device also works. Set `ANDROID_SERIAL` when more than one device is attached.
+
+Run `bash tools/compare-chromebook.sh` from the checkout. The launcher logs live progress, limits each app to ten minutes and creates a timestamped ZIP even if a pass times out. The crawler does not force-stop apps, send commands, submit settings, approve agreements, or change pairing. Opening a conversation can change its read status. Keep the phone unlocked and avoid interacting with it during the pass. Review the ZIP for private messages and GPS information before sharing.
+
+The physical Samsung archive showed KiekR labels nested two levels below the clickable tab containers, and a DualMesh capture labelled Chats that actually showed the Radios page. It also contained a Pi timeout while radio readings were absent. The capture now resolves ancestor clicks, resets navigation, verifies screen-specific content, and reports observed connection failures independently. DualMesh's Radios page marks retained readings when the Pi cannot be reached. Existing APK installations will show the new Pi status after a build that includes this change.

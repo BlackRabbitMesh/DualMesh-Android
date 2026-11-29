@@ -34,6 +34,7 @@ internal data class Dashboard(
     val chats: List<ChatRow> = emptyList(),
     val nodes: List<MeshNode> = emptyList(),
     val radios: JSONObject = JSONObject(),
+    val piReachable: Boolean? = null,
     val reception: JSONObject = JSONObject(),
     val map: JSONObject = JSONObject(),
     val paired: Boolean = false,
@@ -176,8 +177,8 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         }
         view.update {
             if (it.origin != origin) it else it.copy(chats = result.first.flatMap { result -> result.first },
-                nodes = result.first.flatMap { result -> result.second }, radios = result.second ?: JSONObject(),
-                reception = result.third ?: JSONObject(), paired = paired)
+                nodes = result.first.flatMap { result -> result.second }, radios = result.second ?: it.radios, piReachable = result.second != null,
+                reception = result.third ?: it.reception, paired = paired)
         }
     }
 

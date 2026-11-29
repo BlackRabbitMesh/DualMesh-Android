@@ -507,13 +507,26 @@ private fun NodeDetail(node: MeshNode, model: MeshViewModel, origin: String, mes
 private fun LocalRadios(state: Dashboard, network: (String) -> Unit, configure: (String) -> Unit) {
     Column {
         Segments(networks, state.network, network)
+        if (state.piReachable == false) {
+            Text("Pi connection unavailable", Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleSmall)
+            if (state.radios.length() > 0) {
+                Text("Showing the last reported radio readings.", Modifier.padding(horizontal = 16.dp),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
         LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(Radio.entries.filter(state::visible)) { radio ->
                 val status = state.radios.optJSONObject(radio.label) ?: JSONObject()
                 val info = status.optJSONObject("info") ?: JSONObject()
                 val device = status.optJSONObject("device") ?: JSONObject()
                 val core = status.optJSONObject("core") ?: JSONObject()
-                Group("${radio.label} · ${if (status.optBoolean("online")) "Online" else "Offline"}") {
+                val connection = when {
+                    state.piReachable != true -> "Status unavailable"
+                    status.optBoolean("online") -> "Online"
+                    else -> "Offline"
+                }
+                Group("${radio.label} · $connection") {
                     SettingRow(info.optString("name", radio.label), info.optString("public_key", "Public key unavailable"))
                     SettingRow("Firmware", device.optString("ver", device.optString("fw ver", "Unavailable")))
                     SettingRow("Battery and uptime", "${core.field("battery_mv", " mV")} · ${core.field("uptime_secs", " s")}")
