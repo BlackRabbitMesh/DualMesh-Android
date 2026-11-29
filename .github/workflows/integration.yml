@@ -4,6 +4,11 @@ on:
     branches: [dualmesh-connect-integration, dualmesh-build-7]
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_hardware_candidate:
+        description: Publish the Build 7 hardware-testing prerelease after verification
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -129,12 +134,17 @@ jobs:
           name: DualMesh-screenshots
           path: screenshots/
   publish:
-    if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-connect-integration' && github.event_name != 'pull_request'
+    if: >-
+      github.repository == 'BlackRabbitMesh/DualMesh-Android' &&
+      github.ref == 'refs/heads/dualmesh-build-7' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.publish_hardware_candidate
     needs: [verify, screenshots]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: DualMesh-integration
@@ -147,25 +157,28 @@ jobs:
         with:
           name: Android-test-results
           path: android-test-results
-      - name: Publish development release
+      - name: Publish Build 7 hardware-testing prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           zip -q -r dist/DualMesh-screenshots.zip screenshots
           zip -q -r dist/Android-test-results.zip android-test-results
+          cp BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md dist/
           cd dist
-          sha256sum DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt >> SHA256SUMS
+          sha256sum DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md >> SHA256SUMS
           sha256sum -c SHA256SUMS
           cat > release-notes.md <<NOTES
-          DualMesh HUB Build 6 adds channel readback and history isolation, last-hop reception details, dual-radio controls, saved Pi authentication, and SSH command-execution verification. Install the matching Pi update first.
+          DualMesh HUB Build 7 hardware-testing candidate. Use a staging Pi and test phone, then follow the physical verification checklist. See the acceptance record for remaining work.
 
-          $(cat signing.txt) Physical radio verification remains pending.
+          $(cat signing.txt) Physical radio verification, live MeshMapper upload authorization and final visual acceptance remain open.
 
-          [Installation, rollback, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/README.md)
+          [Installation, rollback, signing, and hardware checklist](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/BUILD7-VERIFICATION.md)
+
+          [Build 7 acceptance record](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/BUILD7-ACCEPTANCE.md)
 
           [Successful GitHub Actions build](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
           NOTES
-          gh release create "dualmesh-hub-build-6" \
-            DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt SHA256SUMS \
+          gh release create "dualmesh-hub-build-7" \
+            DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt BUILD7-ACCEPTANCE.md BUILD7-VERIFICATION.md SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false \
-            --title "DualMesh HUB Build 6" --notes-file release-notes.md
+            --title "DualMesh HUB Build 7 — Hardware-testing candidate" --notes-file release-notes.md

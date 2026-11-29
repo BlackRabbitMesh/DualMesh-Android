@@ -52,3 +52,13 @@
 - In the repeater Network tab, read the stored companion route first. Try discovery, then set a known manual path on an isolated test network. Compare the reported hash width and path bytes with firmware readback. Restore flood routing when finished. An unknown or ambiguous hop must break a line on the map.
 - Before changing region settings, read the exact region name. After the change, check the returned forwarding readback. Save region changes separately. Confirm ACL changes on the serial console.
 - For MeshMapper fixed-site publication, obtain the regional observer code and approved device-signing identity for each actual observer from the regional administrator. A mobile observation workflow requires an approved submission contract. Configure read-only keys through the Pi environment for coverage displays. Keep signing material and API keys off GitHub issues and out of messages. [MeshMapper observer onboarding](https://wiki.meshmapper.net/mqtt-main/)
+
+## Install the GitHub prerelease on a staging Pi
+
+Run this as the Pi user. Keep the printed staging and backup paths for rollback.
+
+```sh
+(stage=$(mktemp -d "$HOME/dualmesh-build7.XXXXXXXX") && cd "$stage" && printf 'Staging directory: %s\n' "$stage" && base=https://github.com/BlackRabbitMesh/DualMesh-Android/releases/download/dualmesh-hub-build-7 && curl -fLSsO "$base/SHA256SUMS" && curl -fLSsO "$base/dualmesh-pi-update.tar.gz" && sha256sum --check --ignore-missing SHA256SUMS && tar -xzf dualmesh-pi-update.tar.gz && python3 update.py --check && sudo python3 update.py --apply)
+```
+
+Download `DualMesh-HUB.apk` and `SHA256SUMS` from the same release. Check the APK with `sha256sum --check --ignore-missing SHA256SUMS`, then open it on the test phone. Android may ask to allow installation from the app used to open the file. Set the app's Pi address to the staging server's HTTPS address. Keep the Build 6 installation on a separate phone or Android profile if its signing key differs.
