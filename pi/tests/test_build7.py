@@ -301,3 +301,32 @@ class Build7WeatherArguments(unittest.TestCase):
                 self.assertEqual(bot_library.render(db,"USA","!local","",now,argument="Airport"),"airport: Clear air")
                 self.assertIn("unavailable",bot_library.render(db,"USA","!forecast","",now,argument="Airport"))
                 self.assertIn("Locations: airport",bot_library.render(db,"USA","!local","",now,argument="another"))
+
+
+class Build7RepeaterRouting(unittest.TestCase):
+    def test_manual_route_requires_confirmation_and_correct_hash_width(self):
+        import repeater
+        repeater.validate("route show",False)
+        with self.assertRaises(ValueError):
+            repeater.validate("route set 2:abcd",False)
+        with self.assertRaises(ValueError):
+            repeater.validate("route set 3:abcd",True)
+        repeater.validate("route set 2:abcd",True)
+        self.assertTrue(repeater.changes("route set 2:abcd"))
+        self.assertTrue(repeater.changes("region denyf #example"))
+
+    def test_manual_path_is_only_verified_by_matching_device_readback(self):
+        import asyncio
+        import repeater
+        from meshcore import EventType
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        key="ab"*32
+        before=SimpleNamespace(type=EventType.NEXT_CONTACT,payload={"public_key":key,"out_path_len":-1})
+        after=SimpleNamespace(type=EventType.NEXT_CONTACT,payload={
+            "public_key":key,"out_path_len":1,"out_path_hash_mode":1,"out_path":"abcd"})
+        commands=SimpleNamespace(get_contact_by_key=AsyncMock(side_effect=[before,after]),
+                                 change_contact_path=AsyncMock(return_value=SimpleNamespace(type=EventType.OK)))
+        state,route=asyncio.run(repeater.local_route(SimpleNamespace(commands=commands),key,"route set 2:abcd"))
+        self.assertEqual((state,route["path"]),("route verified","abcd"))
+        commands.change_contact_path.assert_awaited_once_with(before.payload,"abcd",path_hash_mode=1)

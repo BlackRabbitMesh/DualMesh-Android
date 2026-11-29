@@ -41,17 +41,33 @@ REGION_NAME=r"(?:\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})"
 REGION_WRITE=re.compile(r"region (allowf|denyf) ("+REGION_NAME+r")")
 
 
+MANUAL_ROUTE=re.compile(r"route set ([123]):([0-9a-f]{2,128})")
+ROUTE_READ={"route show"}
+ROUTE_WRITE={"route direct","route flood","route discover"}
+
+
+def manual_route(command):
+    match=MANUAL_ROUTE.fullmatch(command)
+    if match:
+        width,path=int(match[1]),match[2]
+        if len(path)%(2*width)==0 and 1<=len(path)//(2*width)<=63:
+            return width,path
+    return None
+
+
 def changes(command):
-    return bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
+    return command in ROUTE_WRITE or manual_route(command) is not None or bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
 
 
 def validate(command,confirmed):
-    if not isinstance(command,str) or len(command.encode())>110 or not command.isprintable():
+    if not isinstance(command,str) or len(command.encode())>(145 if command.startswith("route set ") else 110) or not command.isprintable():
         raise ValueError("Invalid repeater command")
-    if command in READS or command in ("status","telemetry","login") or re.fullmatch(r"region get "+REGION_NAME,command):
+    if command in READS or command in ROUTE_READ or command in ("status","telemetry","login") or re.fullmatch(r"region get "+REGION_NAME,command):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
+    if command in ROUTE_WRITE or manual_route(command) is not None:
+        return
     if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync","region save") or REGION_WRITE.fullmatch(command):
         return
     if re.fullmatch(r"neighbor\.remove [a-f0-9]{64}",command):
@@ -99,7 +115,8 @@ def install(app,connect,radios):
             return jsonify(error="Invalid network or request"),400
         key,password,command=body.get("key"),body.get("password"),body.get("command")
         if (not isinstance(key,str) or not re.fullmatch("[a-f0-9]{64}",key) or
-            not isinstance(password,str) or not password or len(password.encode())>64 or "\x00" in password):
+            not isinstance(command,str) or (not command.startswith("route ") and
+            (not isinstance(password,str) or not password or len(password.encode())>64 or "\x00" in password))):
             return jsonify(error="A public key and authorized repeater password are required"),400
         try:
             validate(command,body.get("confirm") is True)
@@ -114,7 +131,7 @@ def install(app,connect,radios):
                 return jsonify(error="A repeater request is already active on this radio"),409
             ident=db.execute("""INSERT INTO repeater_jobs(radio,target,command,sealed_secret,state,created)
                                VALUES(?,?,?,?,'queued',?)""",
-                             (radio,key,command,seal_secret(password.encode().hex(),token),time.time())).lastrowid
+                             (radio,key,command,None if command.startswith("route ") else seal_secret(password.encode().hex(),token),time.time())).lastrowid
         return jsonify(id=ident,state="queued"),202
 
     @app.get("/api/repeater/<radio>/history/<key>")
@@ -187,6 +204,37 @@ async def cli(mc,key,command):
         subscription.unsubscribe()
 
 
+async def local_route(mc,key,command):
+    address=bytes.fromhex(key)
+    if command=="route discover":
+        discovery=await asyncio.wait_for(mc.commands.send_path_discovery_sync(address,timeout=12),timeout=16)
+        if discovery is None or discovery.type!=EventType.PATH_RESPONSE or discovery.payload.get("pubkey_pre")!=key[:12]:
+            return "route discovery unconfirmed",None
+        return "discovery response",discovery.payload
+    contact=await mc.commands.get_contact_by_key(address)
+    if contact.type!=EventType.NEXT_CONTACT or contact.payload.get("public_key")!=key:
+        return "contact readback unavailable",None
+    if command=="route show":
+        result=contact
+    elif command=="route flood":
+        change=await mc.commands.reset_path(address)
+        expected=(-1,-1,"")
+        result=await mc.commands.get_contact_by_key(address)
+    else:
+        width,path=(1,"") if command=="route direct" else manual_route(command)
+        change=await mc.commands.change_contact_path(dict(contact.payload),path,path_hash_mode=width-1)
+        expected=(len(path)//(2*width),width-1,path)
+        result=await mc.commands.get_contact_by_key(address)
+    if result.type!=EventType.NEXT_CONTACT or result.payload.get("public_key")!=key:
+        return "contact readback unavailable",None
+    length,mode,path=(result.payload.get(field) for field in ("out_path_len","out_path_hash_mode","out_path"))
+    reading=dict(route="flood" if length==-1 else "direct" if length==0 else "manual",
+                 hops=length,hash_bytes=mode+1 if type(mode) is int and mode>=0 else None,path=path)
+    if command=="route show":
+        return "route readback",reading
+    return ("route verified" if change.type==EventType.OK and (length,mode,path)==expected else "route unconfirmed"),reading
+
+
 async def run(mc,radio,connect):
     with connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -202,6 +250,8 @@ async def run(mc,radio,connect):
         targets=[k for k in mc.contacts if isinstance(k,str) and k.startswith(key[:12])]
         if targets != [key]:
             state="contact unavailable or ambiguous"
+        elif command.startswith("route "):
+            state,value=await local_route(mc,key,command)
         else:
             password=decode_secret(dict(sealed_secret=job["sealed_secret"])).decode()
             auth=await login(mc,key,password)

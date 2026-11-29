@@ -2682,8 +2682,9 @@ public final class MainActivity extends Activity {
         Runnable run=()->{
             String password=credential.getText().toString(), text=command.getText().toString().trim();
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
-            if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
-            boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.equals("region save")||
+            boolean localRoute=text.startsWith("route ");
+            if(text.isEmpty()||(!localRoute&&password.isEmpty())){toast("Repeater credentials and command are required.");return;}
+            boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.equals("region save")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
             Runnable execute=()->withAdmin(endpoint,token->{
                 history.add(text);
@@ -2716,6 +2717,19 @@ public final class MainActivity extends Activity {
                 }));
 
                 area.addView(ui.label("Login is refreshed per operation. Guest and admin access are enforced by firmware.",13,ui.muted),margins(-1,-2,0,5,0,5));
+                section(area,"Companion routing");
+                repeaterChoice(area,command,run,"Read stored route","route show");
+                repeaterChoice(area,command,run,"Discover a path","route discover");
+                repeaterChoice(area,command,run,"Use direct routing","route direct");
+                repeaterChoice(area,command,run,"Use flood routing","route flood");
+                area.addView(ui.pill("Set manual path",false,()->{
+                    EditText path=field("Hash width and path, e.g. 1:ab12","",true);
+                    new AlertDialog.Builder(this).setTitle("Set manual path").setView(path)
+                        .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->{
+                            command.setText("route set "+path.getText().toString().trim().toLowerCase(Locale.ROOT));run.run();
+                        }).show();
+                }));
+                section(area,"Repeater network");
                 repeaterChoice(area,command,run,"Status round-trip","status");
                 repeaterChoice(area,command,run,"Read neighbours","neighbors");
                 repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");

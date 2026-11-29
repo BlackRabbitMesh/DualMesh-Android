@@ -181,6 +181,14 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
 
     kind=template[0]
     if argument:
+        if kind=="help":
+            requested="!"+argument.removeprefix("!").casefold()
+            rule=db.execute("""SELECT t.id FROM bot_rules r LEFT JOIN bot_templates t USING(radio,trigger)
+                               WHERE r.radio=? AND r.trigger=? AND r.enabled=1""",(radio,requested)).fetchone()
+            if not rule:
+                return f"Unknown command. Use {trigger} to list enabled commands."
+            syntax=" [location]" if rule[0] in ("weather","wx","forecast") else ""
+            return requested+syntax+" · "+TEMPLATES.get(rule[0],"Custom reply")
         if kind not in ("weather","wx","forecast"):
             return f"Usage: {trigger}"
         alias=argument.casefold()
