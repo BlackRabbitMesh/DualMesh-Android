@@ -25,15 +25,15 @@ final class HubUi {
     HubUi(Context context, boolean dark) {
         this.context = context;
         this.dark = dark;
-        background = dark ? 0xff101110 : 0xfff3f5f4;
+        background = dark ? 0xff0d0f0e : 0xfffafbf9;
         surface = dark ? 0xff191b19 : Color.WHITE;
         raised = dark ? 0xff262926 : 0xffeaf0ef;
         stroke = dark ? 0xff333a34 : 0xffdbe5e3;
         text = dark ? 0xffedf5f4 : 0xff142a30;
         muted = dark ? 0xffacbfc2 : 0xff496368;
-        accent = dark ? 0xff8ce99a : 0xff086b62;
+        accent = dark ? 0xff8ce99a : 0xff206a41;
         onAccent = dark ? 0xff0b302b : Color.WHITE;
-        tint = dark ? 0xff213b27 : 0xffd7efe8;
+        tint = dark ? 0xff213b27 : 0xffdceee0;
         danger = dark ? 0xffffaea6 : 0xff9c311f;
         pending = dark ? 0xffffd290 : 0xff815210;
     }
@@ -102,7 +102,7 @@ final class HubUi {
 
     LinearLayout searchBar(EditText input){
         LinearLayout bar=row();
-        bar.setBackground(shape(surface,14,stroke));
+        bar.setBackground(shape(raised,22,Color.TRANSPARENT));
         bar.setPadding(dp(8),0,dp(6),0);
         bar.addView(icon("search",muted,19),new LinearLayout.LayoutParams(dp(28),dp(42)));
         input.setBackgroundColor(Color.TRANSPARENT);
@@ -156,12 +156,11 @@ final class HubUi {
         page.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
         LinearLayout root=column();
         root.setBackgroundColor(background);
-        root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        root.setPadding(dp(12),0,dp(12),dp(8));
         LinearLayout bar=row();
-        bar.setBackground(shape(surface,12,stroke));
         bar.addView(iconButton("back","Back",Color.TRANSPARENT,text,page::dismiss),
                 new LinearLayout.LayoutParams(dp(44),dp(48)));
-        TextView heading=strong(title,20);
+        TextView heading=strong(title,18);
         heading.setMaxLines(2);
         bar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(bar);
@@ -220,6 +219,7 @@ final class HubUi {
                 case "bot": c.drawRoundRect(4,7,20,19,4,4,paint); path(c,12,7,12,3); path(c,8,12,8,13); path(c,16,12,16,13); break;
                 case "settings": path(c,3,6,21,6); path(c,3,12,21,12); path(c,3,18,21,18); path(c,8,3,8,9); path(c,16,9,16,15); path(c,10,15,10,21); break;
                 case "channel": path(c,10,3,7,21); path(c,17,3,14,21); path(c,4,9,20,9); path(c,3,15,19,15); break;
+                case "overflow": path(c,12,5,12,5.2f); path(c,12,12,12,12.2f); path(c,12,19,12,19.2f); break;
                 case "back": path(c,14,5,7,12,14,19); path(c,7,12,21,12); break;
                 case "search": c.drawCircle(10,10,5.5f,paint); path(c,14.5f,14.5f,20,20); break;
                 case "send": path(c,3,4,21,12,3,20,6,12,3,4); path(c,6,12,13,12); break;

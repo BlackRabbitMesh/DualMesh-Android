@@ -97,6 +97,7 @@ public class MainActivityUiTest {
             assertNotNull(withText(root,"Show all channels"));
             assertTrue(withText(root,"Show all channels").performClick());
             assertNotNull(withText(root,"Channel 7"));
+            assertTrue(withDescription(root,"Search conversations").performClick());
             EditText search = withHint(root,"Search conversations");
             search.setText("field report");
             assertNull(withText(root,"Channel 7"));

@@ -1,7 +1,7 @@
 name: Verify DualMesh integration
 on:
   push:
-    branches: [dualmesh-connect-integration, dualmesh-build-7]
+    branches: [dualmesh-connect-integration, dualmesh-build-7, dualmesh-native-interface]
   pull_request:
   workflow_dispatch:
     inputs:

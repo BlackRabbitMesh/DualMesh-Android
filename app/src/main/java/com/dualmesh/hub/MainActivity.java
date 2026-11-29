@@ -67,6 +67,8 @@ public final class MainActivity extends Activity {
     private String unlockedPiOrigin="",unlockedPiToken="";
     private String chatFilter="All";
     private HubUi ui;
+    private HubPresentation presentation;
+    private boolean inboxSearch;
     private LinearLayout root, screen, top, nav, rows;
     private FrameLayout content;
     private TextView usaDot, phillyDot, status, gpsStatus, counter;
@@ -119,12 +121,13 @@ public final class MainActivity extends Activity {
         setTheme(dark ? R.style.HubDark : R.style.HubLight);
         super.onCreate(state);
         ui = new HubUi(this, dark);
+        presentation = new HubPresentation(ui);
         store = HubStore.get(this);
         piCredentials=new PiCredentials(getSharedPreferences("pi-admin-encrypted",MODE_PRIVATE));
         radio = prefs.getString("radio", "USA");
         combined = prefs.getBoolean("combined_inbox",false);
         darkMap = prefs.getBoolean("dark_map",dark);
-        basemap=prefs.getString("basemap","Street");
+        basemap=prefs.getString("basemap",dark?"Dark":"Street");
         if (state != null) {
             tab = Tab.valueOf(state.getString("tab", Tab.HOME.name()));
             thread = state.getString("thread");
@@ -320,7 +323,7 @@ public final class MainActivity extends Activity {
         top.setBackgroundColor(ui.background);
         if (top.getVisibility() == View.GONE) return;
         LinearLayout bar = ui.row();
-        bar.setPadding(dp(16), dp(6), dp(16), dp(5));
+        bar.setPadding(dp(12), 0, dp(12), 0);
         if (thread != null || dashboard) {
             bar.addView(ui.iconButton("back", "Back", Color.TRANSPARENT, ui.text, this::onBackPressed), lp(44,48));
             String name = dashboard ? "Pi dashboard" : currentThreadTitle();
@@ -335,8 +338,8 @@ public final class MainActivity extends Activity {
             logo.setImageResource(R.drawable.ic_hub);
             logo.setContentDescription("Reception · open packet monitor");
             ui.action(logo,Color.TRANSPARENT,12,Color.TRANSPARENT,()->selectTab(Tab.TRAFFIC));
-            bar.addView(logo, lp(44,44));
-            TextView wordmark = ui.strong("DualMesh HUB", 15);
+            bar.addView(logo, lp(40,48));
+            TextView wordmark = ui.strong("DualMesh", 14);
             wordmark.setPadding(dp(8), 0, dp(4), 0);
             ui.single(wordmark);
             bar.addView(wordmark, new LinearLayout.LayoutParams(0, -2, 1));
@@ -394,7 +397,7 @@ public final class MainActivity extends Activity {
         for (Tab option : new Tab[]{Tab.MESSAGES,Tab.CONTACTS,Tab.MAP,Tab.HOME,Tab.MORE}) {
             boolean selected = tab == option || option == Tab.MORE && (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO || tab == Tab.TRAFFIC || tab == Tab.DISCOVERY || tab == Tab.PRESETS);
             LinearLayout button = ui.column();
-            button.setMinimumHeight(dp(63));
+            button.setMinimumHeight(dp(54));
             button.setGravity(Gravity.CENTER);
             button.setPadding(dp(1), dp(4), dp(1), dp(4));
             View icon = ui.icon(option.icon, selected ? ui.accent : ui.muted, 21);
@@ -413,15 +416,9 @@ public final class MainActivity extends Activity {
     }
 
     private void title(String caption, String action, String a11y, Runnable onClick) {
-        LinearLayout row = ui.row();
-        row.setPadding(dp(18), dp(8), dp(14), dp(6));
-        TextView title = ui.strong(caption, 29);
-        row.addView(title, new LinearLayout.LayoutParams(0,-2,1));
-        if (caption.equals("Chats")) {
-            row.addView(ui.iconButton("refresh","Refresh messages",Color.TRANSPARENT,ui.muted,() -> refresh(true)),lp(44,48));
-        }
-        if (action != null) row.addView(ui.iconButton(action, a11y, ui.tint, ui.accent, onClick), lp(48,48));
-        screen.addView(row);
+        LinearLayout bar = presentation.toolbar(caption);
+        if (action != null) bar.addView(ui.iconButton(action, a11y, Color.TRANSPARENT, ui.accent, onClick), lp(48,48));
+        screen.addView(bar);
     }
 
     private void search(String hint) {
@@ -445,30 +442,56 @@ public final class MainActivity extends Activity {
     }
 
     private void inbox() {
-        title("Chats", "plus", "New conversation", this::newConversation);
-        LinearLayout options = ui.row();
-        options.addView(ui.pill(combined ? "Both networks" : radio + " inbox",combined,() -> {
-            combined = !combined;
-            prefs.edit().putBoolean("combined_inbox",combined).apply();
+        LinearLayout bar = presentation.toolbar("Chats");
+        bar.addView(ui.iconButton("search","Search conversations",Color.TRANSPARENT,ui.text,()->{
+            inboxSearch=!inboxSearch;
+            if(!inboxSearch){query="";hideKeyboard();}
             show(false);
-            if (combined && !prefs.getBoolean("mesh_enabled",true)) refreshOtherNetwork();
-        }),margins(-2,-2,0,0,8,0));
-        options.addView(ui.pill("Channels",false,() -> channelList(radio)),lp(-2,-2));
-        options.addView(ui.pill("Discover",false,()->selectTab(Tab.DISCOVERY)),margins(-2,-2,6,0,0,0));
-        screen.addView(options,margins(-1,-2,16,4,16,0));
-        LinearLayout filters=ui.row();
-        for(String choice:new String[]{"All","Channels","Direct","Rooms"}){
-            filters.addView(ui.pill(choice,chatFilter.equals(choice),()->{chatFilter=choice;show(false);}),margins(-2,-2,0,0,3,0));
-        }
-        screen.addView(filters,margins(-1,-2,12,2,12,2));
-        search("Search conversations");
+        }),lp(48,48));
+        bar.addView(ui.iconButton("plus","New conversation",Color.TRANSPARENT,ui.accent,this::newConversation),lp(48,48));
+        View overflow=ui.iconButton("overflow","Chat options",Color.TRANSPARENT,ui.text,()->{});
+        overflow.setOnClickListener(this::chatMenu);
+        bar.addView(overflow,lp(48,48));
+        screen.addView(bar);
+        if(inboxSearch || !query.isEmpty()) search("Search conversations");
+        screen.addView(presentation.segments(new String[]{"All","Channels","Direct","Rooms"},chatFilter,choice->{
+            chatFilter=choice;
+            show(false);
+        }),margins(-1,-2,14,0,14,6));
         rows = pageScroll();
         updateCatalog();
+    }
+
+    private void chatMenu(View anchor) {
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this,anchor);
+        menu.getMenu().add(combined ? "Switch to "+radio+" inbox" : "Show both networks").setOnMenuItemClickListener(item->{
+            combined=!combined;
+            prefs.edit().putBoolean("combined_inbox",combined).apply();
+            show(false);
+            if(combined && !prefs.getBoolean("mesh_enabled",true)) refreshOtherNetwork();
+            return true;
+        });
+        menu.getMenu().add("Channel management").setOnMenuItemClickListener(item->{channelList(radio);return true;});
+        menu.getMenu().add("Discover channels").setOnMenuItemClickListener(item->{selectTab(Tab.DISCOVERY);return true;});
+        menu.getMenu().add("Refresh messages").setOnMenuItemClickListener(item->{refresh(true);return true;});
+        menu.show();
     }
 
     private void contacts() {
         title("Nodes", "refresh", "Refresh contacts", () -> { refresh(true); loadNodeTypes(); });
         search("Search contacts");
+        String selectedRole=nodeRole.equals("Companion")?"Chats":nodeRole.equals("Repeater")?"Repeaters":
+                nodeRole.equals("Room server")?"Rooms":nodeRole.equals("Sensor")?"Sensors":"All";
+        screen.addView(presentation.segments(new String[]{"All","Chats","Repeaters","Rooms","Sensors"},selectedRole,choice->{
+            switch(choice){
+                case "Chats": nodeRole="Companion";break;
+                case "Repeaters": nodeRole="Repeater";break;
+                case "Rooms": nodeRole="Room server";break;
+                case "Sensors": nodeRole="Sensor";break;
+                default: nodeRole="All types";break;
+            }
+            show(false);
+        }),margins(-1,-2,14,0,14,4));
         LinearLayout filters = ui.row();
         filters.addView(ui.pill(favoritesOnly ? "★ Favorites" : "☆ Favorites", favoritesOnly, () -> {
             favoritesOnly = !favoritesOnly;
@@ -566,22 +589,11 @@ public final class MainActivity extends Activity {
         Conversations.Message latest = entry.latest();
         String description = latest == null ? entry.channel ? "Channel " + entry.address : "Private message" : latest.body;
         String trailing = latest == null ? "" : shortTime(latest.time);
-        LinearLayout row = item(parent, entry.channel ? "channel" : "person", entry.title, description,
-                trailing, () -> { switchForThread(network); openThread(entry.key()); });
+        String icon=entry.channel?"channel":chatFilter.equals("Rooms")?"room":"person";
+        LinearLayout row = presentation.listEntry(icon,entry.title,description,trailing,network,entry.unread.size(),
+                () -> { switchForThread(network); openThread(entry.key()); });
+        parent.addView(row);
         if(entry.channel) row.setOnLongClickListener(view->{channelOptions(network,entry);return true;});
-        if (combined) {
-            TextView tag = ui.label(network,11,ui.accent);
-            tag.setPadding(dp(6),0,0,0);
-            row.addView(tag);
-        }
-        if (!entry.unread.isEmpty()) {
-            TextView badge = ui.label(Integer.toString(entry.unread.size()),12,ui.onAccent);
-            badge.setGravity(Gravity.CENTER);
-            badge.setPadding(dp(6),dp(3),dp(6),dp(3));
-            badge.setBackground(ui.shape(ui.accent,15,Color.TRANSPARENT));
-            badge.setContentDescription(entry.unread.size() + " unread");
-            row.addView(badge, margins(-2,-2,8,0,0,0));
-        }
     }
 
     private void openThread(String key) {
@@ -653,6 +665,7 @@ public final class MainActivity extends Activity {
         line.setGravity(Gravity.BOTTOM);
         String key = draftKey();
         composer = field("Message",prefs.getString(key,""),false);
+        composer.setBackground(ui.shape(ui.raised,24,Color.TRANSPARENT));
         composer.setMinLines(1);
         composer.setMaxLines(4);
         composer.setMinHeight(dp(48));
@@ -732,12 +745,12 @@ public final class MainActivity extends Activity {
     private void bubble(Conversations.Message message) {
         LinearLayout bubble = ui.column();
         int fill = message.outgoing ? ui.tint : ui.surface;
-        bubble.setBackground(ui.shape(fill, 18, message.outgoing ? Color.TRANSPARENT : ui.stroke));
-        bubble.setPadding(dp(10),dp(7),dp(10),dp(5));
+        bubble.setBackground(ui.shape(message.outgoing ? fill : ui.raised, 18, Color.TRANSPARENT));
+        bubble.setPadding(dp(10),dp(5),dp(10),dp(5));
         String sender = !message.bot.isEmpty() ? "Bot · " + message.bot : message.sender;
         if (!sender.isEmpty()) bubble.addView(ui.label(sender,12,ui.accent),margins(-1,-2,0,0,0,3));
         bubble.setOnLongClickListener(view -> { messageOptions(message); return true; });
-        TextView body = ui.label(message.body,16,ui.text);
+        TextView body = ui.label(message.body,14,ui.text);
         body.setMaxWidth(Math.min(dp(480),getResources().getDisplayMetrics().widthPixels - dp(106)));
         body.setOnLongClickListener(view -> { messageOptions(message); return true; });
         bubble.addView(body);
@@ -861,9 +874,10 @@ public final class MainActivity extends Activity {
             LinearLayout group=activityGroups.get(groupName);
             if(group.getVisibility()!=View.VISIBLE){group.setVisibility(View.VISIBLE);section(group,groupName);}
             String hops=node.has("observed_hops")?(node.optInt("observed_hops")==0?" · Direct":" · "+node.optInt("observed_hops")+" hops"):"";
-            LinearLayout line = item(group,glyph,Conversations.contactName(node),
+            LinearLayout line = presentation.listEntry(glyph,Conversations.contactName(node),
                     role + hops + "  ·  " + (lastHeard(node)>0 ? shortTime(lastHeard(node)*1000) : Conversations.shortKey(key)) + (node.optInt("hidden") != 0 ? "  ·  Hidden" : ""),
-                    prettySignal(node,"observed_snr"," dB"), () -> contactDialog(node));
+                    prettySignal(node,"observed_snr"," dB"),radio,0, () -> contactDialog(node));
+            group.addView(line);
             TextView star = ui.label(favorite(key) ? "★" : "☆",21,ui.accent);
             star.setGravity(Gravity.CENTER);
             star.setContentDescription((favorite(key) ? "Remove favorite " : "Favorite ") + Conversations.contactName(node));
@@ -1209,13 +1223,7 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.BOTTOM);
         placement.setMargins(0,0,dp(12),dp(43));
         map.addView(actions,placement);
-        LinearLayout legend = ui.row();
-        legend.setPadding(dp(11),dp(6),dp(11),dp(6));
-        legend.setBackground(ui.shape(ui.surface,18,ui.stroke));
-        legend.addView(ui.label("Live map",12,ui.text));
-        FrameLayout.LayoutParams legendPosition = new FrameLayout.LayoutParams(-2,-2,Gravity.START | Gravity.BOTTOM);
-        legendPosition.setMargins(dp(12),0,0,dp(9));
-        map.addView(legend,legendPosition);
+
     }
 
     private void floating(LinearLayout actions,String icon,String description,Runnable action) {
@@ -1425,25 +1433,31 @@ public final class MainActivity extends Activity {
 
     private void more() {
         title("Settings",null,"",null);
-        LinearLayout body = pageScroll();
-        section(body,"Security and credentials");
-        item(body,"settings","Pi credentials","Sign in, replace or forget the admin credential","",this::credentialSettings);
-        section(body,"Bots and automation");
-        item(body,"bot","Bots","Manage automatic replies for " + radio,"",() -> selectTab(Tab.BOTS));
-        section(body,"Radios and regional presets");
-        item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
-        section(body,"Raspberry Pi, SSH and notifications");
-        item(body,"settings","Pi terminal","SSH and authenticated Pi management","",this::openTerminal);
-        item(body,"settings","Appearance and connection","Theme, Pi address, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
-        item(body,"sensor","Diagnostics","Pi dashboard and recent collector events","",() -> { dashboard=true; show(true); });
-        section(body,"Contacts, channels and traffic");
-        item(body,"tower","Packet monitor","Traffic from both networks","",()->selectTab(Tab.TRAFFIC));
-        item(body,"channel","Discovered channels","Authenticated public hashtag traffic","",()->selectTab(Tab.DISCOVERY));
-        item(body,"tower","Radio presets","Published and custom configurations","",()->selectTab(Tab.PRESETS));
-        section(body,"Maps and GPS");
-        item(body,"map","MeshMapper coverage","Check the configured USA and Philly regional feeds","",this::coveragePage);
-        section(body,"About and updates");
-        item(body,"refresh","Updates","Check official DualMesh releases","",this::checkUpdates);
+        LinearLayout body=pageScroll();
+        section(body,"Connection & device");
+        LinearLayout device=card(body);
+        item(device,"tower","Radio configuration","USB companions and firmware settings","",()->selectTab(Tab.RADIO));
+        item(device,"settings","Pi credentials","Manage the saved administrator credential","",this::credentialSettings);
+        section(body,"App preferences");
+        LinearLayout app=card(body);
+        item(app,"settings","Appearance and connection","Theme, Pi address, notifications and GPS","",()->selectTab(Tab.SETTINGS));
+        item(app,"warning","Notifications","Android permission and delivery settings","",this::notificationSettings);
+        item(app,"channel","Channels","Manage "+radio+" channel slots","",()->channelList(radio));
+        section(body,"Mesh tools");
+        LinearLayout mesh=card(body);
+        item(mesh,"channel","Discovered channels","Passive hashtag detection","",()->selectTab(Tab.DISCOVERY));
+        item(mesh,"tower","Radio presets","Regional and custom configurations","",()->selectTab(Tab.PRESETS));
+        item(mesh,"bot","Bots","Rules and activity on "+radio,"",()->selectTab(Tab.BOTS));
+        item(mesh,"sensor","Packet monitor","Live traffic from both networks","",()->selectTab(Tab.TRAFFIC));
+        section(body,"Maps & coverage");
+        LinearLayout maps=card(body);
+        item(maps,"pin","Map and GPS","Location tracking and diagnostics","",()->selectTab(Tab.SETTINGS));
+        item(maps,"map","MeshMapper coverage","USA and Philly coverage feeds","",this::coveragePage);
+        section(body,"Raspberry Pi");
+        LinearLayout admin=card(body);
+        item(admin,"settings","Pi terminal","Saved SSH connections and management","",this::openTerminal);
+        item(admin,"sensor","Diagnostics","Pi dashboard and collector events","",()->{dashboard=true;show(true);});
+        item(admin,"refresh","Updates and recovery","Verify official release downloads","",this::checkUpdates);
     }
 
     private Conversations readCatalog(String network) throws Exception {
@@ -2452,11 +2466,12 @@ public final class MainActivity extends Activity {
         receptionIndicators.clear();
         for(String network:HubClient.NETWORKS){
             TextView label=ui.label("",12,ui.muted);
-            label.setMinHeight(dp(43));
+            label.setMinHeight(dp(48));
+            label.setGravity(Gravity.CENTER_VERTICAL);
             label.setMaxLines(2);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             label.setPadding(dp(8),dp(4),dp(6),dp(4));
-            ui.action(label,ui.surface,11,ui.stroke,()->directReception(network));
+            ui.action(label,ui.raised,24,Color.TRANSPARENT,()->directReception(network));
             LinearLayout.LayoutParams placement=new LinearLayout.LayoutParams(0,-2,1);
             placement.setMargins(dp(2),0,dp(2),0);
             bar.addView(label,placement);
@@ -2651,8 +2666,15 @@ public final class MainActivity extends Activity {
             try{credential.setText(repeaterVault.load(savedKey));}
             catch(Exception unavailable){toast("Could not unlock the saved repeater credential.");}
         }
-        outer.addView(credential);
-        LinearLayout tabs=ui.row();outer.addView(tabs,margins(-1,-2,0,7,0,5));
+        LinearLayout identity=card(outer);
+        identity.addView(ui.strong(Conversations.contactName(contact),16));
+        TextView keyLine=ui.label(Conversations.shortKey(key)+" · "+network,12,ui.muted);
+        ui.action(keyLine,Color.TRANSPARENT,8,Color.TRANSPARENT,()->copyText("Repeater public key",key));
+        keyLine.setMinHeight(dp(48));
+        identity.addView(keyLine);
+        identity.addView(ui.label(prettySignal(contact,"observed_snr"," dB")+" · "+
+                (lastHeard(contact)>0?shortTime(lastHeard(contact)*1000):"Last heard unavailable"),12,ui.muted));
+        LinearLayout tabs=ui.column();outer.addView(tabs,margins(-1,-2,0,3,0,5));
         ScrollView scroller=new ScrollView(this);
         LinearLayout area=ui.column(); scroller.addView(area);outer.addView(scroller,new LinearLayout.LayoutParams(-1,0,1));
         EditText command=field("Repeater command","status",true);
@@ -2664,7 +2686,8 @@ public final class MainActivity extends Activity {
             String password=credential.getText().toString(), text=command.getText().toString().trim();
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             boolean localRoute=text.startsWith("route ");
-            if(text.isEmpty()||(!localRoute&&password.isEmpty())){toast("Repeater credentials and command are required.");return;}
+            if(text.isEmpty()){toast("Enter a repeater command.");return;}
+            if(!localRoute&&password.isEmpty()){toast("Open the repeater session and enter its password.");return;}
             boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.startsWith("region home ")||text.startsWith("region default ")||text.startsWith("region put ")||text.startsWith("region remove ")||
                     text.startsWith("setperm ")||text.equals("region save")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
@@ -2685,41 +2708,60 @@ public final class MainActivity extends Activity {
                 .setNegativeButton("Cancel",null).setPositiveButton("Send",(dialog,id)->execute.run()).show();
             else execute.run();
         };
+        java.util.concurrent.atomic.AtomicReference<Consumer<String>> switchPage=new java.util.concurrent.atomic.AtomicReference<>();
         Consumer<String> page=selected->{
             if(command.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)command.getParent()).removeView(command);
             area.removeAllViews();
+            tabs.removeAllViews();
             if("Network".equals(selected)){
-                area.addView(ui.label(key,11,ui.muted));
-                area.addView(ui.pill("Copy repeater key",false,()->copyText("Repeater public key",key)));
-                repeaterChoice(area,command,run,"Verify repeater login","login");
-                area.addView(ui.pill("Save repeater credential",false,()->{
-                    String secret=credential.getText().toString();
-                    if(secret.isEmpty()||secret.getBytes(StandardCharsets.UTF_8).length>64){toast("Enter a repeater password of up to 64 bytes.");return;}
-                    try{repeaterVault.save(savedKey,secret);toast("Repeater credential saved on this phone.");}
-                    catch(Exception unavailable){toast("Could not save the repeater credential.");}
+                LinearLayout session=card(area);
+                session.addView(ui.strong("Repeater session",14));
+                session.addView(ui.label(repeaterVault.has(savedKey)?"Saved credential · verify session":"Sign in to verify guest or administrator access",12,ui.muted));
+                session.addView(ui.pill("Verify repeater login",false,()->{
+                    LinearLayout form=dialogFields();
+                    EditText passwordField=field("Repeater password",credential.getText().toString(),true);
+                    passwordField.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                    form.addView(passwordField);
+                    Switch remember=toggle("Remember on this phone",repeaterVault.has(savedKey));
+                    form.addView(remember);
+                    ui.filterSheet("Repeater session",form,"Forget saved password",()->{
+                        repeaterVault.forget(savedKey);credential.setText("");output.setText("Saved repeater password removed.");
+                    },()->{
+                        String secret=passwordField.getText().toString();
+                        if(secret.isEmpty()||secret.getBytes(StandardCharsets.UTF_8).length>64){toast("Enter a repeater password of up to 64 bytes.");return;}
+                        credential.setText(secret);
+                        if(remember.isChecked()){
+                            try{repeaterVault.save(savedKey,secret);}
+                            catch(Exception unavailable){toast("Could not save the repeater credential.");}
+                        }else repeaterVault.forget(savedKey);
+                        command.setText("login");run.run();
+                    });
                 }));
-                area.addView(ui.pill("Clear repeater credential",false,()->{
-                    repeaterVault.forget(savedKey);credential.setText("");output.setText("Credentials cleared. The repeater refreshes login per operation.");
-                }));
-
-                area.addView(ui.label("Login is refreshed per operation. Guest and admin access are enforced by firmware.",13,ui.muted),margins(-1,-2,0,5,0,5));
-                section(area,"Companion routing");
-                repeaterChoice(area,command,run,"Read stored route","route show");
-                repeaterChoice(area,command,run,"Discover a path","route discover");
-                repeaterChoice(area,command,run,"Use direct routing","route direct");
-                repeaterChoice(area,command,run,"Use flood routing","route flood");
-                area.addView(ui.pill("Set manual path",false,()->{
+                LinearLayout advert=card(area);
+                section(advert,"Advertisement");
+                advert.addView(ui.label(contact.has("observed_hops")?contact.optInt("observed_hops")+" observed hops":"Path unavailable",13,ui.muted));
+                repeaterChoice(advert,command,run,"Request direct advert","advert.zerohop");
+                LinearLayout routing=card(area);
+                section(routing,"Companion routing");
+                repeaterChoice(routing,command,run,"Read stored route","route show");
+                repeaterChoice(routing,command,run,"Discover a path","route discover");
+                repeaterChoice(routing,command,run,"Use direct routing","route direct");
+                repeaterChoice(routing,command,run,"Use flood routing","route flood");
+                routing.addView(ui.pill("Set manual path",false,()->{
                     EditText path=field("Hash width and path, e.g. 1:ab12","",true);
                     new AlertDialog.Builder(this).setTitle("Set manual path").setView(path)
                         .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->{
                             command.setText("route set "+path.getText().toString().trim().toLowerCase(Locale.ROOT));run.run();
                         }).show();
                 }));
-                section(area,"Repeater network");
-                repeaterChoice(area,command,run,"Status round-trip","status");
-                repeaterChoice(area,command,run,"Read neighbours","neighbors");
-                repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");
-                area.addView(ui.pill("Remove neighbour",false,()->{
+                LinearLayout ping=card(area);
+                section(ping,"Ping");
+                repeaterChoice(ping,command,run,"Status round-trip","status");
+                LinearLayout neighbors=card(area);
+                section(neighbors,"Neighbours");
+                repeaterChoice(neighbors,command,run,"Read neighbours","neighbors");
+                repeaterChoice(neighbors,command,run,"Discover neighbours","discover.neighbors");
+                neighbors.addView(ui.pill("Remove neighbour",false,()->{
                     EditText input=field("Neighbour public key","",true);
                     new AlertDialog.Builder(this).setTitle("Remove neighbour").setView(input)
                             .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->{
@@ -2727,10 +2769,12 @@ public final class MainActivity extends Activity {
                             }).show();
                 }));
 
-                repeaterChoice(area,command,run,"Read home region","region home");
-                repeaterChoice(area,command,run,"Read region tree","region");
-                repeaterChoice(area,command,run,"Read default region","region default");
-                area.addView(ui.pill("Manage region",false,()->{
+                LinearLayout regions=card(area);
+                section(regions,"Regions and permissions");
+                repeaterChoice(regions,command,run,"Read home region","region home");
+                repeaterChoice(regions,command,run,"Read region tree","region");
+                repeaterChoice(regions,command,run,"Read default region","region default");
+                regions.addView(ui.pill("Manage region",false,()->{
                     LinearLayout form=dialogFields();
                     EditText name=field("Exact region name or wildcard","",true);
                     form.addView(name);
@@ -2757,8 +2801,8 @@ public final class MainActivity extends Activity {
                         run.run();
                     });
                 }));
-                repeaterChoice(area,command,run,"Save region configuration","region save");
-                area.addView(ui.pill("Access permissions",false,()->{
+                repeaterChoice(regions,command,run,"Save region configuration","region save");
+                regions.addView(ui.pill("Access permissions",false,()->{
                     LinearLayout form=dialogFields();
                     EditText peer=field("Companion public key","",true);form.addView(peer);
                     String[] levels={"Guest","Read-only","Read-write","Administrator","Remove entry"};
@@ -2774,13 +2818,12 @@ public final class MainActivity extends Activity {
                             command.setText("setperm "+pubkey+(level<4?" "+level:""));run.run();
                         }).show();
                 }));
-                area.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
+                regions.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
                 String favoriteKey="favorite:"+origin()+"|"+network+"|"+key;
                 area.addView(ui.pill(prefs.getBoolean(favoriteKey,false)?"Unfavorite repeater":"Favorite repeater",false,()->{
                     prefs.edit().putBoolean(favoriteKey,!prefs.getBoolean(favoriteKey,false)).apply();
                     toast("Repeater favorite updated");
                 }));
-                repeaterChoice(area,command,run,"Request direct advert","advert.zerohop");
                 if(hasNodeLocation(contact))area.addView(ui.pill("Show location",false,()->{
                     if(!endpoint.equals(origin())){toast("The Pi address changed.");return;}
                     repeaterPage[0].dismiss();
@@ -2839,9 +2882,10 @@ public final class MainActivity extends Activity {
             }
             if(output.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)output.getParent()).removeView(output);
             area.addView(output,margins(-1,-2,0,8,0,4));
+            tabs.addView(presentation.segments(new String[]{"Network","State","Console","Radio"},selected,
+                    choice->switchPage.get().accept(choice)));
         };
-        for(String name:new String[]{"Network","State","Console","Radio"})
-            tabs.addView(ui.pill(name,false,()->page.accept(name)),new LinearLayout.LayoutParams(0,-2,1));
+        switchPage.set(page);
         page.accept("Network");
         repeaterPage[0]=fullScreenPage(network+" · "+Conversations.contactName(contact),outer);
     }
@@ -3215,7 +3259,7 @@ public final class MainActivity extends Activity {
 
     private LinearLayout card(LinearLayout parent) {
         LinearLayout card = ui.column();
-        card.setBackground(ui.shape(ui.surface,18,ui.stroke));
+        card.setBackground(ui.shape(ui.surface,16,Color.TRANSPARENT));
         card.setPadding(dp(13),dp(11),dp(13),dp(11));
         parent.addView(card,margins(-1,-2,0,0,0,8));
         return card;
@@ -3244,9 +3288,9 @@ public final class MainActivity extends Activity {
         text.addView(detail,margins(-1,-2,0,3,0,0));
         row.addView(text,new LinearLayout.LayoutParams(0,-2,1));
         if (!trailing.isEmpty()) row.addView(ui.label(trailing,11,ui.muted),margins(-2,-2,8,0,0,0));
-        ui.action(row,ui.surface,12,ui.stroke,action);
+        ui.action(row,Color.TRANSPARENT,10,Color.TRANSPARENT,action);
         row.setContentDescription(name + ", " + subtitle);
-        parent.addView(row,margins(-1,-2,0,0,0,4));
+        parent.addView(row);
         return row;
     }
 
