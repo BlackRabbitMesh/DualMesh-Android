@@ -1480,9 +1480,10 @@ public final class MainActivity extends Activity {
 
     private void messageOptions(Conversations.Message message) {
         boolean resend = message.outgoing && java.util.Arrays.asList("failed","unconfirmed","ACK timed out").contains(message.status);
-        String[] actions = resend ? new String[]{"Details","Copy","Reply","Resend"} :
-                !message.outgoing && hasHelpCommands(message.body) ? new String[]{"Details","Copy","Reply","Import help commands"} :
-                        new String[]{"Details","Copy","Reply"};
+        boolean canImport=!message.outgoing&&hasHelpCommands(message.body);
+        String[] actions=resend?new String[]{"Details","Copy","Reply","Forward","Resend"}:
+                canImport?new String[]{"Details","Copy","Reply","Forward","Import help commands"}:
+                        new String[]{"Details","Copy","Reply","Forward"};
         new AlertDialog.Builder(this).setTitle("Message options").setItems(actions,(dialog,index) -> {
             if (index==0) {
                 String detail=radio+" · "+currentThreadTitle()+"\n"+DateFormat.getDateTimeInstance().format(new Date(message.time))
@@ -1492,10 +1493,12 @@ public final class MainActivity extends Activity {
             } else if (index==1) {
                 getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                         android.content.ClipData.newPlainText("Mesh message",message.body));
+            } else if(index==3) {
+                forwardMessage(message.body);
             } else if (composer!=null) {
-                if (index==3 && !resend) {
+                if (index==4 && !resend) {
                     importHelpCommands(message.body);
-                } else if (index==3) {
+                } else if (index==4) {
                     new AlertDialog.Builder(this).setTitle("Resend message?")
                             .setMessage("The original may already have reached the mesh. This sends a new copy.")
                             .setNegativeButton("Cancel",null).setPositiveButton("Resend",(confirm,which) -> retryMessage(message.body)).show();
@@ -1507,6 +1510,36 @@ public final class MainActivity extends Activity {
                 }
             }
         }).show();
+    }
+
+    private void forwardMessage(String body){
+        if(catalog==null){toast("Conversations are still loading.");return;}
+        String endpoint=origin(),network=radio;
+        java.util.Map<String,String> destinations=new java.util.LinkedHashMap<>();
+        for(java.util.Map.Entry<String,Conversations.Thread> entry:catalog.threads.entrySet()){
+            String target=entry.getKey();Conversations.Thread conversation=entry.getValue();
+            if(conversation.channel&&catalog.configured(target.substring(8)))destinations.put(target,conversation.title);
+        }
+        for(int i=0;i<catalog.contacts.length();i++){
+            JSONObject contact=catalog.contacts.optJSONObject(i);if(contact==null)continue;
+            String key=contact.optString("key");
+            if(key.matches("[0-9a-fA-F]{64}"))destinations.put("direct:"+key,Conversations.contactName(contact));
+        }
+        LinearLayout form=dialogFields();
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        android.app.Dialog picker=fullScreenPage("Forward on "+network,scroll);
+        form.addView(ui.label("Choose a destination. Review the draft before sending.",14,ui.muted));
+        if(destinations.isEmpty())empty(form,"No destinations","Connect to the Pi and sync channels and contacts.");
+        for(java.util.Map.Entry<String,String> destination:destinations.entrySet()){
+            String key=destination.getKey();
+            item(form,key.startsWith("channel:")?"channel":"person",destination.getValue(),network,"",()->{
+                if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active Pi or network changed.");picker.dismiss();return;}
+                String saved="draft:"+scope()+"|"+key;
+                if(!prefs.getString(saved,"").isEmpty()){toast("This destination already has a draft. Clear it first.");return;}
+                prefs.edit().putString(saved,body).apply();
+                picker.dismiss();openThread(key);
+            });
+        }
     }
 
     private java.util.List<String> helpNames(String body){
