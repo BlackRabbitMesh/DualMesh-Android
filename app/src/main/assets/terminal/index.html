@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self';">
+<link rel="stylesheet" href="xterm.css">
+<style>html,body,#terminal{width:100%;height:100%;margin:0;overflow:hidden;background:#101b20}</style>
+<script src="xterm.js"></script></head><body><div id="terminal"></div>
+<script>
+const terminal = new Terminal({cursorBlink:true, fontSize:13, scrollback:4000,
+  theme:{background:'#101b20',foreground:'#edf5f4',cursor:'#8de5ce'}});
+terminal.open(document.getElementById('terminal'));
+terminal.onData(data => NativeTerminal.input(data));
+terminal.onSelectionChange(() => NativeTerminal.selection(terminal.getSelection()));
+function fit(){
+  const canvas=document.createElement('canvas'), context=canvas.getContext('2d');
+  context.font='13px monospace';
+  const width=Math.max(28,Math.floor((innerWidth-16)/context.measureText('M').width));
+  const height=Math.max(5,Math.floor(innerHeight/17));
+  terminal.resize(width,height); NativeTerminal.resize(width,height);
+}
+function appendOutput(base64){terminal.write(Uint8Array.from(atob(base64), char=>char.charCodeAt(0)));}
+function focusTerminal(){terminal.focus();}
+new ResizeObserver(fit).observe(document.body);
+fit(); NativeTerminal.ready();
+</script></body></html>

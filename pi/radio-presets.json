@@ -1,0 +1,295 @@
+[
+  {
+    "id": "meshcore-00",
+    "name": "Australia",
+    "freq": 915.8,
+    "bw": 250.0,
+    "sf": 10,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-01",
+    "name": "Australia (Narrow)",
+    "freq": 916.575,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 7,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-02",
+    "name": "Australia (Mid)",
+    "freq": 915.075,
+    "bw": 125.0,
+    "sf": 9,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-03",
+    "name": "Australia: SA, WA",
+    "freq": 923.125,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-04",
+    "name": "Australia: QLD",
+    "freq": 923.125,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-05",
+    "name": "Brazil",
+    "freq": 923.125,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-06",
+    "name": "Canada",
+    "freq": 910.525,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 3
+  },
+  {
+    "id": "meshcore-07",
+    "name": "Costa Rica",
+    "freq": 910.525,
+    "bw": 125.0,
+    "sf": 11,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-08",
+    "name": "EU/UK (Narrow)",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-09",
+    "name": "EU/UK (Deprecated)",
+    "freq": 869.525,
+    "bw": 250.0,
+    "sf": 11,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-10",
+    "name": "Czech Republic (Narrow)",
+    "freq": 869.432,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-11",
+    "name": "EU 433MHz (Long Range)",
+    "freq": 433.65,
+    "bw": 250.0,
+    "sf": 11,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-12",
+    "name": "EU 433MHz (Narrow)",
+    "freq": 433.65,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-13",
+    "name": "Hungary",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-14",
+    "name": "Netherlands",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-15",
+    "name": "Netherlands (Limburg)",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-16",
+    "name": "New Zealand (Narrow)",
+    "freq": 917.375,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-17",
+    "name": "New Zealand (Gisborne)",
+    "freq": 917.375,
+    "bw": 250.0,
+    "sf": 11,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 1
+  },
+  {
+    "id": "meshcore-18",
+    "name": "Portugal 433",
+    "freq": 433.375,
+    "bw": 62.5,
+    "sf": 9,
+    "cr": 6,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-19",
+    "name": "Portugal 868",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 6,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-20",
+    "name": "Slovakia",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 2
+  },
+  {
+    "id": "meshcore-21",
+    "name": "Switzerland",
+    "freq": 869.618,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 8,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-22",
+    "name": "Thailand",
+    "freq": 921.0,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-23",
+    "name": "USA",
+    "freq": 910.525,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-24",
+    "name": "USA - Southern California",
+    "freq": 927.875,
+    "bw": 62.5,
+    "sf": 7,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29",
+    "path_hash_size": 3
+  },
+  {
+    "id": "meshcore-25",
+    "name": "Vietnam (Narrow)",
+    "freq": 920.25,
+    "bw": 62.5,
+    "sf": 8,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "meshcore-26",
+    "name": "Vietnam (Deprecated)",
+    "freq": 920.25,
+    "bw": 250.0,
+    "sf": 11,
+    "cr": 5,
+    "source": "https://api.meshcore.nz/api/v1/config",
+    "retrieved": "2026-11-29"
+  },
+  {
+    "id": "phillymesh",
+    "name": "PhillyMesh",
+    "freq": 919.5,
+    "bw": 500,
+    "sf": 10,
+    "cr": 5,
+    "source": "https://phillymesh.net/",
+    "retrieved": "2026-11-29"
+  }
+]

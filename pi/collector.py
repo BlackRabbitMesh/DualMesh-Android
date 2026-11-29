@@ -11,6 +11,9 @@ from meshcore import EventType, MeshCore
 
 from messaging import RADIOS, connect, enqueue, initialize
 from monitoring import decode_secret, save_node
+import traffic
+import repeater
+import bot_library
 
 CHANNEL = EventType.CHANNEL_MSG_RECV
 DIRECT = EventType.CONTACT_MSG_RECV
@@ -66,7 +69,9 @@ def run_bot(db, radio, payload, now):
     # Cap bursts per network in addition to the existing durable cooldown and deduplication.
     if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= 8:
         return
-    ident = enqueue(db, radio, "channel", str(channel), rule["reply"])
+    reply = bot_library.render(db,radio,command,rule["reply"],now)
+    reply = reply.encode("utf-8")[:120].decode("utf-8","ignore")
+    ident = enqueue(db, radio, "channel", str(channel), reply)
     db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))
     db.execute("INSERT OR REPLACE INTO bot_last VALUES(?,?)", (radio, now))
 
@@ -156,7 +161,21 @@ async def monitor(radio, port, paths):
             if not mc:
                 raise RuntimeError("Serial connection failed")
 
+            decoder, last_names = None, None
+
             async def receive(event):
+                nonlocal decoder, last_names
+                if event.type == EventType.RX_LOG_DATA and isinstance(event.payload,dict):
+                    raw = event.payload.get("payload")
+                    if isinstance(raw,str):
+                        with connect() as db:
+                            names = traffic.candidates(db)
+                        if names != last_names:
+                            decoder = await traffic.parser(names)
+                            last_names = names
+                        decoded = await traffic.decode(raw,decoder)
+                        with connect() as db:
+                            traffic.record(db,radio,event.payload,decoded)
                 record(radio, event)
 
             for event in EVENTS:
@@ -195,6 +214,7 @@ async def monitor(radio, port, paths):
                     await read_channel(mc,radio,next_slot)
                     next_slot += 1
                 await configure(mc,radio)
+                await repeater.run(mc,radio,connect)
                 job = claim(radio)
                 if job:
                     await dispatch(mc, radio, job)
@@ -252,6 +272,8 @@ def recover():
         db.execute("UPDATE outbox SET status='unconfirmed' WHERE status='sending'")
         db.execute("UPDATE outbox SET status='ACK timed out' WHERE status='awaiting ACK' AND deadline<?", (time.time(),))
         db.execute("UPDATE radio_state SET online=0")
+        db.execute("UPDATE repeater_jobs SET state='unconfirmed',sealed_secret=NULL WHERE state='running'")
+        db.execute("UPDATE repeater_jobs SET state='expired',sealed_secret=NULL WHERE state='queued'")
         db.execute("UPDATE radio_commands SET state='unconfirmed',payload='{}' WHERE state='applying'")
         db.execute("UPDATE radio_commands SET state='expired',payload='{}' WHERE state='queued'")
 
@@ -259,7 +281,7 @@ def recover():
 async def main(paths):
     initialize()
     recover()
-    await asyncio.gather(*(monitor(radio, port, paths) for radio, port in paths.items()))
+    await asyncio.gather(bot_library.weather_worker(connect), *(monitor(radio, port, paths) for radio, port in paths.items()))
 
 
 if __name__ == "__main__":

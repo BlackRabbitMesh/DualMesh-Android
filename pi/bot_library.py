@@ -1,0 +1,125 @@
+"""Built-in templates and documented remote command reference."""
+import asyncio
+import json
+import os
+import re
+import time
+import urllib.request
+from datetime import datetime,timezone
+
+from flask import jsonify, request
+from monitoring import admin_token, authorize
+
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
+CREATE TABLE IF NOT EXISTS bot_weather(id INTEGER PRIMARY KEY,at REAL,forecast TEXT);
+"""
+SOURCE="https://github.com/agessaman/meshcore-bot/blob/main/docs/command-reference.md"
+LIBRARY=(
+    ("ping","Check bot reachability",""),("help","List commands",""),("version","Show the bot version",""),
+    ("wx","Request weather for a location","<location>"),("gwx","Request a forecast from the configured provider","<location>"),
+    ("aqi","Request air quality for a location","<location>"),("sun","Request sunrise and sunset","<location>"),
+    ("path","Show the observed path",""),("stats","Show bot statistics",""),("dice","Roll dice",""),
+    ("joke","Get a joke",""),("channels","List accessible channels",""),
+)
+TEMPLATES={
+    "ping": "pong", "health": "DualMesh collector is responding", "signal":"Radio signal",
+    "stats":"Radio statistics", "uptime":"Radio uptime", "nodes":"Known nodes",
+    "time":"UTC time", "help":"Available commands", "about":"DualMesh HUB auto-responder",
+    "weather":"Weather forecast", "custom":"Enter a custom response",
+}
+WEATHER_URL=os.environ.get("DUALMESH_WEATHER_FORECAST_URL","")
+WEATHER_PATTERN=r"https://api\.weather\.gov/gridpoints/[A-Z]{3}/[0-9]{1,4},[0-9]{1,4}/forecast"
+
+
+def install(app,connect,radios):
+    @app.get("/api/bot-library")
+    def bot_library():
+        return jsonify(source=SOURCE,commands=[dict(command=c,description=d,parameters=p) for c,d,p in LIBRARY],
+                       templates=[dict(id=k,reply=v,enabled=False,available=k!="weather" or bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL)))
+                                  for k,v in TEMPLATES.items()])
+
+    @app.post("/api/bot-library/<radio>")
+    def create_bot_template(radio):
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        data=request.get_json(silent=True)
+        if radio not in radios or not isinstance(data,dict):
+            return jsonify(error="Invalid network or request"),400
+        name,trigger=data.get("id"),data.get("trigger")
+        reply=data.get("reply")
+        if (not isinstance(name,str) or name not in TEMPLATES or not isinstance(trigger,str) or
+                not re.fullmatch(r"![\w-]{1,40}",trigger) or (name=="custom" and
+                (not isinstance(reply,str) or not reply.strip() or reply.startswith("!") or len(reply.encode())>120))):
+            return jsonify(error="Invalid template, trigger or custom reply"),400
+        if name=="weather" and not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
+            return jsonify(error="Configure a weather.gov grid-point forecast source first"),409
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM bot_rules WHERE radio=? AND trigger=?",(radio,trigger)).fetchone():
+                return jsonify(error="An existing rule uses that trigger"),409
+            if db.execute("SELECT COUNT(*) FROM bot_rules WHERE radio=?",(radio,)).fetchone()[0]>=30:
+                return jsonify(error="This network already has 30 rules"),409
+            db.execute("INSERT INTO bot_rules VALUES(?,?,?,0)",(radio,trigger,reply if name=="custom" else TEMPLATES[name]))
+            if name!="custom":
+                db.execute("INSERT OR REPLACE INTO bot_templates VALUES(?,?,?)",(radio,trigger,name))
+        return jsonify(ok=True,enabled=False)
+
+
+def render(db,radio,trigger,reply,now):
+    template=db.execute("SELECT id FROM bot_templates WHERE radio=? AND trigger=?",(radio,trigger)).fetchone()
+    if not template:
+        return reply
+    kind=template[0]
+    if kind=="time":
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if kind=="nodes":
+        count=db.execute("SELECT COUNT(*) FROM contacts WHERE radio=?",(radio,)).fetchone()[0]
+        return f"{radio}: {count} known nodes"
+    if kind=="help":
+        names=[row[0] for row in db.execute("SELECT trigger FROM bot_rules WHERE radio=? AND enabled=1 ORDER BY trigger",(radio,))]
+        return "Commands: "+", ".join(names)
+    if kind=="weather":
+        row=db.execute("SELECT at,forecast FROM bot_weather WHERE id=1").fetchone()
+        return row[1] if row and now-row[0]<3600 else "Weather data unavailable"
+    fields={
+        "signal":("stats_radio",("last_rssi","last_snr","noise_floor")),
+        "stats":("stats_packets",("recv","sent","recv_errors")),
+        "uptime":("stats_core",("uptime_secs",)),
+    }
+    if kind not in fields:
+        return reply
+    event,keys=fields[kind]
+    sample=db.execute("SELECT timestamp,payload FROM events WHERE radio=? AND event_type=? ORDER BY id DESC LIMIT 1",(radio,event)).fetchone()
+    if not sample:
+        return f"{radio}: radio telemetry unavailable"
+    try:
+        if now-datetime.fromisoformat(sample["timestamp"]).timestamp()>60:
+            return f"{radio}: radio telemetry stale"
+        data=json.loads(sample["payload"])
+        values=[key+" "+str(data[key]) for key in keys if isinstance(data.get(key),(int,float))]
+        return f"{radio}: "+(", ".join(values) or "radio telemetry unavailable")
+    except (ValueError,TypeError):
+        return f"{radio}: radio telemetry unavailable"
+
+
+def fetch_weather():
+    request=urllib.request.Request(WEATHER_URL,headers={"User-Agent":"DualMesh HUB (github.com/BlackRabbitMesh/DualMesh-Android)",
+                                                      "Accept":"application/geo+json"})
+    with urllib.request.urlopen(request,timeout=8) as response:
+        data=json.loads(response.read(512_000))
+    current=data["properties"]["periods"][0]
+    return f"NWS {current['name']}: {current['temperature']} {current['temperatureUnit']}, {current['shortForecast']}"
+
+
+async def weather_worker(connect):
+    if not re.fullmatch(WEATHER_PATTERN,WEATHER_URL):
+        return
+    while True:
+        try:
+            forecast=await asyncio.to_thread(fetch_weather)
+            with connect() as db:
+                db.execute("INSERT OR REPLACE INTO bot_weather VALUES(1,?,?)",(time.time(),forecast))
+        except (OSError,ValueError,KeyError,IndexError):
+            pass
+        await asyncio.sleep(900)

@@ -1,7 +1,7 @@
 import json
 import sqlite3
 from pathlib import Path
-from flask import jsonify
+from flask import abort, jsonify, send_from_directory
 
 DB = Path(__file__).parent / "dualmesh.db"
 
@@ -40,8 +40,15 @@ def install_map(app):
         return jsonify(
             nodes=nodes,
             packets=[dict(p) for p in packets],
-            gps=dict(gps) if gps else None
+            gps=dict(gps) if gps else None,
+            upload=dict(supported=False)
         )
+
+    @app.get("/tiles/<int:z>/<int:x>/<int:y>.png")
+    def offline_tile(z,x,y):
+        if not 0<=z<=19 or not 0<=x<2**z or not 0<=y<2**z:
+            abort(404)
+        return send_from_directory(Path(__file__).with_name("tiles"),f"{z}/{x}/{y}.png")
 
     @app.route("/map")
     def live_map():
@@ -91,16 +98,46 @@ Philly
 <script>
 const map=L.map('map').setView([39.74,-75.55],13);
 
-const lightTiles=L.tileLayer(
-'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-{maxZoom:19,attribution:'&copy; OpenStreetMap contributors'}
-).addTo(map);
-
-const darkTiles=L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png',
- {maxZoom:19,attribution:'&copy; OpenStreetMap contributors &copy; CARTO'});
+const street='https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const osm='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>';
+const topo='&copy; OpenStreetMap contributors, SRTM · <a href="https://opentopomap.org">OpenTopoMap (CC-BY-SA)</a>';
+let baseLayer=null, baseChoice='Street', baseStatus='', tileErrors=0;
+function selectBasemap(name,customUrl='',customAttribution='',cartoKey=''){
+ let url=street, attribution=osm, maxNativeZoom=19;
+ if(name==='Terrain'){
+   url='https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png'; attribution=topo; maxNativeZoom=17;
+ }else if(name==='Offline'){
+   url='/tiles/{z}/{x}/{y}.png'; attribution=escapeLabel(customAttribution||'Locally installed tiles');
+ }else if(name==='Custom'){
+   if(!customUrl.toLowerCase().startsWith('https://')||!['{z}','{x}','{y}'].every(x=>customUrl.includes(x))||!customAttribution.trim())return false;
+   url=customUrl; attribution=escapeLabel(customAttribution);
+ }else if(name==='CARTO'){
+   if(!cartoKey)return false;
+   url='https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png?api_key='+encodeURIComponent(cartoKey);
+   attribution=osm+' &copy; CARTO';
+ }
+ if(baseLayer)map.removeLayer(baseLayer);
+ baseChoice=name;
+ tileErrors=0;
+ const pane=map.getPane('tilePane');
+ pane.style.filter=name==='Dark'?'invert(0.88) hue-rotate(175deg) saturate(0.72)':name==='Light'?'grayscale(0.7) brightness(1.07)':'';
+ baseLayer=L.tileLayer(url,{maxZoom:19,maxNativeZoom,attribution,noWrap:true});
+ baseLayer.on('tileerror',()=>{
+   if(++tileErrors<3)return;
+   if(name!=='Street'&&name!=='Light'&&name!=='Dark'&&name!=='Offline'){
+     selectBasemap('Street');baseStatus=name+' unavailable · using Street';
+   }else baseStatus=name+' tiles unavailable';
+ });
+ baseLayer.on('tileload',()=>{tileErrors=0;});
+ baseStatus='';
+ baseLayer.addTo(map);
+ return true;
+}
+function escapeLabel(value){ const element=document.createElement('span');element.textContent=value;return element.innerHTML; }
+selectBasemap('Street');
 const nodes=L.layerGroup().addTo(map);
 let nodeQuery='', follow=false, traffic=true, pendingNode=null, activeNode=null, activePacket=null;
-function setMapDark(dark){ map.removeLayer(dark?lightTiles:darkTiles); (dark?darkTiles:lightTiles).addTo(map); }
+function setMapDark(dark){ selectBasemap(dark?'Dark':'Street'); }
 function findNodes(text){nodeQuery=text.trim().toLowerCase();refresh();}
 function followGPS(enabled){follow=enabled;if(enabled)centerGPS();}
 function showTraffic(enabled){traffic=enabled;refresh();}
@@ -209,7 +246,7 @@ async function refresh(){
   }
 
   document.getElementById('status').textContent=
-   'USA: '+usa+' | Philly: '+philly+
+   (baseStatus?baseStatus+' | ':'')+'USA: '+usa+' | Philly: '+philly+
    ' | Last GPS: '+(latestGPS?
    new Date(latestGPS.timestamp*1000).toLocaleTimeString()+(Date.now()/1000-latestGPS.timestamp>=30?' · Stale':''):
    'Unavailable');

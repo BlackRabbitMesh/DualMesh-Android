@@ -2,6 +2,10 @@ import sqlite3, json, time, re
 from pathlib import Path
 from contextlib import contextmanager
 import monitoring
+import traffic
+import presets
+import repeater
+import bot_library
 from flask import request, jsonify, render_template_string
 DB=Path(__file__).with_name('dualmesh.db')
 RADIOS=('USA','Philly')
@@ -24,7 +28,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS bot_last(radio TEXT PRIMARY KEY, sent REAL);
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
-        """ + monitoring.SCHEMA)
+        """ + monitoring.SCHEMA + traffic.SCHEMA + presets.SCHEMA + repeater.SCHEMA + bot_library.SCHEMA)
         columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
         for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL"}.items():
             if name not in columns:
@@ -64,6 +68,10 @@ MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "chan
 def install(app):
     initialize()
     monitoring.install(app, connect, RADIOS)
+    traffic.install(app, connect, RADIOS)
+    presets.install(app, connect)
+    repeater.install(app, connect, RADIOS)
+    bot_library.install(app, connect, RADIOS)
 
     @app.get('/api/sync/<radio>')
     def sync(radio):
@@ -190,6 +198,14 @@ def install(app):
                 return jsonify(error='Invalid channel'),400
             seen.add(t); clean.append((radio,t,p,int(r.get('enabled') is True),channel))
         with connect() as db:
+            # Preserve template identities across the existing replace-all rules API.
+            if clean:
+                triggers={row[1] for row in clean}
+                for previous in db.execute("SELECT trigger FROM bot_templates WHERE radio=?",(radio,)).fetchall():
+                    if previous[0] not in triggers:
+                        db.execute("DELETE FROM bot_templates WHERE radio=? AND trigger=?",(radio,previous[0]))
+            else:
+                db.execute("DELETE FROM bot_templates WHERE radio=?",(radio,))
             db.execute('DELETE FROM bot_rules WHERE radio=?',(radio,))
             db.executemany('INSERT INTO bot_rules VALUES(?,?,?,?)', [row[:4] for row in clean])
             db.executemany('INSERT INTO bot_channels VALUES(?,?,?)',

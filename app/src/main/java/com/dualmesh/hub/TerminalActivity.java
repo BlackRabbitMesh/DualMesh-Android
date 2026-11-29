@@ -1,0 +1,370 @@
+package com.dualmesh.hub;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.res.Configuration;
+import android.os.Bundle;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.text.InputType;
+import android.util.Base64;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+
+import com.jcraft.jsch.ChannelShell;
+import com.jcraft.jsch.HostKey;
+import com.jcraft.jsch.HostKeyRepository;
+import com.jcraft.jsch.JSch;
+import com.jcraft.jsch.Session;
+import com.jcraft.jsch.UserInfo;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
+import org.json.JSONObject;
+
+public final class TerminalActivity extends Activity {
+    private static final String ALIAS="DualMeshSshCredential";
+    private final ExecutorService io=Executors.newCachedThreadPool();
+    private final ExecutorService writes=Executors.newSingleThreadExecutor();
+    private final LinkedHashMap<String,Connection> connections=new LinkedHashMap<>();
+    private final ArrayList<String> commandHistory=new ArrayList<>();
+    private HubUi ui;
+    private WebView web;
+    private TextView status;
+    private Connection selected;
+    private boolean ready, control;
+    private int cols=80, rows=24;
+    private String selection="";
+
+    @Override public void onCreate(Bundle state) {
+        boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        setTheme(dark?R.style.HubDark:R.style.HubLight);
+        super.onCreate(state);
+        ui=new HubUi(this,dark);
+        LinearLayout root=ui.column();
+        root.setPadding(ui.dp(8),0,ui.dp(8),0);
+        root.setBackgroundColor(ui.background);
+        root.setOnApplyWindowInsetsListener((view,insets)->{
+            if(android.os.Build.VERSION.SDK_INT>=30){
+                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());
+                view.setPadding(ui.dp(8)+bars.left,bars.top,ui.dp(8)+bars.right,
+                        Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom));
+            }
+            return insets;
+        });
+        LinearLayout toolbar=ui.row();
+        toolbar.addView(ui.iconButton("back","Back",0,ui.text,this::finish),lp(44,48));
+        TextView heading=ui.strong("Pi terminal",22);
+        toolbar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        toolbar.addView(ui.pill("New",true,this::connectDialog),lp(-2,-2));
+        toolbar.addView(ui.pill("Sessions",false,this::sessions),lp(-2,-2));
+        root.addView(toolbar);
+        status=ui.label("Disconnected",13,ui.muted);
+        status.setPadding(ui.dp(8),ui.dp(4),0,ui.dp(7));
+        root.addView(status);
+        web=new WebView(this);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){
+                if("file".equals(request.getUrl().getScheme()) && request.getUrl().getPath()!=null &&
+                        request.getUrl().getPath().startsWith("/android_asset/terminal/")) return null;
+                return new WebResourceResponse("text/plain","UTF-8",new java.io.ByteArrayInputStream(new byte[0]));
+            }
+        });
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setAllowFileAccess(false);
+        web.getSettings().setAllowContentAccess(false);
+        web.getSettings().setBlockNetworkLoads(true);
+        web.addJavascriptInterface(new Bridge(),"NativeTerminal");
+        root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        web.loadUrl("file:///android_asset/terminal/index.html");
+        HorizontalScrollView scroll=new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout keys=ui.row();
+        addKey(keys,"Esc","\u001b"); addKey(keys,"Tab","\t");
+        keys.addView(ui.pill("Ctrl",false,()->{control=!control; toast(control?"Ctrl is armed":"Ctrl released");}));
+        addKey(keys,"↑","\u001b[A"); addKey(keys,"↓","\u001b[B"); addKey(keys,"←","\u001b[D"); addKey(keys,"→","\u001b[C");
+        keys.addView(ui.pill("Copy",false,()->clipboard().setPrimaryClip(ClipData.newPlainText("Terminal selection",selection))));
+        keys.addView(ui.pill("Paste",false,()->{
+            if(clipboard().hasPrimaryClip()){
+                ClipData data=clipboard().getPrimaryClip();
+                if(data!=null) send(data.getItemAt(0).coerceToText(this).toString(),false);
+            }
+        }));
+        keys.addView(ui.pill("Tools",false,this::tools));
+        scroll.addView(keys);
+        root.addView(scroll);
+        setContentView(root);
+    }
+
+    private LinearLayout.LayoutParams lp(int width,int height){
+        return new LinearLayout.LayoutParams(width<0?width:ui.dp(width),height<0?height:ui.dp(height));
+    }
+    private ClipboardManager clipboard(){return getSystemService(ClipboardManager.class);}
+    private void toast(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
+    private void addKey(LinearLayout bar,String label,String key){bar.addView(ui.pill(label,false,()->send(key,false)));}
+
+    @Override protected void onDestroy(){
+        for(Connection connection:connections.values()) connection.close();
+        writes.shutdownNow();io.shutdownNow();
+        web.removeJavascriptInterface("NativeTerminal");web.destroy();
+        super.onDestroy();
+    }
+
+    private EditText field(String hint,String value,boolean secret){
+        EditText input=new EditText(this);
+        input.setHint(hint); input.setText(value);
+        input.setTextSize(15); input.setTextColor(ui.text); input.setHintTextColor(ui.muted);
+        input.setInputType(InputType.TYPE_CLASS_TEXT|(secret?InputType.TYPE_TEXT_VARIATION_PASSWORD:0));
+        input.setSingleLine(true);
+        return input;
+    }
+
+    private void connectDialog(){
+        String origin=getIntent().getStringExtra("origin");
+        String host=origin==null?"":URI.create(origin).getHost();
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout content=ui.column(); content.setPadding(ui.dp(20),0,ui.dp(20),ui.dp(8)); scroll.addView(content);
+        EditText endpoint=field("Host",host,false), port=field("Port","22",false), user=field("Username","pi",false);
+        EditText fingerprint=field("Trusted SSH fingerprint (SHA256:…)",getPreferences(0).getString("host:"+host,""),false);
+        EditText password=field("Password or private-key passphrase","",true);
+        EditText pem=field("Optional OpenSSH private key","",true);
+        pem.setSingleLine(false); pem.setMaxLines(3);
+        Switch remember=new Switch(this); remember.setText("Save credentials on this device");
+        for(EditText value:new EditText[]{endpoint,port,user,fingerprint,password,pem}) content.addView(value);
+        content.addView(remember);
+        content.addView(ui.label("Verify the host fingerprint on the Pi before connecting.",13,ui.muted));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("SSH connection").setView(scroll)
+                .setNegativeButton("Cancel",null).setNeutralButton("Load saved",null).setPositiveButton("Connect",null).create();
+        dialog.setOnShowListener(ignored->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->{
+                try {
+                    String key=credentialKey(endpoint.getText().toString().trim(),port.getText().toString().trim(),user.getText().toString().trim());
+                    String value=getPreferences(0).getString(key,"");
+                    if(value.isEmpty()){toast("No saved credential for this account.");return;}
+                    JSONObject data=new JSONObject(openCredential(value,key));
+                    password.setText(data.optString("password"));pem.setText(data.optString("pem"));
+                }catch(Exception error){toast("Could not unlock saved credentials.");}
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+                String hostname=endpoint.getText().toString().trim(), account=user.getText().toString().trim();
+                String trusted=fingerprint.getText().toString().trim(), pass=password.getText().toString(), privateKey=pem.getText().toString();
+                try {
+                    int number=Integer.parseInt(port.getText().toString().trim());
+                    if(!hostname.matches("[a-zA-Z0-9.:%_-]{1,253}")||!account.matches("[A-Za-z0-9_.-]{1,64}")
+                       ||number<1||number>65535||!trusted.matches("SHA256:[a-zA-Z0-9+/]{43}")||pass.isEmpty()&&privateKey.isEmpty()){
+                       toast("Enter the host, credentials and a verified SHA256 fingerprint.");return;
+                    }
+                    dialog.dismiss();
+                    begin(hostname,number,account,trusted,pass,privateKey,remember.isChecked());
+                }catch(NumberFormatException error){port.setError("Use port 1–65535");}
+            });
+        });
+        dialog.show();
+    }
+
+    private String credentialKey(String host,String port,String user){return "ssh:"+user+"@"+host+":"+port;}
+    private SecretKey secret() throws Exception {
+        KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
+        if(store.containsAlias(ALIAS))return (SecretKey)store.getKey(ALIAS,null);
+        KeyGenerator generator=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+        generator.init(new KeyGenParameterSpec.Builder(ALIAS,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build());
+        return generator.generateKey();
+    }
+    private String sealCredential(String value,String scope) throws Exception {
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,secret());
+        cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+        return Base64.encodeToString(cipher.getIV(),Base64.NO_WRAP)+":"+Base64.encodeToString(
+                cipher.doFinal(value.getBytes(StandardCharsets.UTF_8)),Base64.NO_WRAP);
+    }
+    private String openCredential(String value,String scope) throws Exception {
+        String[] fields=value.split(":",2);
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,secret(),new GCMParameterSpec(128,Base64.decode(fields[0],Base64.NO_WRAP)));
+        cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+        return new String(cipher.doFinal(Base64.decode(fields[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
+    }
+
+    private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember){
+        if(connections.size()>=5){toast("Close a session before opening another.");return;}
+        Connection connection=new Connection(user+"@"+host+":"+port);
+        connections.put(java.util.UUID.randomUUID().toString(),connection);
+        select(connection);
+        status.setText("Connecting to "+connection.name);
+        io.execute(()->{
+            Fingerprint pin=new Fingerprint(fingerprint);
+            try {
+                JSch client=new JSch();client.setHostKeyRepository(pin);
+                if(!pem.isEmpty())client.addIdentity("DualMesh",pem.getBytes(StandardCharsets.UTF_8),null,
+                        password.isEmpty()?null:password.getBytes(StandardCharsets.UTF_8));
+                Session session=client.getSession(user,host,port);
+                connection.session=session;
+                session.setConfig("StrictHostKeyChecking","yes");
+                session.setConfig("PreferredAuthentications",pem.isEmpty()?"password":"publickey");
+                if(pem.isEmpty())session.setPassword(password);
+                session.setServerAliveInterval(15000);
+                session.setServerAliveCountMax(2);
+                session.connect(10000);
+                if(connection.closed){session.disconnect();return;}
+                ChannelShell shell=(ChannelShell)session.openChannel("shell");
+                connection.shell=shell;shell.setPtyType("xterm-256color",cols,rows,0,0);
+                InputStream source=shell.getInputStream();
+                connection.input=shell.getOutputStream();
+                shell.connect(10000);
+                if(connection.closed){shell.disconnect();session.disconnect();return;}
+                if(remember){
+                    try{
+                        String key=credentialKey(host,Integer.toString(port),user);
+                        String data=new JSONObject().put("password",password).put("pem",pem).toString();
+                        getPreferences(0).edit().putString(key,sealCredential(data,key)).apply();
+                    }catch(Exception ignored){runOnUiThread(()->toast("Connection opened. Credential could not be saved."));}
+                }
+                getPreferences(0).edit().putString("host:"+host,fingerprint).apply();
+                runOnUiThread(()->{if(selected==connection)status.setText(connection.name);});
+                byte[] buffer=new byte[8192];
+                for(int count;(count=source.read(buffer))>=0;){
+                    byte[] part=Arrays.copyOf(buffer,count);
+                    runOnUiThread(()->output(connection,part));
+                }
+            }catch(Exception error){
+                String reason=pin.seen!=null&&!pin.seen.equals(fingerprint) ?
+                        "Host key differs. Observed "+pin.seen+" · verify on the Pi before trusting it." :
+                        "SSH connection or authentication failed.";
+                runOnUiThread(()->{if(!isDestroyed()&&selected==connection)toast(reason);});
+            }finally{
+                connection.close();
+                runOnUiThread(()->{if(!isDestroyed()&&selected==connection)status.setText("Disconnected · "+connection.name);});
+            }
+        });
+    }
+
+    private void sessions(){
+        Connection[] all=connections.values().toArray(new Connection[0]);
+        if(all.length==0){connectDialog();return;}
+        String[] labels=Arrays.stream(all).map(item->item.name+(item.closed?" · Disconnected":"")).toArray(String[]::new);
+        new AlertDialog.Builder(this).setTitle("SSH sessions").setItems(labels,(dialog,index)->select(all[index]))
+                .setNegativeButton("Done",null).setNeutralButton("Close current",(dialog,id)->{
+                    if(selected!=null){selected.close();connections.values().remove(selected);select(null);}
+                }).show();
+    }
+    private void select(Connection connection){
+        selected=connection;
+        status.setText(connection==null?"Disconnected":connection.name+(connection.closed?" · Disconnected":""));
+        if(ready) {
+            web.evaluateJavascript("terminal.reset()",null);
+            if(connection!=null) deliver(connection.history);
+        }
+    }
+    private void output(Connection connection,byte[] bytes){
+        if(isDestroyed())return;
+        byte[] history=connection.history;
+        int keep=Math.min(history.length,65536-bytes.length);
+        byte[] joined=new byte[keep+bytes.length];
+        System.arraycopy(history,history.length-keep,joined,0,keep);
+        System.arraycopy(bytes,0,joined,keep,bytes.length);
+        connection.history=joined;
+        if(selected==connection)deliver(bytes);
+    }
+    private void deliver(byte[] bytes){
+        if(ready&&bytes.length>0)web.evaluateJavascript("appendOutput("+JSONObject.quote(Base64.encodeToString(bytes,Base64.NO_WRAP))+")",null);
+    }
+    private void send(String value,boolean fromKey){
+        Connection connection=selected;
+        if(connection==null||connection.closed||connection.input==null)return;
+        if(fromKey&&control){
+            control=false;
+            if(value.length()==1 && value.charAt(0)>=64&&value.charAt(0)<=127)value=String.valueOf((char)(value.charAt(0)&31));
+        }
+        byte[] bytes=value.getBytes(StandardCharsets.UTF_8);
+        writes.execute(()->{try{connection.input.write(bytes);connection.input.flush();}catch(Exception ignored){}});
+    }
+    private void tools(){
+        String[] labels={"Service status","Live logs","System resources","USB devices","Network status","Backup database","Restart services","Reboot Pi","Verify latest Pi update","Apply latest Pi update","Command history"};
+        String[] commands={"systemctl status dualmesh.service dualmesh-dashboard.service --no-pager",
+            "journalctl -f -u dualmesh.service -u dualmesh-dashboard.service","uptime; free -h; df -h /home/pi; cat /sys/class/thermal/thermal_zone0/temp",
+            "lsusb; ls -l /dev/serial/by-id","ip -brief addr; ip route",
+            "python3 -c 'import sqlite3,time; src=sqlite3.connect(\"file:/home/pi/dualmesh/dualmesh.db?mode=ro\",uri=True); dst=sqlite3.connect(\"dualmesh-backup-\"+str(time.time_ns())+\".db\"); src.backup(dst)'",
+            "sudo systemctl restart dualmesh.service dualmesh-dashboard.service","sudo systemctl reboot",
+            "python3 /home/pi/dualmesh/release_update.py --check",
+            "sudo python3 /home/pi/dualmesh/release_update.py --apply"};
+        new AlertDialog.Builder(this).setTitle("Pi management").setItems(labels,(dialog,index)->{
+            if(selected==null||selected.closed){toast("Open an authenticated SSH session first.");return;}
+            if(index==commands.length){
+                new AlertDialog.Builder(this).setTitle("Shortcut history").setItems(commandHistory.toArray(new String[0]),
+                        (history,i)->send(commandHistory.get(i),false)).setNegativeButton("Done",null).show();
+                return;
+            }
+            Runnable queue=()->{commandHistory.add(commands[index]);send(commands[index]+"\r",false);};
+            if(index==6||index==7||index==9)new AlertDialog.Builder(this).setTitle(labels[index]+"?")
+                    .setMessage("This can interrupt the Pi and both networks. Confirm the SSH prompt when required.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Continue",(confirm,which)->queue.run()).show();
+            else queue.run();
+        }).show();
+    }
+    private final class Bridge{
+        @JavascriptInterface public void input(String text){runOnUiThread(()->{if(!isDestroyed())send(text,true);});}
+        @JavascriptInterface public void selection(String text){runOnUiThread(()->selection=text);}
+        @JavascriptInterface public void ready(){runOnUiThread(()->{if(!isDestroyed()){ready=true;if(selected!=null)deliver(selected.history);}});}
+        @JavascriptInterface public void resize(int width,int height){runOnUiThread(()->{
+            cols=Math.max(20,Math.min(300,width));rows=Math.max(5,Math.min(150,height));
+            if(selected!=null&&selected.shell!=null&&!selected.closed)selected.shell.setPtySize(cols,rows,0,0);
+        });}
+    }
+    static final class Fingerprint implements HostKeyRepository{
+        private final String expected;
+        volatile String seen;
+        Fingerprint(String expected){this.expected=expected;}
+        static String of(byte[] key) throws Exception{
+            return "SHA256:"+Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(key),Base64.NO_WRAP|Base64.NO_PADDING);
+        }
+        @Override public int check(String host,byte[] key){
+            try{seen=of(key);return MessageDigest.isEqual(expected.getBytes(StandardCharsets.US_ASCII),seen.getBytes(StandardCharsets.US_ASCII))?OK:CHANGED;}
+            catch(Exception error){return CHANGED;}
+        }
+        @Override public void add(HostKey key, UserInfo info){}
+        @Override public void remove(String host,String type){}
+        @Override public void remove(String host,String type,byte[] key){}
+        @Override public String getKnownHostsRepositoryID(){return "DualMesh pinned host";}
+        @Override public HostKey[] getHostKey(){return new HostKey[0];}
+        @Override public HostKey[] getHostKey(String host,String type){return new HostKey[0];}
+    }
+    private static final class Connection{
+        final String name;
+        volatile boolean closed;
+        volatile Session session;
+        volatile ChannelShell shell;
+        volatile OutputStream input;
+        byte[] history=new byte[0];
+        Connection(String name){this.name=name;}
+        void close(){closed=true;if(shell!=null)shell.disconnect();if(session!=null)session.disconnect();}
+    }
+}

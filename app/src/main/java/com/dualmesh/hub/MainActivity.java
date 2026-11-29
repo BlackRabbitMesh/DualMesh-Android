@@ -52,7 +52,8 @@ import java.util.function.Consumer;
 public final class MainActivity extends Activity {
     private enum Tab {
         HOME("Home","brand"), MESSAGES("Chats", "messages"), CONTACTS("Nodes", "person"), MAP("Map", "map"), MORE("More","settings"),
-        RADIO("Radio configuration","tower"),
+        RADIO("Radio configuration","tower"), TRAFFIC("Packet monitor","tower"),
+        DISCOVERY("Discovered channels","channel"), PRESETS("Radio presets","tower"),
         BOTS("Bots", "bot"), SETTINGS("Settings", "settings");
         final String title, icon;
         Tab(String title, String icon) { this.title = title; this.icon = icon; }
@@ -90,6 +91,7 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             paintStatus();
             if (tab == Tab.HOME) updateHome();
+            if (tab == Tab.TRAFFIC) updateTraffic(false);
             if (!prefs.getBoolean("mesh_enabled", true) && !dashboard &&
                     (tab == Tab.MESSAGES || tab == Tab.CONTACTS) &&
                     android.os.SystemClock.elapsedRealtime() >= refreshAt) refresh(false);
@@ -117,6 +119,7 @@ public final class MainActivity extends Activity {
         radio = prefs.getString("radio", "USA");
         combined = prefs.getBoolean("combined_inbox",false);
         darkMap = prefs.getBoolean("dark_map",dark);
+        basemap=prefs.getString("basemap","Street");
         if (state != null) {
             tab = Tab.valueOf(state.getString("tab", Tab.HOME.name()));
             thread = state.getString("thread");
@@ -216,7 +219,7 @@ public final class MainActivity extends Activity {
             show(true);
         } else if (tab == Tab.MAP && web != null && web.canGoBack()) {
             web.goBack();
-        } else if (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO) {
+        } else if (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO || tab == Tab.TRAFFIC || tab == Tab.DISCOVERY || tab == Tab.PRESETS) {
             selectTab(Tab.MORE);
         } else if (tab != Tab.HOME && query.isEmpty()) {
             selectTab(Tab.HOME);
@@ -262,6 +265,7 @@ public final class MainActivity extends Activity {
         content.removeAllViews();
         rows = null;
         homeContent = null;
+        trafficContent = null;
         status = null;
         gpsStatus = null;
         composer = null;
@@ -290,6 +294,9 @@ public final class MainActivity extends Activity {
                 case HOME: home(); break;
                 case MORE: more(); break;
                 case RADIO: radioSettings(); break;
+                case TRAFFIC: trafficView(); break;
+                case DISCOVERY: discovery(); break;
+                case PRESETS: openPresets(); break;
                 case BOTS: bots(); break;
                 case SETTINGS: settings(); break;
                 default: break;
@@ -321,7 +328,9 @@ public final class MainActivity extends Activity {
         } else {
             ImageView logo = new ImageView(this);
             logo.setImageResource(R.drawable.ic_hub);
-            bar.addView(logo, lp(34,34));
+            logo.setContentDescription("Reception · open packet monitor");
+            ui.action(logo,Color.TRANSPARENT,12,Color.TRANSPARENT,()->selectTab(Tab.TRAFFIC));
+            bar.addView(logo, lp(44,44));
             TextView wordmark = ui.strong("DualMesh HUB", 15);
             wordmark.setPadding(dp(8), 0, dp(4), 0);
             ui.single(wordmark);
@@ -377,7 +386,7 @@ public final class MainActivity extends Activity {
         nav.setPadding(dp(3), dp(3), dp(3), dp(4));
         nav.setVisibility(thread != null || dashboard ? View.GONE : View.VISIBLE);
         for (Tab option : new Tab[]{Tab.HOME,Tab.MESSAGES,Tab.CONTACTS,Tab.MAP,Tab.MORE}) {
-            boolean selected = tab == option || option == Tab.MORE && (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO);
+            boolean selected = tab == option || option == Tab.MORE && (tab == Tab.BOTS || tab == Tab.SETTINGS || tab == Tab.RADIO || tab == Tab.TRAFFIC || tab == Tab.DISCOVERY || tab == Tab.PRESETS);
             LinearLayout button = ui.column();
             button.setMinimumHeight(dp(63));
             button.setGravity(Gravity.CENTER);
@@ -429,7 +438,7 @@ public final class MainActivity extends Activity {
         watch(input, value -> {
             query = value;
             clear.setVisibility(value.isEmpty() ? View.GONE : View.VISIBLE);
-            renderCatalog();
+            if(tab==Tab.TRAFFIC) updateTraffic(true); else renderCatalog();
         });
         screen.addView(bar, margins(-1,-2,16,4,16,9));
     }
@@ -455,6 +464,7 @@ public final class MainActivity extends Activity {
             if (combined && !prefs.getBoolean("mesh_enabled",true)) refreshOtherNetwork();
         }),margins(-2,-2,0,0,8,0));
         options.addView(ui.pill("Channels",false,() -> channelList(radio)),lp(-2,-2));
+        options.addView(ui.pill("Discover",false,()->selectTab(Tab.DISCOVERY)),margins(-2,-2,6,0,0,0));
         screen.addView(options,margins(-1,-2,16,4,16,0));
         search("Search conversations");
         rows = pageScroll();
@@ -646,6 +656,7 @@ public final class MainActivity extends Activity {
         composer.setMaxLines(4);
         composer.setMinHeight(dp(48));
         composer.setContentDescription("Message composer");
+        line.addView(ui.iconButton("bot","Bot command library",ui.surface,ui.accent,this::commandLibrary),margins(43,48,0,0,4,0));
         line.addView(composer,new LinearLayout.LayoutParams(0,-2,1));
         sendButton = ui.iconButton("send","Send message",ui.accent,ui.onAccent,this::send);
         line.addView(sendButton,margins(48,48,8,0,0,0));
@@ -906,6 +917,7 @@ public final class MainActivity extends Activity {
         address.setTextIsSelectable(true);
         form.addView(address,margins(-1,-2,0,0,0,8));
         form.addView(ui.label(nodeSummary(contact),13,ui.muted),margins(-1,-2,0,0,0,8));
+        if(nodeType(key).equals("Repeater"))form.addView(ui.pill("Repeater administration",false,()->repeaterDialog(contact)),margins(-2,-2,0,0,0,7));
         AlertDialog[] detailDialog = new AlertDialog[1];
         if (hasNodeLocation(contact)) form.addView(ui.pill("Show on map",false,() -> {
             detailDialog[0].dismiss();
@@ -934,6 +946,7 @@ public final class MainActivity extends Activity {
         title("Bots",null,"",null);
         LinearLayout body=pageScroll();
         section(body,radio+" automatic replies");
+        body.addView(ui.pill("Command library and templates",false,this::commandLibrary),margins(-2,-2,0,4,0,8));
         TextView status=ui.label("Loading rules…",14,ui.muted);
         body.addView(status);
         String endpoint=origin(),network=radio;
@@ -1110,6 +1123,7 @@ public final class MainActivity extends Activity {
         floating(actions,"search","Find map node",this::mapNodeSearch);
         floating(actions,"map","Fit all markers",() -> mapAction("if(typeof fitMesh==='function')fitMesh()"));
         floating(actions,"settings","Map layers",this::mapFilters);
+        floating(actions,"room","Choose basemap",this::basemapChoice);
         floating(actions,"refresh","Reload map",() -> { if (web != null) web.reload(); });
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.BOTTOM);
         placement.setMargins(0,0,dp(12),dp(43));
@@ -1130,9 +1144,9 @@ public final class MainActivity extends Activity {
     }
 
     private void mapFilters() {
-        boolean[] choices = {mapUsa,mapPhilly,showTraffic,followMap,darkMap};
+        boolean[] choices = {mapUsa,mapPhilly,showTraffic,followMap};
         new AlertDialog.Builder(this).setTitle("Map layers")
-                .setMultiChoiceItems(new String[]{"USA","Philly","Observed packet traffic","Follow phone","Dark basemap"},choices,(dialog,index,checked) -> {
+                .setMultiChoiceItems(new String[]{"USA","Philly","Observed packet traffic","Follow phone"},choices,(dialog,index,checked) -> {
                     switch(index) {
                         case 0: mapUsa=checked; break;
                         case 1: mapPhilly=checked; break;
@@ -1147,7 +1161,6 @@ public final class MainActivity extends Activity {
     private void applyMapLayers() {
         mapAction("(function(){var u=document.getElementById('usa'),p=document.getElementById('philly');"
                 + "if(u&&p){u.checked=" + mapUsa + ";p.checked=" + mapPhilly + ";refresh();}"
-                + "if(typeof setMapDark==='function')setMapDark(" + darkMap + ");"
                 + "if(typeof showTraffic==='function')showTraffic(" + showTraffic + ");"
                 + "if(typeof followGPS==='function')followGPS(" + followMap + ");})()");
     }
@@ -1186,6 +1199,7 @@ public final class MainActivity extends Activity {
                             }
                         });
                 applyMapLayers();
+                applyBasemap();
                 if (!mapSearch.isEmpty()) mapAction("if(typeof findNodes==='function')findNodes(" + JSONObject.quote(mapSearch) + ")");
                 if (!mapNode.isEmpty()) {
                     mapAction("if(typeof locateNode==='function')locateNode(" + JSONObject.quote(mapNode) + "," + JSONObject.quote(radio) + ")");
@@ -1273,7 +1287,7 @@ public final class MainActivity extends Activity {
         section(homeContent,"Quick access");
         item(homeContent,"messages","Open chats","Channels and private messages","",() -> selectTab(Tab.MESSAGES));
         item(homeContent,"bot","Bot activity","Automatic replies and history","",() -> selectTab(Tab.BOTS));
-        item(homeContent,"map","Network traffic","Live map and observed packet paths","",() -> selectTab(Tab.MAP));
+        item(homeContent,"map","Network traffic","Live packet monitor","",() -> selectTab(Tab.TRAFFIC));
         item(homeContent,"pin","GPS tracking",prefs.getString("status","Tracking stopped"),"",() -> selectTab(Tab.SETTINGS));
     }
 
@@ -1306,6 +1320,11 @@ public final class MainActivity extends Activity {
         item(body,"tower","Radio configuration","Inspect both USB companions or change one network","",() -> selectTab(Tab.RADIO));
         item(body,"settings","Settings","Appearance, Pi connection, notifications and GPS","",() -> selectTab(Tab.SETTINGS));
         item(body,"sensor","Diagnostics","Pi dashboard and recent collector events","",() -> { dashboard=true; show(true); });
+        item(body,"tower","Packet monitor","Traffic from both networks","",()->selectTab(Tab.TRAFFIC));
+        item(body,"channel","Discovered channels","Authenticated public hashtag traffic","",()->selectTab(Tab.DISCOVERY));
+        item(body,"tower","Radio presets","Published and custom configurations","",()->selectTab(Tab.PRESETS));
+        item(body,"settings","Pi terminal","SSH and authenticated Pi management","",this::openTerminal);
+        item(body,"refresh","Updates","Check official DualMesh releases","",this::checkUpdates);
     }
 
     private Conversations readCatalog(String network) throws Exception {
@@ -1542,6 +1561,625 @@ public final class MainActivity extends Activity {
             if (attempt<18) handler.postDelayed(() -> pollRadioCommand(endpoint,network,command,attempt+1),2000);
             else toast(network+" command status unavailable");
         },null,true);
+    }
+
+    private LinearLayout trafficContent;
+    private String trafficNet="All", trafficSort="latest", trafficKind="", trafficRoute="";
+    private boolean uniquePackets, loadingTraffic;
+    private long trafficUpdated;
+    private int trafficLimit=120;
+    private JSONObject pendingExport;
+    private String importKind="";
+    private static final int EXPORT_JSON=913, IMPORT_JSON=914;
+
+    private void trafficView() {
+        title("Packet monitor","settings","Packet monitor filters",this::trafficFilters);
+        LinearLayout choices=ui.row();
+        for(String network:new String[]{"All","USA","Philly"}){
+            choices.addView(ui.pill(network,network.equals(trafficNet),()->{trafficNet=network;show(false);}),margins(-2,-2,0,0,6,0));
+        }
+        screen.addView(choices,margins(-1,-2,16,0,16,4));
+        search("Search packets");
+        trafficContent=pageScroll();
+        empty(trafficContent,"Waiting for the Pi","Packet collection runs on the Pi.");
+        updateTraffic(true);
+    }
+
+    private void updateTraffic(boolean force){
+        if(tab!=Tab.TRAFFIC||trafficContent==null||loadingTraffic||
+                !force&&android.os.SystemClock.elapsedRealtime()-trafficUpdated<3000)return;
+        loadingTraffic=true;trafficUpdated=android.os.SystemClock.elapsedRealtime();
+        LinearLayout content=trafficContent;
+        String endpoint=origin(), path=trafficPath(trafficLimit);
+        submit(()->HubClient.request(endpoint,path,"GET",null),data->{
+            loadingTraffic=false;
+            if(content!=trafficContent||!isVisible(content)||!path.equals(trafficPath(trafficLimit)))return;
+            content.removeAllViews();
+            JSONArray stats=data.optJSONArray("stats"), packets=data.optJSONArray("packets");
+            if(stats!=null) for(int i=0;i<stats.length();i++){
+                JSONObject group=stats.optJSONObject(i);
+                if(group==null||!trafficNet.equals("All")&&!trafficNet.equals(group.optString("radio")))continue;
+                TextView summary=ui.label(group.optString("radio")+" · "+group.optInt("count")+" retained · "+group.optInt("duplicates")+" duplicates"
+                    +"\nMean RSSI "+prettySignal(group,"avg_rssi"," dBm")+" · SNR "+prettySignal(group,"avg_snr"," dB"),12,ui.muted);
+                content.addView(summary,margins(-1,-2,4,4,0,8));
+            }
+            content.addView(ui.pill("Export observations",false,()->exportTraffic()),margins(-2,-2,0,3,0,8));
+            if(packets==null||packets.length()==0){empty(content,"No observations","Wait for RF traffic or adjust your filters.");return;}
+            for(int i=0;i<packets.length();i++){
+                JSONObject packet=packets.optJSONObject(i);
+                if(packet==null)continue;
+                String scope=packet.optString("radio")+" · "+packet.optString("kind");
+                String detail=prettySignal(packet,"rssi"," dBm")+" · "+prettySignal(packet,"snr"," dB")
+                        +" · "+value(packet,"hops"," hops")+(packet.optInt("duplicate")!=0?" · Duplicate":"");
+                item(content,"tower",scope,detail,shortTime(packet.optLong("at")*1000),()->packetDetails(packet));
+            }
+            if(packets.length()>=trafficLimit&&trafficLimit<500){
+                content.addView(ui.pill("Load older observations",false,()->{trafficLimit=Math.min(500,trafficLimit+120);updateTraffic(true);}));
+            }
+        },()->{
+            loadingTraffic=false;
+            if(content==trafficContent&&isVisible(content)){
+                content.removeAllViews();empty(content,"Monitor unavailable","Check the Pi connection and install its Build 5 update.");
+                content.addView(ui.pill("Retry",false,()->updateTraffic(true)));
+            }
+        },false);
+    }
+
+    private String trafficPath(int limit){
+        return "/api/traffic?radio="+trafficNet+"&sort="+trafficSort+"&kind="+encoded(trafficKind)+"&route="+encoded(trafficRoute)
+                +"&unique="+(uniquePackets?1:0)+"&q="+encoded(query.trim())+"&limit="+limit;
+    }
+
+    private String prettySignal(JSONObject data,String key,String unit){
+        double value=data.optDouble(key);
+        return Double.isFinite(value)?String.format(Locale.US,"%.1f%s",value,unit):"Unavailable";
+    }
+
+    private String encoded(String value){return android.net.Uri.encode(value);}
+
+    private void packetDetails(JSONObject packet){
+        String detail=DateFormat.getDateTimeInstance().format(new Date(packet.optLong("at")*1000))
+                +"\n"+packet.optString("route","Unavailable")+" · "+value(packet,"hops"," hops")
+                +"\nRSSI "+prettySignal(packet,"rssi"," dBm")+" · SNR "+prettySignal(packet,"snr"," dB")
+                +"\nObserved path: "+(packet.optString("path").isEmpty()?"No hop data":packet.optString("path"))
+                +(packet.isNull("decoded")?"":"\n"+packet.optString("channel")+": "+packet.optString("decoded"))
+                +"\n\n"+packet.optString("raw");
+        new AlertDialog.Builder(this).setTitle(packet.optString("radio")+" · "+packet.optString("kind")).setMessage(detail)
+                .setNeutralButton("Copy hex",(dialog,id)->copyText("MeshCore packet",packet.optString("raw")))
+                .setPositiveButton("Done",null).show();
+    }
+
+    private void trafficFilters(){
+        LinearLayout form=dialogFields();
+        EditText type=field("Packet type, e.g. ADVERT",trafficKind,true),
+                route=field("Route, e.g. DIRECT",trafficRoute,true);
+        Switch duplicates=toggle("Hide duplicates",uniquePackets);
+        android.widget.Spinner sorting=new android.widget.Spinner(this);
+        String[] sorts={"latest","strongest","oldest"};
+        sorting.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));
+        sorting.setSelection(java.util.Arrays.asList(sorts).indexOf(trafficSort));
+        form.addView(type);form.addView(route);form.addView(duplicates);form.addView(sorting,lp(-1,48));
+        new AlertDialog.Builder(this).setTitle("Packet filters").setView(form).setNegativeButton("Cancel",null)
+                .setNeutralButton("Retention",(dialog,id)->retentionDialog())
+                .setPositiveButton("Apply",(dialog,id)->{
+                    trafficKind=type.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    trafficRoute=route.getText().toString().trim().toUpperCase(Locale.ROOT);
+                    uniquePackets=duplicates.isChecked();trafficSort=(String)sorting.getSelectedItem();updateTraffic(true);
+                }).show();
+    }
+
+    private void retentionDialog(){
+        LinearLayout form=dialogFields();
+        EditText count=field("Observations per radio (100–50000)","5000",true);
+        count.setInputType(InputType.TYPE_CLASS_NUMBER);
+        form.addView(count);
+        new AlertDialog.Builder(this).setTitle("Packet retention")
+                .setMessage("Lowering the limit purges older observations from the packet monitor.")
+                .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,id)->{
+                    try{authorizedPost("/api/traffic/retention",new JSONObject().put("limit",Integer.parseInt(count.getText().toString())),
+                            result->updateTraffic(true));}
+                    catch(Exception e){toast("Enter a retention limit from 100 to 50000.");}
+                }).show();
+    }
+
+    private void exportTraffic(){
+        String endpoint=origin(), path=trafficPath(5000);
+        submit(()->HubClient.request(endpoint,path,"GET",null),result->exportJson("dualmesh-packets.json",result),null,true);
+    }
+
+    private void discovery(){
+        title("Discovered channels","plus","Add hashtag candidate",this::addCandidate);
+        LinearLayout body=pageScroll();
+        TextView hint=ui.label("Listening on "+radio,13,ui.muted);body.addView(hint);
+        String endpoint=origin(),network=radio;
+        submit(()->HubClient.request(endpoint,"/api/discovery/"+network,"GET",null),data->{
+            if(!isVisible(body)||tab!=Tab.DISCOVERY||!radio.equals(network))return;
+            JSONArray channels=data.optJSONArray("channels"), candidates=data.optJSONArray("candidates");
+            EditText search=field("Search heard channels","",true);
+            body.addView(search,margins(-1,-2,0,7,0,8));
+            LinearLayout list=ui.column();body.addView(list);
+            Consumer<String> draw=text->{
+                list.removeAllViews();
+                if(channels!=null)for(int i=0;i<channels.length();i++){
+                    JSONObject channel=channels.optJSONObject(i);
+                    if(channel==null||!Conversations.matches(text.toLowerCase(Locale.ROOT),channel.optString("name")))continue;
+                    String name=channel.optString("name");
+                    item(list,"channel",(channel.optInt("pinned")!=0?"★ ":"")+name,channel.optInt("messages")+" messages · "+
+                            (channel.optInt("muted")!=0?"Muted":"Notifications on"),"",()->discoveryDetails(channel));
+                }
+                if(list.getChildCount()==0)empty(list,"No matching channels","The Pi activates a candidate after authenticating a valid message.");
+            };
+            draw.accept("");watch(search,draw);
+            if(candidates!=null){
+                body.addView(ui.label("Listening candidates",13,ui.muted),margins(-1,-2,0,10,0,6));
+                StringBuilder names=new StringBuilder();
+                for(int i=0;i<candidates.length();i++)names.append(i==0?"":" · ").append(candidates.optString(i));
+                body.addView(ui.label(names,13,ui.muted));
+            }
+        },()->{if(isVisible(body))empty(body,"Discovery unavailable","Install the Pi Build 5 update and connect.");},false);
+    }
+
+    private void addCandidate(){
+        LinearLayout form=dialogFields();
+        EditText name=field("#channel","",true);form.addView(name);
+        new AlertDialog.Builder(this).setTitle("Add hashtag candidate").setView(form).setNegativeButton("Cancel",null)
+                .setPositiveButton("Add and reprocess",(dialog,id)->{
+                    try{authorizedPost("/api/discovery/"+radio,new JSONObject().put("name",name.getText().toString().trim()),
+                            result->{toast(result.optInt("observations")+" matched observations");show(false);});}
+                    catch(org.json.JSONException e){toast("Invalid candidate");}
+                }).show();
+    }
+
+    private void discoveryDetails(JSONObject channel){
+        String name=channel.optString("name"),network=radio,endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/discovery/"+network+"/messages?channel="+encoded(name),"GET",null),data->{
+            LinearLayout form=dialogFields();
+            Switch pin=toggle("Pin channel",channel.optInt("pinned")!=0);
+            Switch mute=toggle("Mute notifications",channel.optInt("muted")!=0);
+            form.addView(pin);form.addView(mute);
+            JSONArray history=data.optJSONArray("messages");
+            StringBuilder text=new StringBuilder();
+            if(history!=null) for(int i=0;i<Math.min(60,history.length());i++){
+                JSONObject message=history.optJSONObject(i);
+                if(message!=null)text.append(shortTime(message.optLong("at")*1000)).append(" · ").append(message.optString("body")).append("\n\n");
+            }
+            ScrollView scroll=new ScrollView(this);
+            TextView transcript=ui.label(text.length()==0?"No retained messages":text,14,ui.text);
+            scroll.addView(transcript);form.addView(scroll,lp(-1,250));
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(network+" · "+name).setView(form)
+                    .setNegativeButton("Done",null).setPositiveButton("Save preferences",(view,id)->{
+                        try{authorizedPost("/api/discovery/"+network,new JSONObject().put("action","preferences").put("name",name)
+                                .put("pinned",pin.isChecked()).put("muted",mute.isChecked()),result->show(false));}
+                        catch(org.json.JSONException ignored){}
+                    });
+            if(name.startsWith("#"))dialog.setNeutralButton("Configure a radio slot",(view,id)->
+                    new AlertDialog.Builder(this).setTitle("Choose slot to replace")
+                            .setItems(new String[]{"0","1","2","3","4","5","6","7"},(selection,slot)->channelEditor(network,slot,name)).show());
+            dialog.show();
+        },null,true);
+    }
+
+    private void openPresets(){
+        title("Radio presets","plus","Create preset",()->presetEditor(new JSONObject(),false));
+        LinearLayout body=pageScroll();
+        String endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
+            if(!isVisible(body)||tab!=Tab.PRESETS)return;
+            LinearLayout actions=ui.row();
+            actions.addView(ui.pill("Import",false,()->importJson("presets")));
+            actions.addView(ui.pill("Export",false,()->exportJson("dualmesh-presets.json",data)),margins(-2,-2,6,0,0,0));
+            actions.addView(ui.pill("Save "+radio,false,this::saveCurrentPreset),margins(-2,-2,6,0,0,0));
+            body.addView(actions,margins(-1,-2,0,0,0,8));
+            EditText search=field("Search presets","",true);body.addView(search,margins(-1,-2,0,0,0,8));
+            LinearLayout list=ui.column();body.addView(list);
+            Consumer<String> render=text->{
+                list.removeAllViews();
+                JSONArray presets=data.optJSONArray("presets");
+                ArrayList<JSONObject> values=new ArrayList<>();
+                if(presets!=null) for(int i=0;i<presets.length();i++){JSONObject it=presets.optJSONObject(i);if(it!=null)values.add(it);}
+                values.sort((a,b)->Boolean.compare(b.optBoolean("favorite"),a.optBoolean("favorite")));
+                for(JSONObject preset:values){
+                    String title=preset.optString("name");
+                    if(!Conversations.matches(text.toLowerCase(Locale.ROOT),title,presetLine(preset)))continue;
+                    item(list,"tower",(preset.optBoolean("favorite")?"★ ":"")+title,presetLine(preset),"",()->presetDetails(preset));
+                }
+                if(list.getChildCount()==0)empty(list,"No matching presets","Try another name or frequency.");
+            };
+            render.accept("");watch(search,render);
+        },()->{if(isVisible(body))empty(body,"Presets unavailable","Connect to the Pi Build 5 service.");},false);
+    }
+
+    private String presetLine(JSONObject p){return p.optString("freq")+" MHz · "+p.optString("bw")+" kHz · SF"+p.optString("sf")+" · 4/"+p.optString("cr");}
+    private void presetDetails(JSONObject preset){
+        String[] actions=preset.optBoolean("custom")?new String[]{"Preview and apply","Favorite / unfavorite","Duplicate","Edit","Delete"}:
+                new String[]{"Preview and apply","Favorite / unfavorite","Duplicate"};
+        LinearLayout body=dialogFields();
+        body.addView(ui.label(presetLine(preset),14,ui.text));
+        if(preset.has("source")){
+            TextView source=ui.label(preset.optString("source")+"\nRetrieved "+preset.optString("retrieved"),12,ui.muted);
+            source.setTextIsSelectable(true);body.addView(source,margins(-1,-2,0,4,0,0));
+        }
+        if(preset.has("path_hash_size"))body.addView(ui.label("Published path hash size: "+preset.optInt("path_hash_size")+" bytes · configure separately.",12,ui.muted));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(preset.optString("name")).setView(body).setNegativeButton("Done",null).create();
+        for(int i=0;i<actions.length;i++){
+            int action=i;body.addView(ui.pill(actions[i],false,()->{
+                dialog.dismiss();
+                try{
+                    if(action==0)applyPreset(preset);
+                    else if(action==1)authorizedPost("/api/presets",new JSONObject().put("action","favorite").put("id",preset.optString("id"))
+                            .put("enabled",!preset.optBoolean("favorite")),result->show(false));
+                    else if(action==2||action==3)presetEditor(preset,action==3);
+                    else new AlertDialog.Builder(this).setTitle("Delete custom preset?").setNegativeButton("Cancel",null)
+                        .setPositiveButton("Delete",(view,id)->{
+                            try{authorizedPost("/api/presets",new JSONObject().put("action","delete").put("id",preset.optString("id")),result->show(false));}
+                            catch(org.json.JSONException ignored){}
+                        }).show();
+                }catch(org.json.JSONException error){toast("Invalid preset");}
+            }),margins(-2,-2,0,4,0,0));
+        }
+        dialog.show();
+    }
+    private void applyPreset(JSONObject preset){
+        if(!preset.optBoolean("applicable")){toast("This published preset is outside this deployment’s supported US radio settings.");return;}
+        new AlertDialog.Builder(this).setTitle("Apply preset to")
+                .setItems(HubClient.NETWORKS,(dialog,index)->{
+                    String network=HubClient.NETWORKS[index],endpoint=origin();
+                    submit(()->HubClient.request(endpoint,"/api/monitor","GET",null),data->{
+                        JSONObject info=object(object(object(data,"radios"),network),"info");
+                        try{
+                            JSONObject command=new JSONObject().put("action","radio").put("freq",preset.getDouble("freq"))
+                                    .put("bw",preset.getDouble("bw")).put("sf",preset.getInt("sf")).put("cr",preset.getInt("cr"));
+                            String before=info.optString("radio_freq","—")+" MHz · "+info.optString("radio_bw","—")+" kHz · SF"+info.optString("radio_sf","—")+" · 4/"+info.optString("radio_cr","—");
+                            confirmCommand(network,"Current: "+before+"\nTarget: "+presetLine(preset)+"\nOther nodes must have matching settings.",command);
+                        }catch(org.json.JSONException error){toast("Invalid preset");}
+                    },null,true);
+                }).show();
+    }
+    private void saveCurrentPreset(){
+        String endpoint=origin(),network=radio;
+        submit(()->HubClient.request(endpoint,"/api/monitor","GET",null),data->{
+            JSONObject info=object(object(object(data,"radios"),network),"info");
+            try{presetEditor(new JSONObject().put("name",network+" current").put("freq",info.opt("radio_freq"))
+                    .put("bw",info.opt("radio_bw")).put("sf",info.opt("radio_sf")).put("cr",info.opt("radio_cr")),false);}
+            catch(org.json.JSONException error){toast("Radio settings unavailable");}
+        },null,true);
+    }
+    private void presetEditor(JSONObject preset,boolean update){
+        LinearLayout form=dialogFields();
+        EditText name=field("Name",preset.optString("name"),true),freq=field("Frequency MHz",preset.optString("freq"),true),
+                bandwidth=field("Bandwidth kHz",preset.optString("bw"),true),sf=field("Spreading factor",preset.optString("sf"),true),
+                cr=field("Coding rate",preset.optString("cr"),true);
+        for(EditText value:new EditText[]{name,freq,bandwidth,sf,cr})form.addView(value);
+        new AlertDialog.Builder(this).setTitle(update?"Edit preset":"Save custom preset").setView(form).setNegativeButton("Cancel",null)
+                .setPositiveButton("Save",(dialog,id)->{
+                    try{JSONObject value=new JSONObject().put("name",name.getText().toString()).put("freq",Double.parseDouble(freq.getText().toString()))
+                        .put("bw",Double.parseDouble(bandwidth.getText().toString())).put("sf",Integer.parseInt(sf.getText().toString()))
+                        .put("cr",Integer.parseInt(cr.getText().toString()));
+                        authorizedPost("/api/presets",new JSONObject().put("action","save").put("id",update?preset.optString("id"):"")
+                                .put("preset",value),result->show(false));
+                    }catch(Exception error){toast("Enter a name and valid LoRa settings.");}
+                }).show();
+    }
+
+    private void authorizedPost(String path,JSONObject payload,Consumer<JSONObject> done){
+        String endpoint=origin();
+        LinearLayout form=dialogFields();
+        EditText token=field("Pi radio admin token","",true);
+        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(token);
+        new AlertDialog.Builder(this).setTitle("Authorize Pi changes").setView(form).setNegativeButton("Cancel",null)
+                .setPositiveButton("Continue",(dialog,id)->{
+                    String access=token.getText().toString().trim();
+                    if(access.length()<32){toast("Enter the authorized Pi token.");return;}
+                    submit(()->HubClient.request(endpoint,path,"POST",payload,access),done,null,true);
+                }).show();
+    }
+
+    private void copyText(String label,String text){
+        getSystemService(android.content.ClipboardManager.class).setPrimaryClip(android.content.ClipData.newPlainText(label,text));
+    }
+
+    private void exportJson(String name,JSONObject document){
+        pendingExport=document;
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/json").putExtra(Intent.EXTRA_TITLE,name),EXPORT_JSON);
+    }
+    private void importJson(String kind){
+        importKind=kind;
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json"),IMPORT_JSON);
+    }
+    @Override public void onActivityResult(int code,int result,Intent intent){
+        super.onActivityResult(code,result,intent);
+        if(result!=RESULT_OK||intent==null||intent.getData()==null)return;
+        android.net.Uri uri=intent.getData();
+        if(code==EXPORT_JSON&&pendingExport!=null){
+            JSONObject data=pendingExport;pendingExport=null;
+            submit(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){out.write(data.toString(2).getBytes(StandardCharsets.UTF_8));}
+                return new JSONObject();
+            },dataOut->toast("Export saved"),null,true);
+        }else if(code==915){
+            submit(()->{
+                try(java.io.OutputStream out=getContentResolver().openOutputStream(uri)){
+                    java.nio.file.Files.copy(new java.io.File(getCacheDir(),OfficialUpdates.PI).toPath(),out);
+                }
+                return new JSONObject();
+            },data->toast("Verified Pi bundle saved"),null,true);
+        }else if(code==IMPORT_JSON){
+            String type=importKind;
+            submit(()->{
+                try(java.io.InputStream input=getContentResolver().openInputStream(uri);java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream()){
+                    byte[] buffer=new byte[8192];
+                    for(int n;(n=input.read(buffer))>=0;){if(bytes.size()+n>1_000_000)throw new java.io.IOException("Import too large");bytes.write(buffer,0,n);}
+                    return new JSONObject(bytes.toString("UTF-8"));
+                }
+            },data->{
+                if(type.equals("presets")){
+                    try{authorizedPost("/api/presets",new JSONObject().put("action","import").put("presets",data.getJSONArray("presets")),
+                            resultBody->show(false));}
+                    catch(org.json.JSONException error){toast("This file does not contain a presets array.");}
+                }else{
+                    JSONArray custom=data.optJSONArray("custom");
+                    if(custom==null||custom.length()>100){toast("Invalid command profile.");return;}
+                    prefs.edit().putString("custom_commands",custom.toString()).putString("command_prefix",data.optString("prefix","!")).apply();
+                    toast("Command profile imported");
+                }
+            },null,true);
+        }
+    }
+
+    private void openTerminal(){
+        startActivity(new Intent(this,TerminalActivity.class).putExtra("origin",origin()));
+    }
+
+    private void checkUpdates(){
+        String installed;
+        try{installed=String.valueOf(packageVersion(getPackageManager().getPackageInfo(getPackageName(),0)));}
+        catch(Exception error){installed="5";}
+        final String current=installed;
+        TextView progress=ui.label("Checking the official GitHub release list…",14,ui.text);
+        LinearLayout form=dialogFields();form.addView(progress);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("DualMesh updates").setView(form).setNegativeButton("Close",null).create();
+        dialog.show();
+        submit(OfficialUpdates::latest,release->{
+            if(!dialog.isShowing())return;
+            String tag=release.optString("tag_name");
+            int available=OfficialUpdates.build(tag);
+            progress.setText("Installed Android build "+current+"\nAvailable official build "+available);
+            form.addView(ui.pill("Download verified APK",true,()->confirmDownload(release,OfficialUpdates.APK)),margins(-2,-2,0,6,0,0));
+            form.addView(ui.pill("Download verified Pi bundle",false,()->confirmDownload(release,OfficialUpdates.PI)),margins(-2,-2,0,6,0,0));
+            form.addView(ui.pill("Apply or roll back on Pi",false,()->{dialog.dismiss();openTerminal();}),margins(-2,-2,0,6,0,0));
+        },()->progress.setText("GitHub release check failed. Verify internet access and retry."),false);
+    }
+
+    private void confirmDownload(JSONObject release,String asset){
+        String proposal=release.optString("tag_name");
+        new AlertDialog.Builder(this).setTitle("Download "+asset+"?")
+                .setMessage("Verify the official "+proposal+" checksum before opening this file.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Download",(dialog,id)->downloadUpdate(release,asset)).show();
+    }
+    private void downloadUpdate(JSONObject release,String asset){
+        boolean apk=asset.equals(OfficialUpdates.APK);
+        TextView meter=ui.label("Downloading and checking SHA-256…",14,ui.text);
+        LinearLayout content=dialogFields();content.addView(meter);
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle(asset).setView(content).setNegativeButton("Close",null).create();
+        progress.show();
+        java.io.File target=new java.io.File(getCacheDir(),asset);
+        submit(()->{
+            OfficialUpdates.download(release,asset,target,count->handler.post(()->{
+                if(progress.isShowing())meter.setText("Downloaded "+count/1024+" KiB");
+            }));
+            if(apk){
+                int flags=Build.VERSION.SDK_INT>=28?PackageManager.GET_SIGNING_CERTIFICATES:PackageManager.GET_SIGNATURES;
+                android.content.pm.PackageInfo pending=getPackageManager().getPackageArchiveInfo(target.getAbsolutePath(),flags);
+                if(pending==null||!getPackageName().equals(pending.packageName))throw new java.io.IOException("APK package identity mismatch");
+                if(packageVersion(pending)!=OfficialUpdates.build(release.optString("tag_name")))throw new java.io.IOException("APK build number mismatch");
+                android.content.pm.PackageInfo installed=getPackageManager().getPackageInfo(getPackageName(),flags);
+                android.content.pm.Signature[] current=Build.VERSION.SDK_INT>=28?installed.signingInfo.getApkContentsSigners():installed.signatures;
+                android.content.pm.Signature[] incoming=Build.VERSION.SDK_INT>=28?pending.signingInfo.getApkContentsSigners():pending.signatures;
+                return new JSONObject().put("same_signer",java.util.Arrays.equals(current,incoming));
+            }
+            return new JSONObject();
+        },verified->{
+            if(progress.isShowing())progress.dismiss();
+            if(apk){
+                if(!verified.optBoolean("same_signer")){
+                    new AlertDialog.Builder(this).setTitle("APK verified · signer differs")
+                            .setMessage("Android cannot update in place. Save your settings and open the release page for clean-install instructions.")
+                            .setNegativeButton("Done",null).setPositiveButton("Open release",(dialog,id)->startActivity(new Intent(Intent.ACTION_VIEW,
+                                    android.net.Uri.parse(OfficialUpdates.RELEASES+"/tag/"+release.optString("tag_name"))))).show();
+                }else{
+                    new AlertDialog.Builder(this).setTitle("Verified APK").setMessage("Open the Android package installer?")
+                            .setNegativeButton("Cancel",null).setPositiveButton("Open installer",(dialog,id)->installUpdate()).show();
+                }
+            }else{
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/gzip")
+                        .putExtra(Intent.EXTRA_TITLE,OfficialUpdates.PI).addCategory(Intent.CATEGORY_OPENABLE),915);
+            }
+        },()->{if(progress.isShowing())progress.dismiss();},true);
+    }
+    private long packageVersion(android.content.pm.PackageInfo info){
+        return Build.VERSION.SDK_INT>=28?info.getLongVersionCode():info.versionCode;
+    }
+    private void installUpdate(){
+        if(!getPackageManager().canRequestPackageInstalls()){
+            new AlertDialog.Builder(this).setTitle("Allow Android installation").setMessage(
+                    "Allow this app to open the package installer, then check Updates again.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Android settings",(dialog,id)->startActivity(new Intent(
+                            android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,android.net.Uri.parse("package:"+getPackageName())))).show();
+            return;
+        }
+        android.net.Uri uri=android.net.Uri.parse("content://"+getPackageName()+".updates/"+OfficialUpdates.APK);
+        startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+    }
+
+    private void repeaterDialog(JSONObject contact){
+        String key=contact.optString("key"), network=radio, endpoint=origin();
+        LinearLayout form=dialogFields();
+        EditText admin=field("Pi radio admin token","",true), credential=field("Repeater guest or administrator password","",true),
+            command=field("Supported command, e.g. status","status",true);
+        for(EditText secret:new EditText[]{admin,credential})secret.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        form.addView(ui.label("Use status, telemetry, a documented get/set command, or reboot.",13,ui.muted));
+        form.addView(admin);form.addView(credential);form.addView(command);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
+                .setView(form).setNegativeButton("Close",null).setNeutralButton("Command reference",(view,id)->startActivity(new Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://github.com/meshcore-dev/MeshCore/blob/main/docs/cli_commands.md"))))
+                .setPositiveButton("Run",null).create();
+        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+            String token=admin.getText().toString().trim(),password=credential.getText().toString(),text=command.getText().toString().trim();
+            if(token.length()<32||password.isEmpty()||text.isEmpty()){toast("Credentials and command are required.");return;}
+            boolean disruptive=text.startsWith("set ")||text.equals("reboot");
+            Runnable run=()->{
+                android.widget.Button button=dialog.getButton(AlertDialog.BUTTON_POSITIVE);button.setEnabled(false);
+                submit(()->HubClient.request(endpoint,"/api/repeater/"+network,"POST",new JSONObject().put("key",key)
+                        .put("password",password).put("command",text).put("confirm",disruptive),token),
+                        response->pollRepeater(endpoint,network,response.optLong("id"),token,0,button),
+                        ()->button.setEnabled(true),true);
+            };
+            if(disruptive)new AlertDialog.Builder(this).setTitle("Confirm remote change")
+                    .setMessage(network+" · "+text+"\nThis may disconnect the repeater. The command will not be retried automatically.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Send once",(confirm,id)->run.run()).show();
+            else run.run();
+        }));
+        dialog.show();
+    }
+    private void pollRepeater(String endpoint,String network,long id,String token,int count,View runButton){
+        if(isDestroyed())return;
+        submit(()->HubClient.request(endpoint,"/api/repeater/"+network+"/"+id,"GET",null,token),data->{
+            String state=data.optString("state");
+            if((state.equals("queued")||state.equals("running"))&&count<30){
+                handler.postDelayed(()->pollRepeater(endpoint,network,id,token,count+1,runButton),1700);
+                return;
+            }
+            runButton.setEnabled(true);
+            String response=data.isNull("result")?"No authenticated response recorded.":data.optString("result");
+            new AlertDialog.Builder(this).setTitle(network+" · "+state).setMessage(response).setPositiveButton("Done",null).show();
+        },()->runButton.setEnabled(true),true);
+    }
+
+    private JSONArray localCommands(){
+        try{return new JSONArray(prefs.getString("custom_commands","[]"));}
+        catch(org.json.JSONException invalid){return new JSONArray();}
+    }
+    private void commandLibrary(){
+        EditText target=composer;
+        String endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/bot-library","GET",null),data->{
+            if(target!=null&&target!=composer)return;
+            LinearLayout fields=dialogFields();
+            EditText search=field("Search commands","",true);
+            fields.addView(search);
+            ScrollView scroll=new ScrollView(this);LinearLayout list=ui.column();scroll.addView(list);
+            fields.addView(scroll,lp(-1,290));
+            AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Bot command library").setView(fields).setNegativeButton("Done",null)
+                    .setNeutralButton("Profiles",(view,id)->commandProfiles()).setPositiveButton("Templates",(view,id)->botTemplates(data)).create();
+            Consumer<String> draw=query->{
+                list.removeAllViews();
+                JSONArray defaults=data.optJSONArray("commands"),local=localCommands();
+                ArrayList<JSONObject> all=new ArrayList<>();
+                for(JSONArray source:new JSONArray[]{defaults,local}) if(source!=null)for(int i=0;i<source.length();i++){
+                    JSONObject value=source.optJSONObject(i);if(value!=null)all.add(value);
+                }
+                all.sort((a,b)->Boolean.compare(prefs.getBoolean("command-star:"+b.optString("command"),false),prefs.getBoolean("command-star:"+a.optString("command"),false)));
+                for(JSONObject command:all){
+                    String name=command.optString("command"),description=command.optString("description"),params=command.optString("parameters");
+                    if(!Conversations.matches(query.toLowerCase(Locale.ROOT),name,description,params))continue;
+                    String prefix=prefs.getString("command_prefix","!");
+                    LinearLayout line=item(list,"bot",prefix+name+(params.isEmpty()?"":" "+params),description,"",()->{
+                        if(target==null){copyText("Bot command",prefix+name+(params.isEmpty()?"":" "));toast("Command copied");}
+                        else{target.setText(prefix+name+(params.isEmpty()?"":" "));target.setSelection(target.length());target.requestFocus();}
+                        dialog.dismiss();
+                    });
+                    line.addView(ui.pill(prefs.getBoolean("command-star:"+name,false)?"★":"☆",false,()->{
+                        prefs.edit().putBoolean("command-star:"+name,!prefs.getBoolean("command-star:"+name,false)).apply();
+                        search.setText(search.getText());
+                    }),lp(44,44));
+                }
+                if(list.getChildCount()==0)empty(list,"No matching commands","Try another search.");
+            };
+            draw.accept("");watch(search,draw);dialog.show();
+        },null,true);
+    }
+    private void commandProfiles(){
+        LinearLayout form=dialogFields();
+        EditText prefix=field("Command prefix",prefs.getString("command_prefix","!"),true);
+        EditText command=field("New custom command","",true),description=field("Description","",true);
+        form.addView(prefix);form.addView(command);form.addView(description);
+        new AlertDialog.Builder(this).setTitle("Command profile").setView(form).setNegativeButton("Cancel",null)
+                .setNeutralButton("Transfer",(dialog,id)->new AlertDialog.Builder(this).setTitle("Transfer command profile")
+                    .setItems(new String[]{"Import JSON","Export JSON"},(transfer,index)->{
+                        if(index==0)importJson("commands");
+                        else try{exportJson("dualmesh-commands.json",new JSONObject().put("prefix",prefs.getString("command_prefix","!"))
+                                .put("custom",localCommands()));}catch(org.json.JSONException ignored){}
+                    }).show()).setPositiveButton("Save",(dialog,id)->{
+                    String value=prefix.getText().toString().trim();
+                    if(value.length()>8){toast("Use a command prefix of up to 8 characters.");return;}
+                    String name=command.getText().toString().trim();
+                    JSONArray list=localCommands();
+                    if(!name.isEmpty()){
+                        if(!name.matches("[a-zA-Z0-9_-]{1,40}")||list.length()>=100){toast("Invalid custom command or profile limit reached.");return;}
+                        try{list.put(new JSONObject().put("command",name).put("description",description.getText().toString()));}
+                        catch(org.json.JSONException ignored){}
+                    }
+                    prefs.edit().putString("command_prefix",value).putString("custom_commands",list.toString()).apply();
+                }).show();
+    }
+    private void botTemplates(JSONObject library){
+        JSONArray templates=library.optJSONArray("templates");
+        ArrayList<JSONObject> records=new ArrayList<>();ArrayList<String> labels=new ArrayList<>();
+        if(templates!=null)for(int i=0;i<templates.length();i++){
+            JSONObject item=templates.optJSONObject(i);
+            if(item!=null){records.add(item);labels.add(item.optString("id")+(item.optBoolean("available")?"":" · Needs source"));}
+        }
+        new AlertDialog.Builder(this).setTitle("Pi bot templates · "+radio).setItems(labels.toArray(new String[0]),(dialog,index)->{
+            JSONObject item=records.get(index);
+            if(!item.optBoolean("available")){toast("Configure the documented weather source on the Pi.");return;}
+            String id=item.optString("id");
+            LinearLayout form=dialogFields();
+            EditText trigger=field("Trigger","!"+id,true),reply=field("Custom reply","",true);
+            form.addView(trigger);if(id.equals("custom"))form.addView(reply);
+            new AlertDialog.Builder(this).setTitle("Add disabled template").setView(form).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Add",(settings,which)->{
+                        try{authorizedPost("/api/bot-library/"+radio,new JSONObject().put("id",id).put("trigger",trigger.getText().toString())
+                                .put("reply",reply.getText().toString()),result->{toast("Added disabled. Enable it in Bots when ready.");if(tab==Tab.BOTS)show(false);});}
+                        catch(org.json.JSONException ignored){}
+                    }).show();
+        }).setNegativeButton("Done",null).show();
+    }
+
+    private String basemap="Street", tileUrl="", tileAttribution="", cartoKey="";
+    private void basemapChoice(){
+        String[] options={"Street","Light","Dark","Terrain","Offline","Custom","CARTO"};
+        new AlertDialog.Builder(this).setTitle("Basemap").setItems(options,(dialog,choice)->{
+            String selected=options[choice];
+            if(choice<4){setBasemap(selected);return;}
+            LinearLayout fields=dialogFields();
+            EditText url=field("HTTPS tile template with {z}/{x}/{y}",tileUrl,true),
+                    attribution=field("Provider attribution",tileAttribution,true), key=field("Optional CARTO API key","",true);
+            if(choice==5)fields.addView(url);
+            if(choice==4||choice==5)fields.addView(attribution);
+            if(choice==6){key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);fields.addView(key);}
+            new AlertDialog.Builder(this).setTitle(selected+" tiles").setView(fields).setNegativeButton("Cancel",null)
+                    .setPositiveButton("Use",(view,id)->{
+                        if(choice==6){cartoKey=key.getText().toString().trim();if(cartoKey.isEmpty()){toast("A CARTO key is required for this provider.");return;}}
+                        if(choice==5){tileUrl=url.getText().toString().trim();tileAttribution=attribution.getText().toString().trim();
+                            if(!tileUrl.startsWith("https://")||!tileUrl.contains("{z}")||!tileUrl.contains("{x}")||!tileUrl.contains("{y}")||tileAttribution.isEmpty()){
+                                toast("A valid HTTPS tile template and attribution are required.");return;
+                            }}
+                        if(choice==4)tileAttribution=attribution.getText().toString().trim();
+                        setBasemap(selected);
+                    }).show();
+        }).setNegativeButton("Cancel",null).show();
+    }
+    private void setBasemap(String name){
+        basemap=name;
+        if(!name.equals("CARTO")&&!name.equals("Custom"))prefs.edit().putString("basemap",name).apply();
+        applyBasemap();
+    }
+    private void applyBasemap(){
+        mapAction("if(typeof selectBasemap==='function')selectBasemap("+JSONObject.quote(basemap)+","
+                +JSONObject.quote(tileUrl)+","+JSONObject.quote(tileAttribution)+","+JSONObject.quote(cartoKey)+")");
     }
 
     private void startMesh() {

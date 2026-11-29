@@ -1,0 +1,208 @@
+"""Retained MeshCore RX observations and public channel discovery."""
+import asyncio
+import hashlib
+import json
+import math
+import re
+import time
+
+from flask import jsonify, request
+from meshcore.meshcore_parser import MeshcorePacketParser
+
+from monitoring import admin_token, authorize
+
+CANDIDATES = "Public #test #wardriving #weather #testing #bot #healthcheck #rdumesh #chattanooga #nhmesh #li #bot-test #tenntalk #ct #farc #bots #longfast #bsmesh".split()
+PUBLIC_KEY = bytes.fromhex("8b3387e9c5cdea6ac9e5edbaa115cd72")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS rx_packets(id INTEGER PRIMARY KEY,radio TEXT,at INTEGER,kind TEXT,raw TEXT,signature TEXT,
+   duplicate INTEGER,rssi REAL,snr REAL,path TEXT,hops INTEGER,route TEXT,channel TEXT,decoded TEXT);
+CREATE INDEX IF NOT EXISTS rx_radio_id ON rx_packets(radio,id);
+CREATE INDEX IF NOT EXISTS rx_radio_signature ON rx_packets(radio,signature,at);
+CREATE TABLE IF NOT EXISTS rx_settings(name TEXT PRIMARY KEY,value INTEGER);
+CREATE TABLE IF NOT EXISTS rx_candidates(name TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS heard_channels(radio TEXT, name TEXT, first_seen INTEGER,last_seen INTEGER,messages INTEGER,
+   muted INTEGER DEFAULT 1,pinned INTEGER DEFAULT 0, PRIMARY KEY(radio,name));
+CREATE TABLE IF NOT EXISTS heard_messages(radio TEXT,channel TEXT,signature TEXT,at INTEGER,body TEXT,
+   PRIMARY KEY(radio,channel,signature));
+CREATE INDEX IF NOT EXISTS heard_recent ON heard_messages(radio,channel,at);
+"""
+DEFAULT_LIMIT = 5000
+
+
+def candidates(db):
+    return CANDIDATES + [row[0] for row in db.execute("SELECT name FROM rx_candidates ORDER BY name")]
+
+
+def public_key(name):
+    return PUBLIC_KEY if name=="Public" else hashlib.sha256(name.encode("utf-8")).digest()[:16]
+
+
+async def parser(names):
+    decoder = MeshcorePacketParser()
+    decoder.decrypt_channels = True
+    for index,name in enumerate(names):
+        key=public_key(name)
+        await decoder.newChannel(dict(channel_idx=index,channel_name=name,channel_secret=key,
+                                      channel_hash=hashlib.sha256(key).hexdigest()[:2]))
+    return decoder
+
+
+async def decode(raw,decoder):
+    try:
+        values=await decoder.parsePacketPayload(bytes.fromhex(raw),{})
+        # Only ordinary, authenticated group text activates a candidate.
+        if values.get("txt_type") != 0 or not values.get("message"):
+            values.pop("message",None)
+        return values
+    except (ValueError,IndexError,TypeError):
+        return {}
+
+
+def number(value):
+    return value if type(value) in (int,float) and math.isfinite(value) else None
+
+
+def store_channel(db, radio, decoded, at):
+    name,body=decoded.get("chan_name"),decoded.get("message")
+    if not name or not body or not decoded.get("crypted"):
+        return
+    identity=hashlib.sha256(json.dumps([decoded.get("sender_timestamp"),body],ensure_ascii=False).encode()).hexdigest()
+    inserted=db.execute("INSERT OR IGNORE INTO heard_messages VALUES(?,?,?,?,?)",(radio,name,identity,at,body)).rowcount
+    if inserted:
+        db.execute("""INSERT INTO heard_channels(radio,name,first_seen,last_seen,messages) VALUES(?,?,?,?,1)
+           ON CONFLICT(radio,name) DO UPDATE SET first_seen=MIN(first_seen,excluded.first_seen),
+           last_seen=MAX(last_seen,excluded.last_seen),messages=messages+1""",(radio,name,at,at))
+        db.execute("""DELETE FROM heard_messages WHERE radio=? AND channel=? AND signature IN
+            (SELECT signature FROM heard_messages WHERE radio=? AND channel=? ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET 2000)""",
+            (radio,name,radio,name))
+
+
+def retention(db):
+    row=db.execute("SELECT value FROM rx_settings WHERE name='limit'").fetchone()
+    return row[0] if row else DEFAULT_LIMIT
+
+
+def retain(db,radio):
+    limit=retention(db)
+    db.execute("""DELETE FROM rx_packets WHERE radio=? AND id <
+                  COALESCE((SELECT id FROM rx_packets WHERE radio=? ORDER BY id DESC LIMIT 1 OFFSET ?),0)""",
+               (radio,radio,limit-1))
+
+
+def record(db,radio,payload,decoded):
+    raw=payload.get("payload","")
+    if not isinstance(raw,str) or not re.fullmatch("(?:[a-fA-F0-9]{2}){2,255}",raw):
+        return
+    signature=hashlib.sha256(bytes([decoded.get("payload_type",0)&255])+decoded.get("pkt_payload",bytes.fromhex(raw))).hexdigest()
+    at=int(number(payload.get("recv_time")) or time.time())
+    duplicate=db.execute("SELECT 1 FROM rx_packets WHERE radio=? AND signature=? AND at BETWEEN ? AND ? LIMIT 1",
+                         (radio,signature,at-30,at)).fetchone() is not None
+    db.execute("""INSERT INTO rx_packets(radio,at,kind,raw,signature,duplicate,rssi,snr,path,hops,route,channel,decoded)
+                  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (radio,at,decoded.get("payload_typename","Unknown"),raw,signature,duplicate,number(payload.get("rssi")),
+         number(payload.get("snr")),decoded.get("path"),decoded.get("path_len"),decoded.get("route_typename"),
+         decoded.get("chan_name") if decoded.get("message") else None,decoded.get("message")))
+    store_channel(db,radio,decoded,at)
+    retain(db,radio)
+
+
+async def reprocess(rows,name):
+    decoder=await parser([name])
+    matches=[]
+    for row in rows:
+        decoded=await decode(row["raw"],decoder)
+        if decoded.get("message"):
+            matches.append((row,decoded))
+    return matches
+
+
+def install(app,connect,radios):
+    @app.get("/api/traffic")
+    def traffic():
+        radio=request.args.get("radio","All")
+        sort=request.args.get("sort","latest")
+        if radio not in (*radios,"All") or sort not in ("latest","strongest","oldest"):
+            return jsonify(error="Invalid traffic filter"),400
+        query=request.args.get("q","")[:100].lower()
+        kind=request.args.get("kind","")[:32]
+        route=request.args.get("route","")[:32]
+        limit=min(5000,max(1,request.args.get("limit",120,type=int)))
+        before=request.args.get("before",0,type=int)
+        terms=["(?='All' OR radio=?)","(?='' OR kind=?)","(?='' OR route=?)",
+               "(?='' OR instr(lower(raw||' '||kind||' '||coalesce(channel,'')||' '||coalesce(decoded,'')),?)>0)",
+               "(?=0 OR id<?)"]
+        args=[radio,radio,kind,kind,route,route,query,query,before,before]
+        if request.args.get("unique")=="1":
+            terms.append("duplicate=0")
+        ordering=dict(latest="id DESC",oldest="id",strongest="rssi IS NULL,rssi DESC,id DESC")[sort]
+        with connect() as db:
+            rows=db.execute("SELECT * FROM rx_packets WHERE "+" AND ".join(terms)+f" ORDER BY {ordering} LIMIT ?",(*args,limit))
+            packets=[dict(row) for row in rows]
+            stats=[dict(row) for row in db.execute("""SELECT radio,COUNT(*) AS count,SUM(duplicate) AS duplicates,
+                       AVG(rssi) AS avg_rssi,AVG(snr) AS avg_snr,MAX(rssi) AS peak_rssi FROM rx_packets GROUP BY radio""")]
+            max_rows=retention(db)
+        return jsonify(packets=packets,stats=stats,retention=max_rows)
+
+    @app.post("/api/traffic/retention")
+    def set_retention():
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        body=request.get_json(silent=True)
+        limit=body.get("limit") if isinstance(body,dict) else None
+        if type(limit) is not int or not 100<=limit<=50000:
+            return jsonify(error="Retention must be 100–50000 observations per radio"),400
+        with connect() as db:
+            db.execute("INSERT OR REPLACE INTO rx_settings VALUES('limit',?)",(limit,))
+            for radio in radios:
+                retain(db,radio)
+        return jsonify(retention=limit)
+
+    @app.get("/api/discovery/<radio>")
+    def discovery(radio):
+        if radio not in radios:
+            return jsonify(error="Invalid radio"),400
+        with connect() as db:
+            channels=[dict(row) for row in db.execute("SELECT * FROM heard_channels WHERE radio=? ORDER BY pinned DESC,last_seen DESC,name",(radio,))]
+            return jsonify(channels=channels,candidates=candidates(db))
+
+    @app.get("/api/discovery/<radio>/messages")
+    def discovered_messages(radio):
+        if radio not in radios:
+            return jsonify(error="Invalid radio"),400
+        name=request.args.get("channel","")[:32]
+        with connect() as db:
+            items=[dict(row) for row in db.execute("SELECT at,body FROM heard_messages WHERE radio=? AND channel=? ORDER BY at DESC,rowid DESC LIMIT 200",(radio,name))]
+        return jsonify(messages=items)
+
+    @app.post("/api/discovery/<radio>")
+    def configure_discovery(radio):
+        if radio not in radios:
+            return jsonify(error="Invalid radio"),400
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        body=request.get_json(silent=True)
+        if not isinstance(body,dict):
+            return jsonify(error="Invalid request"),400
+        name=body.get("name","")
+        if body.get("action")=="preferences":
+            if not isinstance(name,str) or type(body.get("muted")) is not bool or type(body.get("pinned")) is not bool:
+                return jsonify(error="Invalid channel preferences"),400
+            with connect() as db:
+                changed=db.execute("UPDATE heard_channels SET muted=?,pinned=? WHERE radio=? AND name=?", (body["muted"],body["pinned"],radio,name)).rowcount
+            return (jsonify(ok=True),200) if changed else (jsonify(error="Channel not discovered"),404)
+        if not isinstance(name,str) or not re.fullmatch("#[A-Za-z0-9_-]{1,30}",name):
+            return jsonify(error="Use # followed by 1–30 letters, digits, underscores, or hyphens"),400
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing=candidates(db)
+            if len(existing)>=128 and name not in existing:
+                return jsonify(error="Candidate limit reached"),409
+            if name not in CANDIDATES:
+                db.execute("INSERT OR IGNORE INTO rx_candidates VALUES(?)",(name,))
+            rows=db.execute("SELECT * FROM rx_packets WHERE kind='GRP_TXT' ORDER BY id DESC LIMIT 50000").fetchall()
+        matches=asyncio.run(reprocess(rows,name))
+        with connect() as db:
+            for row,decoded in matches:
+                store_channel(db,row["radio"],decoded,row["at"])
+                db.execute("UPDATE rx_packets SET channel=?,decoded=? WHERE id=?",(name,decoded["message"],row["id"]))
+        return jsonify(name=name,observations=len(matches))

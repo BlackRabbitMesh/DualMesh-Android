@@ -1,0 +1,181 @@
+"""Authenticated MeshCore repeater operations through the owning radio worker."""
+import asyncio
+import json
+import re
+import time
+
+from flask import jsonify, request
+from meshcore import EventType
+
+from monitoring import admin_token, authorize, decode_secret, parse_command, seal_secret
+
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS repeater_jobs(id INTEGER PRIMARY KEY, radio TEXT, target TEXT, command TEXT,
+    sealed_secret TEXT, state TEXT, created REAL, result TEXT);
+CREATE INDEX IF NOT EXISTS repeater_queue ON repeater_jobs(radio,state,id);
+"""
+SETTINGS={
+    "radio": "radio", "tx": "tx", "lat":"lat", "lon":"lon", "name":"name", "repeat":"repeat",
+    "path.hash.mode":"path.hash.mode", "loop.detect":"loop.detect",
+    "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval"
+}
+READS={"get "+key for key in SETTINGS}|{"ver","board","time"}
+
+
+def validate(command,confirmed):
+    if not isinstance(command,str) or len(command.encode())>110 or not command.isprintable():
+        raise ValueError("Invalid repeater command")
+    if command in READS or command in ("status","telemetry"):
+        return
+    if not confirmed:
+        raise ValueError("Explicit confirmation required for changes")
+    if command=="reboot":
+        return
+    match=re.fullmatch(r"set ([a-z.]+) (.+)",command)
+    if not match or match[1] not in SETTINGS:
+        raise ValueError("Unsupported repeater command")
+    key,value=match.groups()
+    if key=="radio":
+        items=value.split(",")
+        if len(items)!=4:
+            raise ValueError("Use frequency,bandwidth,SF,CR")
+        parse_command(dict(action="radio",confirm=True,freq=float(items[0]),bw=float(items[1]),sf=int(items[2]),cr=int(items[3])))
+    elif key in ("lat","lon"):
+        if not abs(float(value))<=(90 if key=="lat" else 180):
+            raise ValueError("Invalid coordinate")
+    elif key=="name":
+        if len(value.encode())>23:
+            raise ValueError("Advertised name must be at most 23 bytes")
+    elif key in ("tx","path.hash.mode","flood.advert.interval","advert.interval"):
+        lo,hi={"tx":(1,22),"path.hash.mode":(0,2),"flood.advert.interval":(3,168),"advert.interval":(60,240)}[key]
+        if not re.fullmatch("[0-9]+",value) or not lo<=int(value)<=hi:
+            raise ValueError(f"Use an integer from {lo} to {hi}")
+    elif key=="repeat" and value not in ("on","off") or key=="loop.detect" and value not in ("off","minimal","moderate","strict"):
+        raise ValueError("Unsupported value")
+
+
+def install(app,connect,radios):
+    @app.post("/api/repeater/<radio>")
+    def queue_repeater(radio):
+        token=admin_token()
+        if not authorize(token):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        body=request.get_json(silent=True)
+        if radio not in radios or not isinstance(body,dict):
+            return jsonify(error="Invalid network or request"),400
+        key,password,command=body.get("key"),body.get("password"),body.get("command")
+        if (not isinstance(key,str) or not re.fullmatch("[a-f0-9]{64}",key) or
+            not isinstance(password,str) or not password or len(password.encode())>64 or "\x00" in password):
+            return jsonify(error="A public key and authorized repeater password are required"),400
+        try:
+            validate(command,body.get("confirm") is True)
+        except (ValueError,OverflowError) as error:
+            return jsonify(error=str(error)),400
+        with connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            node=db.execute("SELECT payload FROM node_observations WHERE radio=? AND key=?",(radio,key)).fetchone()
+            if not node or json.loads(node[0]).get("type")!=2:
+                return jsonify(error="Select a discovered repeater on this radio"),404
+            if db.execute("SELECT 1 FROM repeater_jobs WHERE radio=? AND state IN ('queued','running')",(radio,)).fetchone():
+                return jsonify(error="A repeater request is already active on this radio"),409
+            ident=db.execute("""INSERT INTO repeater_jobs(radio,target,command,sealed_secret,state,created)
+                               VALUES(?,?,?,?,'queued',?)""",
+                             (radio,key,command,seal_secret(password.encode().hex(),token),time.time())).lastrowid
+        return jsonify(id=ident,state="queued"),202
+
+    @app.get("/api/repeater/<radio>/<int:ident>")
+    def repeater_result(radio,ident):
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        with connect() as db:
+            expire(db)
+            job=db.execute("SELECT id,state,result FROM repeater_jobs WHERE radio=? AND id=?",(radio,ident)).fetchone()
+        if not job:
+            return jsonify(error="Repeater job not found"),404
+        return jsonify(id=ident,state=job["state"],result=json.loads(job["result"]) if job["result"] else None)
+
+
+def expire(db):
+    db.execute("UPDATE repeater_jobs SET state='expired',sealed_secret=NULL WHERE state='queued' AND created<?",(time.time()-25,))
+    db.execute("DELETE FROM repeater_jobs WHERE state NOT IN ('queued','running') AND created<?",(time.time()-3600,))
+
+
+async def login(mc,key,password):
+    loop=asyncio.get_running_loop()
+    event=loop.create_future()
+    prefix=key[:12]
+    async def check(response):
+        if response.payload.get("pubkey_prefix")==prefix and not event.done():
+            event.set_result(response.payload)
+    subscriptions=[mc.subscribe(kind,check) for kind in (EventType.LOGIN_SUCCESS,EventType.LOGIN_FAILED)]
+    try:
+        result=await mc.commands.send_login(bytes.fromhex(key),password)
+        if result.type!=EventType.MSG_SENT:
+            return None
+        return await asyncio.wait_for(event,timeout=15)
+    finally:
+        for subscription in subscriptions:
+            subscription.unsubscribe()
+
+
+async def cli(mc,key,command):
+    loop=asyncio.get_running_loop()
+    event=loop.create_future()
+    async def check(response):
+        info=response.payload
+        if info.get("pubkey_prefix")==key[:12] and info.get("txt_type")==1 and not event.done():
+            event.set_result(info.get("text",""))
+    subscription=mc.subscribe(EventType.CONTACT_MSG_RECV,check)
+    try:
+        result=await mc.commands.send_cmd(bytes.fromhex(key),command,dst_type=2)
+        if result.type!=EventType.MSG_SENT:
+            return "rejected",None
+        if command=="reboot":
+            return "submitted",None
+        deadline=loop.time()+18
+        while not event.done() and loop.time()<deadline:
+            await mc.commands.get_msg(timeout=2)
+            if not event.done():
+                await asyncio.sleep(.2)
+        return ("response",event.result()) if event.done() else ("unconfirmed",None)
+    finally:
+        subscription.unsubscribe()
+
+
+async def run(mc,radio,connect):
+    with connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        expire(db)
+        job=db.execute("SELECT * FROM repeater_jobs WHERE radio=? AND state='queued' ORDER BY id LIMIT 1",(radio,)).fetchone()
+        if not job:
+            return
+        db.execute("UPDATE repeater_jobs SET state='running',sealed_secret=NULL WHERE id=?",(job["id"],))
+    key,command=job["target"],job["command"]
+    state,value="unconfirmed",None
+    try:
+        # MeshCore's login and CLI replies identify the peer by a six-byte prefix.
+        targets=[k for k in mc.contacts if isinstance(k,str) and k.startswith(key[:12])]
+        if targets != [key]:
+            state="contact unavailable or ambiguous"
+        else:
+            password=decode_secret(dict(sealed_secret=job["sealed_secret"])).decode()
+            auth=await login(mc,key,password)
+            if not auth or "is_admin" not in auth:
+                state="login rejected"
+            elif (command.startswith("set ") or command=="reboot") and not auth["is_admin"]:
+                state="administrator required"
+            elif command in ("status","telemetry"):
+                reader=mc.commands.req_status_sync if command=="status" else mc.commands.req_telemetry_sync
+                value=await asyncio.wait_for(reader(mc.contacts[key],timeout=12),timeout=18)
+                state="response" if value is not None else "unconfirmed"
+            else:
+                state,value=await cli(mc,key,command)
+                if state=="response" and command.startswith("set "):
+                    readback_state,readback=await cli(mc,key,"get "+command.split(" ",2)[1])
+                    value=dict(response=value,readback=readback,readback_state=readback_state)
+    except (Exception,asyncio.TimeoutError):
+        # Never retry a possibly delivered command or expose exception arguments.
+        state="unconfirmed"
+    with connect() as db:
+        db.execute("UPDATE repeater_jobs SET state=?,result=? WHERE id=?",
+                   (state,json.dumps(value,default=lambda item: item.hex() if isinstance(item,bytes) else str(item)),job["id"]))

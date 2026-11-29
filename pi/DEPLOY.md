@@ -40,3 +40,11 @@ cd /home/pi/dualmesh
 ```
 
 Before retrying a change marked unconfirmed, inspect the radio's current values. The collector never automatically reapplies commands after a restart. The rollback utility restores the previous code and keeps the additive database changes. Remove the token file if you want to disable remote configuration.
+
+## Build 5
+
+The same `--check`, `--apply` and `--rollback` workflow applies. Build 5 also installs an official-release downloader. After installing Build 5, run `python3 /home/pi/dualmesh/release_update.py --check` to stage the newest official release, verify SHA-256, safely extract, and run compatibility checks. To apply, use `sudo python3 /home/pi/dualmesh/release_update.py --apply` and type `INSTALL` at the prompt. Use `--rollback <backup-directory>` to restore the chosen backup. The Android terminal’s Pi management shortcuts use authenticated SSH. The web API has no operating-system shell endpoint.
+
+Repeater commands require both the existing radio admin token and repeater credentials. Credentials are sealed while queued and discarded when a worker starts. A timeout or reboot submission is unconfirmed until independent radio verification. Changes are sent once. Unsupported commands remain unavailable.
+
+To enable use of the NWS weather template, set `DUALMESH_WEATHER_FORECAST_URL` for both collector and dashboard to a legitimate `https://api.weather.gov/gridpoints/OFFICE/X,Y/forecast` URL for your area and restart those services. Templates are initially disabled, including weather. Existing literal bot rules remain unchanged.
