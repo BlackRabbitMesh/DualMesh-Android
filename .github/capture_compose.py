@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 import time
 
-from capture_android import PACKAGE, adb, back, find, set_fixture_endpoint, shot, tap, verify_keyboard
+from capture_android import PACKAGE, adb, back, find, set_fixture_endpoint, shot, tap, verify_keyboard, verify_ssh
 
 
 def launch():
@@ -113,6 +113,9 @@ def run():
         find("USA · GRP_TXT")
         shot(folder, "traffic")
         back()
+    adb("shell", "am", "force-stop", PACKAGE)
+    adb("shell", "cmd", "uimode", "night", "yes")
+    verify_ssh(launch)
     print("Verified one-time approval, retained pairing after force-stop, dual-network fixtures and Compose navigation.")
 
 

@@ -139,12 +139,12 @@ def tap_scrolling(label, click=True):
             adb("shell","input","swipe",str(width//2),str(int(height*.77)),str(width//2),str(int(height*.34)),"400")
 
 
-def verify_ssh():
+def verify_ssh(launch=launch_main):
     fixture=Path(os.environ["RUNNER_TEMP"])/"dualmesh-sshd"
     fingerprint=(fixture/"fingerprint").read_text().strip()
     adb("reverse","tcp:2222","tcp:2222")
     adb("shell","wm","size","400x820")
-    launch_main()
+    launch()
     tap("Settings")
     tap_scrolling("Pi terminal")
     tap("New SSH connection")

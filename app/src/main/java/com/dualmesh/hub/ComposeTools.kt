@@ -158,6 +158,8 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
     var response by remember(vaultKey) { mutableStateOf<JSONObject?>(null) }
     var history by remember(vaultKey) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var job by remember(vaultKey) { mutableLongStateOf(0L) }
+    var radioEdit by remember(vaultKey) { mutableStateOf(false) }
+    var radioReading by remember(vaultKey) { mutableStateOf(JSONObject()) }
     LaunchedEffect(vaultKey) {
         keep = vault.has(vaultKey)
         password = runCatching { vault.load(vaultKey) }.getOrDefault("")
@@ -166,6 +168,7 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
         if (job > 0) repeat(30) {
             model.load("$path/$job") {
                 response = it
+                it.optJSONObject("result")?.optJSONObject("radio")?.let { reading -> radioReading = reading }
                 if (it.optString("state") !in listOf("queued", "running")) job = 0
             }.join()
             delay(2_000)
@@ -178,6 +181,17 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
         }
         model.write(path, JSONObject().put("key", node.key).put("password", password).put("command", text)
             .put("confirm", confirmed)) { response = it; job = it.optLong("id") }
+    }
+    if (radioEdit) {
+        androidx.activity.compose.BackHandler { radioEdit = false }
+        RadioSettingsPage(model, node.radio, radioReading, remoteSubmit = { settings ->
+            val rf = listOf("freq", "bw", "sf", "cr").joinToString(",") { settings.optString(it) }
+            val duration = settings.optInt("duration")
+            val text = if (duration > 0) "tempradio $rf,$duration" else "set radio $rf"
+            radioEdit = false
+            send(text, true)
+        }, advanced = { radioEdit = false })
+        return
     }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
         item { Group("${node.radio.label} · ${node.name}") {
@@ -213,6 +227,7 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
             "Radio" -> item { Group("Remote radio") {
                 SettingRow("Read configuration", "Request frequency, bandwidth, spreading factor and coding rate") { send("get radio") }
                 SettingRow("Transmit power", "Read firmware value") { send("get tx") }
+                SettingRow("Edit radio settings", "Shared LoRa editor, with temporary changes where supported") { radioEdit = true }
                 Text("Use Console for authorized firmware writes. A frequency change can disconnect the repeater.",
                     Modifier.padding(10.dp))
             } }
@@ -265,7 +280,8 @@ private fun StructuredResponse(value: Any?) {
 }
 
 @Composable
-internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSONObject, advanced: () -> Unit) {
+internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSONObject,
+    remoteSubmit: ((JSONObject) -> Unit)? = null, advanced: () -> Unit) {
     val path = "/api/radio/${radio.label}"
     var presets by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var picker by remember { mutableStateOf(false) }
@@ -274,6 +290,7 @@ internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSON
     var command by remember(radio) { mutableLongStateOf(0L) }
     var state by remember(radio) { mutableStateOf("") }
     var edited by remember(radio) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var duration by remember(radio) { mutableStateOf("") }
     val fields = linkedMapOf("freq" to "Frequency (MHz)", "bw" to "Bandwidth (kHz)",
         "sf" to "Spreading factor", "cr" to "Coding rate (4/x)")
     LaunchedEffect(radio) { model.load("/api/presets") { presets = it.optJSONArray("presets").objects() } }
@@ -302,6 +319,10 @@ internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSON
                 label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
         }
+        if (remoteSubmit != null) item {
+            OutlinedTextField(duration, { duration = it }, label = { Text("Temporary duration (minutes)") },
+                supportingText = { Text("Leave blank for permanent configuration") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
         item {
             Button(enabled = command == 0L, onClick = {
                 val values = fields.keys.associateWith { (edited[it] ?: reading.optString("radio_$it")).toDoubleOrNull() }
@@ -309,15 +330,22 @@ internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSON
                 val bw = values["bw"]
                 val sf = values["sf"]
                 val cr = values["cr"]
+                val time = if (duration.isBlank()) 0 else duration.trim().toIntOrNull()
+                if (time == null || duration.isNotBlank() && time !in 1..30) {
+                    model.fail("Temporary duration must be 1–30 minutes.")
+                    return@Button
+                }
                 if (freq == null || freq !in 902.0..928.0 || bw !in listOf(62.5, 125.0, 250.0, 500.0) ||
                     sf == null || sf !in (7..12).map(Int::toDouble) || cr == null || cr !in (5..8).map(Int::toDouble)) {
                     model.fail("Enter supported US frequency, bandwidth, spreading factor and coding rate.")
                 } else changes = JSONObject().put("action", "radio").put("confirm", true)
-                    .put("freq", freq).put("bw", bw).put("sf", sf.toInt()).put("cr", cr.toInt())
+                    .put("freq", freq).put("bw", bw).put("sf", sf.toInt()).put("cr", cr.toInt()).put("duration", time)
             }) { Text("Review radio change") }
             if (state.isNotEmpty()) Text("Pi readback · $state")
         }
-        item { SettingRow("Additional radio controls", "Transmit power, identity, advertisements and restart", advanced) }
+        if (remoteSubmit == null) item {
+            SettingRow("Additional radio controls", "Transmit power, identity, advertisements and restart", advanced)
+        } else item { TextButton(onClick = advanced) { Text("Return to repeater") } }
     }
     if (picker) AlertDialog(onDismissRequest = { picker = false }, title = { Text("Radio presets") },
         text = { Column {
@@ -333,9 +361,13 @@ internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSON
         } }, confirmButton = { TextButton(onClick = { picker = false }) { Text("Done") } })
     changes?.let { payload ->
         AlertDialog(onDismissRequest = { changes = null }, title = { Text("Confirm ${radio.label} change") },
-            text = { Text("Only ${radio.label} will change. Nodes must use matching settings to stay reachable.") },
+            text = { Text(if (remoteSubmit == null) "Only ${radio.label} will change. Nodes must use matching settings to stay reachable."
+                else "This can disconnect the repeater. Keep the original settings and serial access available.") },
             confirmButton = { TextButton(onClick = {
-                model.write(path, payload) { state = "queued"; command = it.optLong("id"); changes = null }
+                if (remoteSubmit != null) {
+                    changes = null
+                    remoteSubmit(payload)
+                } else model.write(path, payload) { state = "queued"; command = it.optLong("id"); changes = null }
             }) { Text("Apply") } },
             dismissButton = { TextButton(onClick = { changes = null }) { Text("Cancel") } })
     }
