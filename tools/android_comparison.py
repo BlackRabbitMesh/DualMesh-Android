@@ -159,7 +159,7 @@ def reference(device, folder, max_screens):
             continue
         signatures.add(record.get("signature"))
         for node in nodes:
-            if node.get("clickable") != "true":
+            if node.get("clickable") != "true" or node.get("checkable") == "true" or node.get("enabled") == "false":
                 continue
             for value in labels(node):
                 if value.casefold() in REFERENCE and value not in path:
