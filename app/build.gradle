@@ -2,7 +2,14 @@ plugins { id 'com.android.application' }
 android { namespace 'com.dualmesh.hub'; compileSdk 35
  testOptions {
      unitTests.includeAndroidResources = true
-     unitTests.all { systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2' }
+     unitTests.all {
+         systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+         def sdkDir = System.getenv('DUALMESH_TEST_SDK_DIR')
+         if (sdkDir) {
+             systemProperty 'robolectric.offline', 'true'
+             systemProperty 'robolectric.dependency.dir', sdkDir
+         }
+     }
  }
  defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 5; versionName '1.3' }
  def signingStore = System.getenv('DUALMESH_STORE_PATH')

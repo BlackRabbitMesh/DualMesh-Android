@@ -31,8 +31,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/dualmesh-robolectric
+          key: robolectric-15-i7-33c2d7cc
+      - name: Prepare verified Robolectric Android SDK
+        run: |
+          folder="$RUNNER_TEMP/dualmesh-robolectric"
+          mkdir -p "$folder"
+          sdk="android-all-instrumented-15-robolectric-12650502-i7.jar"
+          if [[ ! -f "$folder/$sdk" ]]; then
+            artifact="org/robolectric/android-all-instrumented/15-robolectric-12650502-i7/$sdk"
+            curl --fail --location --retry 3 "https://maven-central.storage-download.googleapis.com/maven2/$artifact" -o "$folder/$sdk"
+          fi
+          printf '%s  %s\n' 33c2d7cc4186d4605269d5d411fa1818972c5b30a9f70bfbbd3d430b076af52f "$folder/$sdk" | sha256sum -c -
       - name: Test and assemble Android
         env:
+          DUALMESH_TEST_SDK_DIR: ${{ runner.temp }}/dualmesh-robolectric
           DUALMESH_SIGNING_STORE: ${{ secrets.DUALMESH_SIGNING_STORE }}
           DUALMESH_SIGNING_PASSWORD: ${{ secrets.DUALMESH_SIGNING_PASSWORD }}
         run: |

@@ -106,7 +106,6 @@ def verify_ssh():
     adb("shell","input","text",fixture.fingerprint)
     tap("Password or private-key passphrase")
     adb("shell","input","text","fixturepass")
-    adb("shell","input","keyevent","4")
     tap("Connect")
     if not fixture.shell.wait(25) or not fixture.output.wait(5):
         raise RuntimeError("Authenticated Android SSH PTY did not connect")
