@@ -231,3 +231,27 @@ class Build7Weather(unittest.TestCase):
                 self.assertEqual(bot_library.render(db,"USA","!weather","",now),"NWS KPHL: 12°C")
                 self.assertIn("unavailable",bot_library.render(db,"Philly","!weather","",now))
                 self.assertIn("unavailable",bot_library.render(db,"USA","!weather","",now+7200))
+
+
+class Build7MapTiming(unittest.TestCase):
+    def test_packet_markers_require_gps_fix_near_actual_reception(self):
+        from flask import Flask
+        import live_map
+        import sqlite3
+        with tempfile.TemporaryDirectory() as folder:
+            db_path=Path(folder)/"dualmesh.db"
+            with patch.object(messaging,"DB",db_path), patch.object(live_map,"DB",db_path):
+                messaging.initialize()
+                with sqlite3.connect(db_path) as db:
+                    db.executescript("""
+                        CREATE TABLE mapped_packets(packet_id INTEGER, timestamp REAL, radio TEXT, packet_type TEXT,
+                            node_name TEXT, latitude REAL, longitude REAL, accuracy REAL, gps_age REAL, rssi REAL, snr REAL, path TEXT);
+                        CREATE TABLE gps_positions(timestamp REAL);
+                    """)
+                    for index,age in enumerate((2,30,None,-1)):
+                        db.execute("INSERT INTO mapped_packets VALUES(?,100,'USA','ADVERT','Node',40,-75,5,?,NULL,NULL,NULL)",(index,age))
+                app=Flask(__name__);live_map.install_map(app)
+                packets=app.test_client().get("/api/map").json["packets"]
+                by_id={packet["packet_id"]:packet for packet in packets}
+                self.assertEqual((by_id[0]["latitude"],by_id[0]["longitude"]),(40,-75))
+                self.assertTrue(all(by_id[index]["latitude"] is None and by_id[index]["longitude"] is None for index in (1,2,3)))

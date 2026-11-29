@@ -70,8 +70,12 @@ def install_map(app):
 
             packets = db.execute("""
                 SELECT packet_id, timestamp, radio,
-                packet_type, node_name, latitude,
-                longitude, accuracy, gps_age,
+                packet_type, node_name,
+                CASE WHEN gps_age>=0 AND gps_age<30 AND latitude BETWEEN -90 AND 90
+                                                    AND longitude BETWEEN -180 AND 180 THEN latitude END AS latitude,
+                CASE WHEN gps_age>=0 AND gps_age<30 AND latitude BETWEEN -90 AND 90
+                                                    AND longitude BETWEEN -180 AND 180 THEN longitude END AS longitude,
+                accuracy, gps_age,
                 NULLIF(rssi,0) AS rssi, snr, path
                 FROM mapped_packets
                 ORDER BY packet_id DESC LIMIT 1000
