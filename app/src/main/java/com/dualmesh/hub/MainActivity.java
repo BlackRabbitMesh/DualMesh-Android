@@ -2681,7 +2681,8 @@ public final class MainActivity extends Activity {
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             boolean localRoute=text.startsWith("route ");
             if(text.isEmpty()||(!localRoute&&password.isEmpty())){toast("Repeater credentials and command are required.");return;}
-            boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.equals("region save")||
+            boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.startsWith("region home ")||text.startsWith("region default ")||
+                    text.startsWith("setperm ")||text.equals("region save")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
             Runnable execute=()->withAdmin(endpoint,token->{
                 history.add(text);
@@ -2730,6 +2731,14 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Status round-trip","status");
                 repeaterChoice(area,command,run,"Read neighbours","neighbors");
                 repeaterChoice(area,command,run,"Discover neighbours","discover.neighbors");
+                area.addView(ui.pill("Remove neighbour",false,()->{
+                    EditText input=field("Neighbour public key","",true);
+                    new AlertDialog.Builder(this).setTitle("Remove neighbour").setView(input)
+                            .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->{
+                                command.setText("neighbor.remove "+input.getText().toString().trim().toLowerCase(Locale.ROOT));run.run();
+                            }).show();
+                }));
+
                 repeaterChoice(area,command,run,"Read home region","region home");
                 repeaterChoice(area,command,run,"Read region tree","region");
                 area.addView(ui.pill("Region forwarding",false,()->{
@@ -2742,6 +2751,22 @@ public final class MainActivity extends Activity {
                         }).show();
                 }));
                 repeaterChoice(area,command,run,"Save region configuration","region save");
+                area.addView(ui.pill("Access permissions",false,()->{
+                    LinearLayout form=dialogFields();
+                    EditText peer=field("Companion public key","",true);form.addView(peer);
+                    String[] levels={"Guest","Read-only","Read-write","Administrator","Remove entry"};
+                    android.widget.Spinner access=new android.widget.Spinner(this);
+                    access.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,levels));
+                    form.addView(access,lp(-1,48));
+                    form.addView(ui.label("Verify the updated access list using the repeater serial console.",13,ui.muted));
+                    new AlertDialog.Builder(this).setTitle("Companion access").setView(form)
+                        .setNegativeButton("Cancel",null).setPositiveButton("Review",(dialog,which)->{
+                            String pubkey=peer.getText().toString().trim().toLowerCase(Locale.ROOT);
+                            if(!pubkey.matches("[0-9a-f]{64}")){toast("Enter a complete 64-character hexadecimal key.");return;}
+                            int level=access.getSelectedItemPosition();
+                            command.setText("setperm "+pubkey+(level<4?" "+level:""));run.run();
+                        }).show();
+                }));
                 area.addView(ui.label("ACL readback is serial-only in the documented firmware CLI.",12,ui.muted));
                 String favoriteKey="favorite:"+origin()+"|"+network+"|"+key;
                 area.addView(ui.pill(prefs.getBoolean(favoriteKey,false)?"Unfavorite repeater":"Favorite repeater",false,()->{

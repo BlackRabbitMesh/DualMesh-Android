@@ -23,7 +23,7 @@ SETTINGS={
     "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval",
     "owner.info":"owner.info"
 }
-READS={"get "+key for key in SETTINGS}|{"ver","board","time","clock","neighbors","region","region home","region get *"}
+READS={"get "+key for key in SETTINGS}|{"ver","board","time","clock","neighbors","region","region home","region default","region get *"}
 
 
 def read_radio(text):
@@ -38,7 +38,8 @@ def read_radio(text):
 
 
 REGION_NAME=r"(?:\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})"
-REGION_WRITE=re.compile(r"region (allowf|denyf) ("+REGION_NAME+r")")
+REGION_WRITE=re.compile(r"region (allowf|denyf|home|default) ("+REGION_NAME+r")")
+ACL_WRITE=re.compile(r"setperm [0-9a-f]{64}(?: [0-3])?")
 
 
 MANUAL_ROUTE=re.compile(r"route set ([123]):([0-9a-f]{2,128})")
@@ -56,7 +57,7 @@ def manual_route(command):
 
 
 def changes(command):
-    return command in ROUTE_WRITE or manual_route(command) is not None or bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
+    return command in ROUTE_WRITE or manual_route(command) is not None or bool(ACL_WRITE.fullmatch(command)) or bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
 
 
 def validate(command,confirmed):
@@ -66,7 +67,7 @@ def validate(command,confirmed):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
-    if command in ROUTE_WRITE or manual_route(command) is not None:
+    if command in ROUTE_WRITE or manual_route(command) is not None or ACL_WRITE.fullmatch(command):
         return
     if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync","region save") or REGION_WRITE.fullmatch(command):
         return
@@ -276,8 +277,14 @@ async def run(mc,radio,connect):
                     reading=read_radio(value)
                     value=dict(response=value,radio=reading)
                 if state=="response" and (region_change:=REGION_WRITE.fullmatch(command)):
-                    readback_state,readback=await cli(mc,key,"region get "+region_change[2])
+                    query="region "+region_change[1] if region_change[1] in ("home","default") else "region get "+region_change[2]
+                    readback_state,readback=await cli(mc,key,query)
                     value=dict(response=value,readback=readback,readback_state=readback_state)
+                if state=="response" and command.startswith("neighbor.remove "):
+                    readback_state,readback=await cli(mc,key,"neighbors")
+                    value=dict(response=value,readback=readback,readback_state=readback_state)
+                if state=="response" and ACL_WRITE.fullmatch(command):
+                    state="firmware response; ACL readback requires serial access"
                 if state=="response" and command.startswith("set "):
                     readback_state,readback=await cli(mc,key,"get "+command.split(" ",2)[1])
                     value=dict(response=value,readback=readback,readback_state=readback_state)
