@@ -77,7 +77,7 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DualMesh-HUB.apk | head -1
           tar -czf dist/dualmesh-pi-update.tar.gz -C pi collector.py messaging.py monitoring.py traffic.py presets.py radio-presets.json repeater.py bot_library.py release_update.py dashboard.py live_map.py leaflet.js leaflet.css LEAFLET-LICENSE messages.html requirements.txt update.py DEPLOY.md
-          (cd dist && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz > SHA256SUMS && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: DualMesh-integration

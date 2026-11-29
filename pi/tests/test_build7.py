@@ -297,10 +297,12 @@ class Build7WeatherArguments(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True), messaging.connect() as db:
                 db.execute("INSERT INTO bot_templates VALUES('USA','!local','weather')")
                 db.execute("INSERT INTO bot_templates VALUES('USA','!forecast','forecast')")
-                db.execute("INSERT INTO bot_weather_places VALUES('USA','airport','weather',?,'Clear air')",(now-1,))
+                db.execute("INSERT INTO bot_weather_places VALUES('USA','airport','weather',?,'Clear air','KPHL')",(now-1,))
                 self.assertEqual(bot_library.render(db,"USA","!local","",now,argument="Airport"),"airport: Clear air")
-                self.assertIn("unavailable",bot_library.render(db,"USA","!forecast","",now,argument="Airport"))
+                self.assertIn("none configured",bot_library.render(db,"USA","!forecast","",now,argument="Airport"))
                 self.assertIn("Locations: airport",bot_library.render(db,"USA","!local","",now,argument="another"))
+                with patch.dict(os.environ,{"DUALMESH_WEATHER_PLACES_USA":'{"Airport":{"station":"KTTN"}}'}):
+                    self.assertIn("unavailable",bot_library.render(db,"USA","!local","",now,argument="Airport"))
 
 
 class Build7RepeaterRouting(unittest.TestCase):

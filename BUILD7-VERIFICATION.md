@@ -46,3 +46,9 @@
 
 4. Save the printed backup path. To roll back, run `sudo python3 update.py --rollback "$BACKUP_PATH"` from the extracted directory with `BACKUP_PATH` set to that exact path.
 5. Install the candidate APK on a test phone or emulator. If the signing certificate differs from the installed app, use a separate test device to preserve that app's local data. Configure the same staging Pi HTTPS address on the test installation.
+
+## Route and observer checks
+
+- In the repeater Network tab, read the stored companion route first. Try discovery, then set a known manual path on an isolated test network. Compare the reported hash width and path bytes with firmware readback. Restore flood routing when finished. An unknown or ambiguous hop must break a line on the map.
+- Before changing region settings, read the exact region name. After the change, check the returned forwarding readback. Save region changes separately. Confirm ACL changes on the serial console.
+- For MeshMapper fixed-site publication, obtain the regional observer code and approved device-signing identity for each actual observer from the regional administrator. A mobile observation workflow requires an approved submission contract. Configure read-only keys through the Pi environment for coverage displays. Keep signing material and API keys off GitHub issues and out of messages. [MeshMapper observer onboarding](https://wiki.meshmapper.net/mqtt-main/)

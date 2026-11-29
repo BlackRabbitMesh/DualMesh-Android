@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS bot_policy(radio TEXT PRIMARY KEY,cooldown INTEGER NO
 CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
 CREATE TABLE IF NOT EXISTS bot_solar(id INTEGER PRIMARY KEY,observed REAL,flux REAL);
 CREATE TABLE IF NOT EXISTS bot_observations(radio TEXT PRIMARY KEY,station TEXT NOT NULL,observed REAL NOT NULL,summary TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS bot_weather_places(radio TEXT, place TEXT, kind TEXT, at REAL, report TEXT, PRIMARY KEY(radio,place,kind));
+CREATE TABLE IF NOT EXISTS bot_weather_places(radio TEXT, place TEXT, kind TEXT, at REAL, report TEXT, source TEXT, PRIMARY KEY(radio,place,kind));
 CREATE TABLE IF NOT EXISTS bot_weather(id INTEGER PRIMARY KEY,at REAL,forecast TEXT);
 """
 SOURCE="https://github.com/agessaman/meshcore-bot/blob/main/docs/command-reference.md"
@@ -55,19 +55,28 @@ def weather_places(radio):
         return {}
     if not isinstance(config,dict):
         return {}
-    return {
-        alias.casefold():value for alias,value in list(config.items())[:8]
-        if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{0,31}",alias) and isinstance(value,dict)
-    }
+    places={}
+    for alias,value in list(config.items())[:8]:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{0,31}",alias) or not isinstance(value,dict):
+            continue
+        accepted={}
+        for field,pattern in (("station",r"[A-Z0-9]{3,8}"),("forecast",WEATHER_PATTERN)):
+            source=value.get(field)
+            if isinstance(source,str) and re.fullmatch(pattern,source):
+                accepted[field]=source
+        if accepted:
+            places[alias.casefold()]=accepted
+    return places
 
 
 def weather_available(kind,radio=None):
     forecast=bool(re.fullmatch(WEATHER_PATTERN,WEATHER_URL))
-    places=any(weather_places(net) for net in ((radio,) if radio else ("USA","Philly")))
+    networks=(radio,) if radio else ("USA","Philly")
+    places=[place for net in networks for place in weather_places(net).values()]
     if kind=="forecast":
-        return forecast or places
+        return forecast or any("forecast" in place for place in places)
     if kind in ("weather","wx"):
-        return forecast or places or any(weather_station(net) for net in ((radio,) if radio else ("USA","Philly")))
+        return forecast or any("station" in place for place in places) or any(weather_station(net) for net in networks)
     return True
 
 
@@ -192,12 +201,14 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
         if kind not in ("weather","wx","forecast"):
             return f"Usage: {trigger}"
         alias=argument.casefold()
-        places=weather_places(radio)
-        if alias not in places:
-            return f"Usage: {trigger} <location>. Locations: "+(", ".join(places) or "none configured")
         source="forecast" if kind=="forecast" else "weather"
-        row=db.execute("SELECT at,report FROM bot_weather_places WHERE radio=? AND place=? AND kind=?",
-                       (radio,alias,source)).fetchone()
+        field="forecast" if source=="forecast" else "station"
+        places=weather_places(radio)
+        eligible={name:place[field] for name,place in places.items() if field in place}
+        if alias not in eligible:
+            return f"Usage: {trigger} <location>. Locations: "+(", ".join(eligible) or "none configured")
+        row=db.execute("SELECT at,report FROM bot_weather_places WHERE radio=? AND place=? AND kind=? AND source=?",
+                       (radio,alias,source,eligible[alias])).fetchone()
         return f"{alias}: {row[1]}" if row and 0<=now-row[0]<7200 else f"{alias}: recent {source} unavailable"
     if kind=="time":
         return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -356,9 +367,11 @@ async def weather_worker(connect):
                         value=await asyncio.to_thread(loader,source)
                         observed,report=value if kind=="weather" else (time.time(),value)
                         with connect() as db:
-                            db.execute("""INSERT INTO bot_weather_places VALUES(?,?,?,?,?)
-                               ON CONFLICT(radio,place,kind) DO UPDATE SET at=excluded.at,report=excluded.report
-                               WHERE excluded.at>=bot_weather_places.at""",(radio,alias,kind,observed,report))
+                            db.execute("""INSERT INTO bot_weather_places(radio,place,kind,at,report,source) VALUES(?,?,?,?,?,?)
+                               ON CONFLICT(radio,place,kind) DO UPDATE SET at=excluded.at,
+                               report=excluded.report,source=excluded.source
+                               WHERE excluded.source IS NOT bot_weather_places.source OR excluded.at>=bot_weather_places.at""",
+                               (radio,alias,kind,observed,report,source))
                     except (OSError,ValueError,KeyError,TypeError,IndexError):
                         pass
         await asyncio.sleep(900)

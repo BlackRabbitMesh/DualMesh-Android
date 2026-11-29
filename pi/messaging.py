@@ -30,6 +30,8 @@ def initialize():
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
         """ + monitoring.SCHEMA + traffic.SCHEMA + presets.SCHEMA + repeater.SCHEMA + bot_library.SCHEMA)
+        if "source" not in {row["name"] for row in db.execute("PRAGMA table_info(bot_weather_places)")}:
+            db.execute("ALTER TABLE bot_weather_places ADD COLUMN source TEXT")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
         for name, kind in {"request_id": "TEXT", "ack": "TEXT", "deadline": "REAL", "channel_generation": "INTEGER", "channel_name": "TEXT"}.items():
             if name not in columns:
