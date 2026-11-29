@@ -86,6 +86,11 @@ def capture(name, size):
     back()
     find("Pi credentials")
     shot(folder,"09-settings")
+    tap_scrolling("MeshMapper coverage")
+    find("Load USA coverage")
+    find("Load Philly coverage")
+    shot(folder,"12-meshmapper-coverage")
+    back()
 
 
 def tap_scrolling(label):
@@ -119,8 +124,6 @@ def verify_ssh():
     tap("pi")
     adb("shell","input","keyevent","123","67","67")
     adb("shell","input","text","dualmeshfixture")
-    tap("Trusted SSH fingerprint (SHA256:…)")
-    adb("shell","input","text",fingerprint)
     tap("Password or private-key passphrase")
     adb("shell","input","text","fixturepass")
     ime=adb("shell","dumpsys","input_method",output=subprocess.PIPE).stdout
@@ -128,6 +131,12 @@ def verify_ssh():
         adb("shell","input","keyevent","4")
     tap("Connect")
     try:
+        find("Verify SSH host key")
+        tree=ET.fromstring(adb("shell","cat","/sdcard/dualmesh-window.xml",output=subprocess.PIPE).stdout)
+        if not any(fingerprint in node.get("text","") for node in tree.iter("node")):
+            raise RuntimeError("Presented SSH fingerprint differs from the known OpenSSH fixture key")
+        shot(Path("screenshots")/"standard-dark","13-ssh-host-verification")
+        tap("Fingerprint verified")
         find("dualmeshfixture@127.0.0.1:2222")
         adb("shell","input","tap","140","215")
         adb("shell","input","text","echo%sdualmesh-execution-check")

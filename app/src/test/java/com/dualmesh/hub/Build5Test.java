@@ -28,6 +28,9 @@ public class Build5Test {
         assertEquals(HostKeyRepository.OK,pins.check("pi",expected));
         assertEquals(HostKeyRepository.CHANGED,pins.check("pi",new byte[]{3,2,1}));
         assertNotNull(pins.seen);
+        TerminalActivity.Fingerprint probe=new TerminalActivity.Fingerprint("");
+        assertEquals(HostKeyRepository.CHANGED,probe.check("pi",expected));
+        assertEquals(TerminalActivity.Fingerprint.of(expected),probe.seen);
     }
     @Test public void updateAssetsRequireExactRepositoryAndUnambiguousChecksum() throws Exception {
         String tag="dualmesh-hub-build-5",asset=OfficialUpdates.APK;

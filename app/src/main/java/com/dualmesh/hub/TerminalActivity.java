@@ -154,7 +154,8 @@ public final class TerminalActivity extends Activity {
         ScrollView scroll=new ScrollView(this);
         LinearLayout content=ui.column(); content.setPadding(ui.dp(20),0,ui.dp(20),ui.dp(8)); scroll.addView(content);
         EditText endpoint=field("Host",host,false), port=field("Port","22",false), user=field("Username","pi",false);
-        EditText fingerprint=field("Trusted SSH fingerprint (SHA256:…)",getPreferences(0).getString("host:"+host,""),false);
+        EditText fingerprint=field("Trusted SSH fingerprint (SHA256:…)",
+                getPreferences(0).getString(pinKey(host,22),getPreferences(0).getString("host:"+host,"")),false);
         EditText password=field("Password or private-key passphrase","",true);
         EditText pem=field("Optional OpenSSH private key","",true);
         pem.setSingleLine(false); pem.setMaxLines(3);
@@ -198,9 +199,11 @@ public final class TerminalActivity extends Activity {
                 String trusted=fingerprint.getText().toString().trim(), pass=password.getText().toString(), privateKey=pem.getText().toString();
                 try {
                     int number=Integer.parseInt(port.getText().toString().trim());
+                    if(trusted.isEmpty())trusted=getPreferences(0).getString(pinKey(hostname,number),"");
                     if(!hostname.matches("[a-zA-Z0-9.:%_-]{1,253}")||!account.matches("[A-Za-z0-9_.-]{1,64}")
-                       ||number<1||number>65535||!trusted.matches("SHA256:[a-zA-Z0-9+/]{43}")||pass.isEmpty()&&privateKey.isEmpty()){
-                       toast("Enter the host, credentials and a verified SHA256 fingerprint.");return;
+                       ||number<1||number>65535||(!trusted.isEmpty()&&!trusted.matches("SHA256:[a-zA-Z0-9+/]{43}"))
+                       ||pass.isEmpty()&&privateKey.isEmpty()){
+                       toast("Enter the host and credentials. Use a SHA256 fingerprint if you already verified one.");return;
                     }
                     dialog.dismiss();
                     begin(hostname,number,account,trusted,pass,privateKey,remember.isChecked(),biometric.isChecked());
@@ -266,6 +269,21 @@ public final class TerminalActivity extends Activity {
         return new String(cipher.doFinal(Base64.decode(fields[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
     }
 
+    private static String pinKey(String host,int port){return "ssh_host:"+host+":"+port;}
+
+    private void confirmFirstHost(Connection probe,String host,int port,String user,String observed,String password,
+                                  String pem,boolean remember,boolean requireAuth){
+        if(isDestroyed()||selected!=probe)return;
+        probe.close();
+        connections.values().remove(probe);
+        select(null);
+        new AlertDialog.Builder(this).setTitle("Verify SSH host key")
+                .setMessage(host+":"+port+" presents "+observed+"\n\nCompare it with ssh-keygen -lf on the Pi before trusting it.")
+                .setNegativeButton("Cancel",null)
+                .setPositiveButton("Fingerprint verified",(dialog,which)->
+                        begin(host,port,user,observed,password,pem,remember,requireAuth)).show();
+    }
+
     private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember,boolean requireAuth){
         if(connections.size()>=5){toast("Close a session before opening another.");return;}
         Connection connection=new Connection(user+"@"+host+":"+port);
@@ -313,12 +331,17 @@ public final class TerminalActivity extends Activity {
                         saveProfile(host,port,user,fingerprint,key,sealCredential(data,key),requireAuth);
                     }catch(Exception ignored){runOnUiThread(()->toast("Connection opened. Credential could not be saved."));}
                 }
-                getPreferences(0).edit().putString("host:"+host,fingerprint).apply();
+                getPreferences(0).edit().putString(pinKey(host,port),fingerprint).apply();
                 runOnUiThread(()->{if(selected==connection)status.setText(connection.name);});
                 while(!connection.closed && session.isConnected() && !shell.isClosed()){
                     Thread.sleep(300);
                 }
             }catch(Exception error){
+                if(fingerprint.isEmpty()&&pin.seen!=null){
+                    String observed=pin.seen;
+                    runOnUiThread(()->confirmFirstHost(connection,host,port,user,observed,password,pem,remember,requireAuth));
+                    return;
+                }
                 String reason=pin.seen!=null&&!pin.seen.equals(fingerprint) ?
                         "Host key differs. Observed "+pin.seen+" · verify on the Pi before trusting it." :
                         "SSH connection or authentication failed.";
