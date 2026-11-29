@@ -64,8 +64,17 @@ internal class MeshRepository(app: Application) {
     fun markRead(origin: String, row: ChatRow) = store.markRead(scope(origin, row.ref.radio), row.thread.unread)
     fun sync(origin: String, radio: Radio) {
         val key = scope(origin, radio)
-        val sync = get(origin, "/api/sync/${radio.label}?watch=" + store.pendingIds(key))
-        store.applyPreview(key, sync)
+        val path = "/api/sync/${radio.label}?watch=" + store.pendingIds(key)
+        if (preferences.getBoolean("mesh_enabled", true)) {
+            store.applyPreview(key, get(origin, path))
+        } else {
+            repeat(5) {
+                val cursor = store.cursor(key)
+                val sync = get(origin, if (cursor < 0) path else "$path&after=$cursor")
+                store.apply(key, sync, true)
+                if (cursor < 0 || !sync.optBoolean("more")) return
+            }
+        }
     }
 
     fun get(origin: String, path: String): JSONObject = HubClient.request(origin, path, "GET", null)
@@ -168,9 +177,11 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var pairRequest: kotlinx.coroutines.Job? = null
     fun pair() {
+        if (pairRequest?.isActive == true) return
         val origin = view.value.origin
-        viewModelScope.launch {
+        pairRequest = viewModelScope.launch {
             runCatching { withContext(Dispatchers.IO) { repository.pairing.request(origin) } }
                 .onSuccess { result ->
                     view.update { if (it.origin != origin) it else it.copy(pairing = result, paired = result.status == "approved", error = null) }

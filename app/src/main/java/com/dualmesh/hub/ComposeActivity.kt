@@ -444,6 +444,15 @@ private fun LocalRadios(state: Dashboard, network: (String) -> Unit, configure: 
 private fun PairingPage(state: Dashboard, model: MeshViewModel) {
     var address by remember(state.origin) { mutableStateOf(state.origin) }
     var confirmForget by remember { mutableStateOf(false) }
+    var discover by remember { mutableStateOf(false) }
+    var servers by remember { mutableStateOf<List<String>>(emptyList()) }
+    val context = LocalContext.current
+    DisposableEffect(context, discover) {
+        val discovery = if (discover) PiDiscovery(context, { servers = (servers + it).distinct() },
+            { discover = false; model.fail("Local discovery is unavailable. Enter the Pi address.") }) else null
+        discovery?.start()
+        onDispose { discovery?.stop() }
+    }
     LaunchedEffect(state.pairing?.id, state.pairing?.status, state.origin) {
         if (state.pairing?.status == "pending") while (true) { delay(3_000); model.pair() }
     }
@@ -451,7 +460,14 @@ private fun PairingPage(state: Dashboard, model: MeshViewModel) {
         item {
             OutlinedTextField(address, { address = it }, label = { Text("Pi IP address or hostname") },
                 modifier = Modifier.fillMaxWidth(), singleLine = true)
-            TextButton(onClick = { model.connect(address) }) { Text("Save address") }
+            Row {
+                TextButton(onClick = { model.connect(address) }) { Text("Save address") }
+                TextButton(onClick = { discover = !discover }) { Text(if (discover) "Stop discovery" else "Discover Pi") }
+            }
+            if (discover && servers.isEmpty()) Text("Looking for advertised DualMesh servers")
+            servers.forEach { server ->
+                SettingRow(server, "Verify this server over HTTPS during pairing") { address = server; discover = false }
+            }
         }
         item { Group("Device pairing") {
             Text(if (state.paired) "Paired. Administrative requests use the saved device credential."

@@ -18,12 +18,20 @@ In the app, open **Settings → Pi connection**. Enter the existing Pi address a
 
 The Pi checks the device credential on every administrative request. The credential persists across restarts and can be independently revoked. To revoke a lost phone from the Pi console, run `./.venv/bin/python pairing.py list`, check the device ID, and run `./.venv/bin/python pairing.py revoke DEVICE_ID`. Re-pair an intentionally revoked phone to restore access.
 
+## Optional service discovery
+
+If Avahi is available, advertise `_dualmesh._tcp` on the Pi. Use the hostname on your trusted HTTPS certificate in the TXT record. An advertisement only makes the address selectable. Pairing still requires HTTPS verification and local approval.
+
+```sh
+avahi-publish-service "DualMesh HUB" _dualmesh._tcp 8080 "hostname=your-pi.local"
+```
+
 ## Scope
 
 - Compose owns the launcher and the primary Chats, Nodes, Map, My Nodes and Settings destinations. The existing Android SSH terminal and several advanced management paths are reused during the migration.
 - Mesh actions carry an explicit USA or Philly scope. The combined dashboard does not send a message without a specific conversation radio.
 - The Pi update protects API writes that previously accepted anonymous clients. Retained legacy server credentials still authorize valid legacy requests. Build 7 clients that sent requests without Authorization need the original Pi server for rollback.
 - The terminal uses a saved, verified profile for the Pi address when exactly one is available. Initial SSH setup and OS permissions remain separate from app pairing.
-- Device service discovery, automatic SSH key provisioning, authorized MeshMapper uploads and full reference parity are not covered by this preview.
+- Automatic SSH key provisioning, authorized MeshMapper uploads and full reference parity are not covered by this preview.
 - Use official OpenFreeMap vector styles and on-map attribution. [OpenFreeMap integration documentation](https://openfreemap.org/quick_start/)
 - The official KiekR v0.8.2 Beta package was inspected for architectural dependencies. No source license for adapting the app was verified. [KiekR official release](https://kiekr.app/)
