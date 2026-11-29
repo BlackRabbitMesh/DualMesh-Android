@@ -109,7 +109,7 @@ public final class TerminalActivity extends Activity {
         HorizontalScrollView scroll=new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout keys=ui.row();
-        addKey(keys,"Esc","\u001b"); addKey(keys,"Tab","\t");
+        addKey(keys,"Esc","\u001b"); addKey(keys,"Tab","\t"); addKey(keys,"Enter","\r");
         keys.addView(ui.pill("Ctrl",false,()->{control=!control; toast(control?"Ctrl is armed":"Ctrl released");}));
         addKey(keys,"↑","\u001b[A"); addKey(keys,"↓","\u001b[B"); addKey(keys,"←","\u001b[D"); addKey(keys,"→","\u001b[C");
         keys.addView(ui.pill("Copy",false,()->clipboard().setPrimaryClip(ClipData.newPlainText("Terminal selection",selection))));
@@ -161,18 +161,25 @@ public final class TerminalActivity extends Activity {
         Switch remember=new Switch(this); remember.setText("Save credentials on this device");
         for(EditText value:new EditText[]{endpoint,port,user,fingerprint,password,pem}) content.addView(value);
         content.addView(remember);
+        Switch biometric=new Switch(this);biometric.setText("Require device authentication for saved credentials");
+        biometric.setVisibility(android.os.Build.VERSION.SDK_INT>=30?View.VISIBLE:View.GONE);
+        content.addView(biometric);
         content.addView(ui.label("Verify the host fingerprint on the Pi before connecting.",13,ui.muted));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("SSH connection").setView(scroll)
                 .setNegativeButton("Cancel",null).setNeutralButton("Load saved",null).setPositiveButton("Connect",null).create();
         dialog.setOnShowListener(ignored->{
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->{
-                try {
-                    String key=credentialKey(endpoint.getText().toString().trim(),port.getText().toString().trim(),user.getText().toString().trim());
-                    String value=getPreferences(0).getString(key,"");
-                    if(value.isEmpty()){toast("No saved credential for this account.");return;}
-                    JSONObject data=new JSONObject(openCredential(value,key));
-                    password.setText(data.optString("password"));pem.setText(data.optString("pem"));
-                }catch(Exception error){toast("Could not unlock saved credentials.");}
+                String key=credentialKey(endpoint.getText().toString().trim(),port.getText().toString().trim(),user.getText().toString().trim());
+                Runnable unlock=()->{
+                    try {
+                        String value=getPreferences(0).getString(key,"");
+                        if(value.isEmpty()){toast("No saved credential for this account.");return;}
+                        JSONObject data=new JSONObject(openCredential(value,key));
+                        password.setText(data.optString("password"));pem.setText(data.optString("pem"));
+                    }catch(Exception error){toast("Could not unlock saved credentials.");}
+                };
+                if(getPreferences(0).getBoolean(key+":auth",false))authenticate(unlock);
+                else unlock.run();
             });
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
                 String hostname=endpoint.getText().toString().trim(), account=user.getText().toString().trim();
@@ -184,11 +191,29 @@ public final class TerminalActivity extends Activity {
                        toast("Enter the host, credentials and a verified SHA256 fingerprint.");return;
                     }
                     dialog.dismiss();
-                    begin(hostname,number,account,trusted,pass,privateKey,remember.isChecked());
+                    begin(hostname,number,account,trusted,pass,privateKey,remember.isChecked(),biometric.isChecked());
                 }catch(NumberFormatException error){port.setError("Use port 1–65535");}
             });
         });
         dialog.show();
+    }
+
+    private void authenticate(Runnable action){
+        if(android.os.Build.VERSION.SDK_INT<30){toast("Device authentication is unavailable on this Android version.");return;}
+        int methods=android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG |
+                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+        android.hardware.biometrics.BiometricManager manager=getSystemService(android.hardware.biometrics.BiometricManager.class);
+        if(manager==null||manager.canAuthenticate(methods)!=android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS){
+            toast("Set up device authentication in Android settings first.");return;
+        }
+        new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Unlock SSH credentials")
+                .setAllowedAuthenticators(methods).build().authenticate(new android.os.CancellationSignal(),
+                getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+            @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){
+                if(!isDestroyed())action.run();
+            }
+            @Override public void onAuthenticationError(int code,CharSequence error){if(!isDestroyed())toast(error.toString());}
+        });
     }
 
     private String credentialKey(String host,String port,String user){return "ssh:"+user+"@"+host+":"+port;}
@@ -214,7 +239,7 @@ public final class TerminalActivity extends Activity {
         return new String(cipher.doFinal(Base64.decode(fields[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
     }
 
-    private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember){
+    private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember,boolean requireAuth){
         if(connections.size()>=5){toast("Close a session before opening another.");return;}
         Connection connection=new Connection(user+"@"+host+":"+port);
         connections.put(java.util.UUID.randomUUID().toString(),connection);
@@ -245,7 +270,7 @@ public final class TerminalActivity extends Activity {
                     try{
                         String key=credentialKey(host,Integer.toString(port),user);
                         String data=new JSONObject().put("password",password).put("pem",pem).toString();
-                        getPreferences(0).edit().putString(key,sealCredential(data,key)).apply();
+                        getPreferences(0).edit().putString(key,sealCredential(data,key)).putBoolean(key+":auth",requireAuth).apply();
                     }catch(Exception ignored){runOnUiThread(()->toast("Connection opened. Credential could not be saved."));}
                 }
                 getPreferences(0).edit().putString("host:"+host,fingerprint).apply();
@@ -308,9 +333,9 @@ public final class TerminalActivity extends Activity {
         writes.execute(()->{try{connection.input.write(bytes);connection.input.flush();}catch(Exception ignored){}});
     }
     private void tools(){
-        String[] labels={"Service status","Live logs","System resources","USB devices","Network status","Backup database","Restart services","Reboot Pi","Verify latest Pi update","Apply latest Pi update","Command history"};
+        String[] labels={"Service status","Live logs","System resources","USB devices","Network status","Backup database","Restart services","Reboot Pi","Verify latest Pi update","Apply latest Pi update","Command history / favorites"};
         String[] commands={"systemctl status dualmesh.service dualmesh-dashboard.service --no-pager",
-            "journalctl -f -u dualmesh.service -u dualmesh-dashboard.service","uptime; free -h; df -h /home/pi; cat /sys/class/thermal/thermal_zone0/temp",
+            "journalctl -f -u dualmesh.service -u dualmesh-dashboard.service","uptime; top -bn1 | head -n 4; free -h; df -h /home/pi; cat /sys/class/thermal/thermal_zone0/temp",
             "lsusb; ls -l /dev/serial/by-id","ip -brief addr; ip route",
             "python3 -c 'import sqlite3,time; src=sqlite3.connect(\"file:/home/pi/dualmesh/dualmesh.db?mode=ro\",uri=True); dst=sqlite3.connect(\"dualmesh-backup-\"+str(time.time_ns())+\".db\"); src.backup(dst)'",
             "sudo systemctl restart dualmesh.service dualmesh-dashboard.service","sudo systemctl reboot",
@@ -319,8 +344,7 @@ public final class TerminalActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Pi management").setItems(labels,(dialog,index)->{
             if(selected==null||selected.closed){toast("Open an authenticated SSH session first.");return;}
             if(index==commands.length){
-                new AlertDialog.Builder(this).setTitle("Shortcut history").setItems(commandHistory.toArray(new String[0]),
-                        (history,i)->send(commandHistory.get(i),false)).setNegativeButton("Done",null).show();
+                showCommandHistory();
                 return;
             }
             Runnable queue=()->{commandHistory.add(commands[index]);send(commands[index]+"\r",false);};
@@ -329,6 +353,21 @@ public final class TerminalActivity extends Activity {
                     .setNegativeButton("Cancel",null).setPositiveButton("Continue",(confirm,which)->queue.run()).show();
             else queue.run();
         }).show();
+    }
+    private void showCommandHistory(){
+        java.util.Set<String> stored=getPreferences(0).getStringSet("favorites",java.util.Collections.emptySet());
+        ArrayList<String> choices=new ArrayList<>(stored);
+        for(String command:commandHistory)if(!choices.contains(command))choices.add(command);
+        if(choices.isEmpty()){toast("Run a management shortcut to add it to history.");return;}
+        new AlertDialog.Builder(this).setTitle("Shortcut history and favorites").setItems(choices.toArray(new String[0]),(dialog,index)->{
+            String command=choices.get(index);
+            new AlertDialog.Builder(this).setTitle("SSH shortcut").setMessage(command).setNegativeButton("Cancel",null)
+                .setNeutralButton(stored.contains(command)?"Unfavorite":"Favorite",(view,id)->{
+                    java.util.Set<String> copy=new java.util.HashSet<>(stored);
+                    if(!copy.remove(command))copy.add(command);
+                    getPreferences(0).edit().putStringSet("favorites",copy).apply();
+                }).setPositiveButton("Insert for review",(view,id)->send(command,false)).show();
+        }).setNegativeButton("Done",null).show();
     }
     private final class Bridge{
         @JavascriptInterface public void input(String text){runOnUiThread(()->{if(!isDestroyed())send(text,true);});}

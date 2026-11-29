@@ -13,10 +13,15 @@ def adb(*args, output=None):
 
 
 def find(label, click=False):
-    for _ in range(6):
-        adb("shell", "uiautomator", "dump", "/sdcard/dualmesh-window.xml", output=subprocess.DEVNULL)
-        result = adb("shell", "cat", "/sdcard/dualmesh-window.xml", output=subprocess.PIPE)
-        tree = ET.fromstring(result.stdout)
+    for _ in range(8):
+        try:
+            adb("shell","rm","-f","/sdcard/dualmesh-window.xml",output=subprocess.DEVNULL)
+            adb("shell","uiautomator","dump","/sdcard/dualmesh-window.xml",output=subprocess.DEVNULL)
+            result=adb("shell","cat","/sdcard/dualmesh-window.xml",output=subprocess.PIPE)
+            tree=ET.fromstring(result.stdout)
+        except (subprocess.CalledProcessError,subprocess.TimeoutExpired,ET.ParseError):
+            time.sleep(1)
+            continue
         for node in tree.iter("node"):
             desc, text = node.get("content-desc", ""), node.get("text", "")
             if desc != label and text != label and not desc.startswith(label + ", "):
@@ -29,6 +34,7 @@ def find(label, click=False):
                 time.sleep(.65)
             return
         time.sleep(.7)
+    adb("logcat","-d","-s","AndroidRuntime:E","DualMesh:E",output=None)
     raise RuntimeError(f"Missing visible control: {label}")
 
 
@@ -52,7 +58,7 @@ def capture(name, size):
     adb("shell","wm","density","160")
     adb("shell","wm","size",size)
     adb("shell","am","force-stop",PACKAGE)
-    adb("shell","am","start","-n",PACKAGE + "/.MainActivity")
+    adb("shell","am","start","-W","-n",PACKAGE + "/.MainActivity")
     find("Frequency")
     shot(folder,"01-home")
     tap("Reception · open packet monitor")
@@ -94,7 +100,7 @@ def verify_ssh():
     adb("reverse","tcp:2222","tcp:2222")
     adb("shell","wm","size","400x820")
     adb("shell","am","force-stop",PACKAGE)
-    adb("shell","am","start","-n",PACKAGE+"/.MainActivity")
+    adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
     find("Frequency")
     tap("More")
     tap_scrolling("Pi terminal")
@@ -110,6 +116,9 @@ def verify_ssh():
     if not fixture.shell.wait(25) or not fixture.output.wait(5):
         raise RuntimeError("Authenticated Android SSH PTY did not connect")
     find("pi@127.0.0.1:2222")
+    tap("Enter")
+    if not fixture.send_enter.wait(10):
+        raise RuntimeError("Terminal keystroke did not reach the authenticated SSH PTY")
     time.sleep(1.5)
     shot(Path("screenshots")/"standard-dark","11-ssh-fixture")
     adb("reverse","--remove","tcp:2222")

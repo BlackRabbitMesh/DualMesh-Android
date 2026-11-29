@@ -1373,7 +1373,9 @@ public final class MainActivity extends Activity {
 
     private void messageOptions(Conversations.Message message) {
         boolean resend = message.outgoing && java.util.Arrays.asList("failed","unconfirmed","ACK timed out").contains(message.status);
-        String[] actions = resend ? new String[]{"Details","Copy","Reply","Resend"} : new String[]{"Details","Copy","Reply"};
+        String[] actions = resend ? new String[]{"Details","Copy","Reply","Resend"} :
+                !message.outgoing && hasHelpCommands(message.body) ? new String[]{"Details","Copy","Reply","Import help commands"} :
+                        new String[]{"Details","Copy","Reply"};
         new AlertDialog.Builder(this).setTitle("Message options").setItems(actions,(dialog,index) -> {
             if (index==0) {
                 String detail=radio+" · "+currentThreadTitle()+"\n"+DateFormat.getDateTimeInstance().format(new Date(message.time))
@@ -1384,7 +1386,9 @@ public final class MainActivity extends Activity {
                 getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
                         android.content.ClipData.newPlainText("Mesh message",message.body));
             } else if (composer!=null) {
-                if (index==3) {
+                if (index==3 && !resend) {
+                    importHelpCommands(message.body);
+                } else if (index==3) {
                     new AlertDialog.Builder(this).setTitle("Resend message?")
                             .setMessage("The original may already have reached the mesh. This sends a new copy.")
                             .setNegativeButton("Cancel",null).setPositiveButton("Resend",(confirm,which) -> retryMessage(message.body)).show();
@@ -1396,6 +1400,37 @@ public final class MainActivity extends Activity {
                 }
             }
         }).show();
+    }
+
+    private java.util.List<String> helpNames(String body){
+        String prefix=commandPrefix();
+        if(prefix.isEmpty())return java.util.Collections.emptyList();
+        java.util.regex.Matcher matcher=java.util.regex.Pattern.compile("(?<![A-Za-z0-9])"+java.util.regex.Pattern.quote(prefix)
+                +"([A-Za-z0-9_-]{1,40})").matcher(body);
+        java.util.LinkedHashSet<String> names=new java.util.LinkedHashSet<>();
+        while(matcher.find()&&names.size()<30)names.add(matcher.group(1));
+        return new ArrayList<>(names);
+    }
+    private boolean hasHelpCommands(String body){return !helpNames(body).isEmpty();}
+    private void importHelpCommands(String body){
+        java.util.List<String> names=helpNames(body);
+        String scoped=profileKey("custom_commands");
+        new AlertDialog.Builder(this).setTitle("Add to this bot profile?")
+                .setMessage(String.join(", ",names)+"
+Descriptions and parameters are unavailable in this response.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Add",(dialog,id)->{
+                    JSONArray entries=localCommands();
+                    java.util.Set<String> existing=new java.util.HashSet<>();
+                    for(int i=0;i<entries.length();i++){
+                        JSONObject entry=entries.optJSONObject(i);if(entry!=null)existing.add(entry.optString("command"));
+                    }
+                    try{
+                        for(String name:names)if(entries.length()<100&&existing.add(name))
+                            entries.put(new JSONObject().put("command",name).put("description","Imported from a received help response"));
+                        prefs.edit().putString(scoped,entries.toString()).apply();
+                        toast("Bot profile updated");
+                    }catch(org.json.JSONException ignored){}
+                }).show();
     }
 
     private void retryMessage(String body) {
@@ -1940,7 +1975,9 @@ public final class MainActivity extends Activity {
                 }else{
                     JSONArray custom=data.optJSONArray("custom");
                     if(custom==null||custom.length()>100){toast("Invalid command profile.");return;}
-                    prefs.edit().putString("custom_commands",custom.toString()).putString("command_prefix",data.optString("prefix","!")).apply();
+                    String prefix=data.optString("prefix","!");
+                    if(prefix.length()>8){toast("Invalid command prefix.");return;}
+                    prefs.edit().putString(profileKey("custom_commands"),custom.toString()).putString(profileKey("command_prefix"),prefix).apply();
                     toast("Command profile imported");
                 }
             },null,true);
@@ -2043,10 +2080,11 @@ public final class MainActivity extends Activity {
         form.addView(ui.label("Use status, telemetry, a documented get/set command, or reboot.",13,ui.muted));
         form.addView(admin);form.addView(credential);form.addView(command);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
-                .setView(form).setNegativeButton("Close",null).setNeutralButton("Command reference",(view,id)->startActivity(new Intent(Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://github.com/meshcore-dev/MeshCore/blob/main/docs/cli_commands.md"))))
+                .setView(form).setNegativeButton("Close",null).setNeutralButton("Presets / reference",null)
                 .setPositiveButton("Run",null).create();
-        dialog.setOnShowListener(ignored->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
+        dialog.setOnShowListener(ignored->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->repeaterPresetPicker(endpoint,command));
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
             String token=admin.getText().toString().trim(),password=credential.getText().toString(),text=command.getText().toString().trim();
             if(token.length()<32||password.isEmpty()||text.isEmpty()){toast("Credentials and command are required.");return;}
             boolean disruptive=text.startsWith("set ")||text.equals("reboot");
@@ -2061,8 +2099,28 @@ public final class MainActivity extends Activity {
                     .setMessage(network+" · "+text+"\nThis may disconnect the repeater. The command will not be retried automatically.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Send once",(confirm,id)->run.run()).show();
             else run.run();
-        }));
+            });
+        });
         dialog.show();
+    }
+    private void repeaterPresetPicker(String endpoint,EditText command){
+        submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
+            JSONArray presets=data.optJSONArray("presets");
+            ArrayList<JSONObject> values=new ArrayList<>();ArrayList<String> titles=new ArrayList<>();
+            titles.add("Open official remote CLI reference");
+            if(presets!=null)for(int i=0;i<presets.length();i++){
+                JSONObject preset=presets.optJSONObject(i);
+                if(preset!=null&&preset.optBoolean("applicable")){values.add(preset);titles.add(preset.optString("name")+" · "+presetLine(preset));}
+            }
+            new AlertDialog.Builder(this).setTitle("Repeater preset preview").setItems(titles.toArray(new String[0]),(dialog,index)->{
+                if(index==0)startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/meshcore-dev/MeshCore/blob/main/docs/cli_commands.md")));
+                else{
+                    JSONObject preset=values.get(index-1);
+                    command.setText("set radio "+preset.optString("freq")+","+preset.optString("bw")+","+preset.optString("sf")+","+preset.optString("cr"));
+                    toast("Review and confirm to send. Firmware applies the change after reboot.");
+                }
+            }).setNegativeButton("Cancel",null).show();
+        },null,true);
     }
     private void pollRepeater(String endpoint,String network,long id,String token,int count,View runButton){
         if(isDestroyed())return;
@@ -2078,8 +2136,12 @@ public final class MainActivity extends Activity {
         },()->runButton.setEnabled(true),true);
     }
 
+    private String profileKey(String field){
+        return thread==null?field:field+":"+scope()+"|"+thread;
+    }
+    private String commandPrefix(){return prefs.getString(profileKey("command_prefix"),prefs.getString("command_prefix","!"));}
     private JSONArray localCommands(){
-        try{return new JSONArray(prefs.getString("custom_commands","[]"));}
+        try{return new JSONArray(prefs.getString(profileKey("custom_commands"),prefs.getString("custom_commands","[]")));}
         catch(org.json.JSONException invalid){return new JSONArray();}
     }
     private void commandLibrary(){
@@ -2105,7 +2167,7 @@ public final class MainActivity extends Activity {
                 for(JSONObject command:all){
                     String name=command.optString("command"),description=command.optString("description"),params=command.optString("parameters");
                     if(!Conversations.matches(query.toLowerCase(Locale.ROOT),name,description,params))continue;
-                    String prefix=prefs.getString("command_prefix","!");
+                    String prefix=commandPrefix();
                     LinearLayout line=item(list,"bot",prefix+name+(params.isEmpty()?"":" "+params),description,"",()->{
                         if(target==null){copyText("Bot command",prefix+name+(params.isEmpty()?"":" "));toast("Command copied");}
                         else{target.setText(prefix+name+(params.isEmpty()?"":" "));target.setSelection(target.length());target.requestFocus();}
@@ -2123,14 +2185,14 @@ public final class MainActivity extends Activity {
     }
     private void commandProfiles(){
         LinearLayout form=dialogFields();
-        EditText prefix=field("Command prefix",prefs.getString("command_prefix","!"),true);
+        EditText prefix=field("Command prefix",commandPrefix(),true);
         EditText command=field("New custom command","",true),description=field("Description","",true);
         form.addView(prefix);form.addView(command);form.addView(description);
         new AlertDialog.Builder(this).setTitle("Command profile").setView(form).setNegativeButton("Cancel",null)
                 .setNeutralButton("Transfer",(dialog,id)->new AlertDialog.Builder(this).setTitle("Transfer command profile")
                     .setItems(new String[]{"Import JSON","Export JSON"},(transfer,index)->{
                         if(index==0)importJson("commands");
-                        else try{exportJson("dualmesh-commands.json",new JSONObject().put("prefix",prefs.getString("command_prefix","!"))
+                        else try{exportJson("dualmesh-commands.json",new JSONObject().put("prefix",commandPrefix())
                                 .put("custom",localCommands()));}catch(org.json.JSONException ignored){}
                     }).show()).setPositiveButton("Save",(dialog,id)->{
                     String value=prefix.getText().toString().trim();
@@ -2142,7 +2204,7 @@ public final class MainActivity extends Activity {
                         try{list.put(new JSONObject().put("command",name).put("description",description.getText().toString()));}
                         catch(org.json.JSONException ignored){}
                     }
-                    prefs.edit().putString("command_prefix",value).putString("custom_commands",list.toString()).apply();
+                    prefs.edit().putString(profileKey("command_prefix"),value).putString(profileKey("custom_commands"),list.toString()).apply();
                 }).show();
     }
     private void botTemplates(JSONObject library){

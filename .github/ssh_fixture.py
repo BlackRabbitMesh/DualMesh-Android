@@ -63,9 +63,14 @@ class Fixture:
                     self.output.set()
                     channel.settimeout(15)
                     try:
-                        if b"\r" in channel.recv(1024):
-                            self.send_enter.set()
-                            channel.send(b"\r\nEnter received\r\npi@fixture:~$ ")
+                        while True:
+                            data=channel.recv(1024)
+                            if not data:
+                                break
+                            if b"\r" in data:
+                                self.send_enter.set()
+                                channel.send(b"\r\nEnter received\r\npi@fixture:~$ ")
+                                break
                     except OSError:
                         pass
                     threading.Event().wait(15)
