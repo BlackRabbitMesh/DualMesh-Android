@@ -6,6 +6,7 @@ import time
 
 from flask import jsonify, request
 from meshcore import EventType
+from meshcore.lpp_json_encoder import lpp_json_encoder
 
 from monitoring import admin_token, authorize, decode_secret, parse_command, seal_secret
 
@@ -212,6 +213,8 @@ async def run(mc,radio,connect):
                 value=await asyncio.wait_for(reader(mc.contacts[key],timeout=12),timeout=18)
                 if command=="status" and isinstance(value,dict):
                     value=dict(value,round_trip_ms=round((time.monotonic()-started)*1000))
+                if command=="telemetry" and value is not None and not isinstance(value,dict):
+                    value=dict(sensors=json.loads(json.dumps(value,default=lpp_json_encoder)))
                 state="response" if value is not None else "unconfirmed"
             else:
                 state,value=await cli(mc,key,command)

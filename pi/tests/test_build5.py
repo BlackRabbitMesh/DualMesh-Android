@@ -128,6 +128,22 @@ class Build5(unittest.TestCase):
         self.assertEqual(reply["state"],"authenticated")
         self.assertEqual(reply["result"],{"access":"guest"})
 
+    def test_repeater_telemetry_preserves_sensor_values_in_retained_history(self):
+        key="ab"*32
+        with messaging.connect() as db:
+            monitoring.save_node(db,"USA",key,{"type":2})
+        accepted=self.client.post("/api/repeater/USA",headers=self.headers,
+                                json={"key":key,"password":"fixture","command":"telemetry"})
+        self.assertEqual(accepted.status_code,202)
+        sensors=[{"channel":5,"type":"temperature","value":18.4}]
+        commands=SimpleNamespace(req_telemetry_sync=AsyncMock(return_value=sensors))
+        radio=SimpleNamespace(contacts={key:{}},commands=commands)
+        with patch.object(repeater,"login",AsyncMock(return_value={"is_admin":False})):
+            asyncio.run(repeater.run(radio,"USA",messaging.connect))
+        response=self.client.get("/api/repeater/USA/history/"+key,headers=self.headers).json
+        self.assertEqual(response["samples"][0]["payload"],{"sensors":sensors})
+        self.assertEqual(response["samples"][0]["kind"],"telemetry")
+
     def test_disabled_bot_templates_preserve_existing_rules(self):
         with messaging.connect() as db:
             db.execute("INSERT INTO bot_rules VALUES('USA','!existing','Existing reply',1)")

@@ -2752,13 +2752,7 @@ public final class MainActivity extends Activity {
                 area.addView(ui.pill("Historical readings",false,()->withAdmin(endpoint,token->submit(
                     ()->HubClient.request(endpoint,"/api/repeater/"+network+"/history/"+key,"GET",null,token),data->{
                         JSONArray samples=data.optJSONArray("samples");
-                        StringBuilder historyText=new StringBuilder();
-                        if(samples!=null)for(int i=0;i<Math.min(samples.length(),10);i++){
-                            JSONObject sample=samples.optJSONObject(i);if(sample==null)continue;
-                            historyText.append(shortTime((long)(sample.optDouble("at")*1000))).append(" · ").append(sample.optString("kind"))
-                                    .append("\n").append(repeaterText(sample.opt("payload"))).append("\n\n");
-                        }
-                        output.setText(historyText.length()==0?"No sampled readings":historyText.toString());
+                        repeaterHistory(network,samples);
                     },null,true))));
             }else if("Radio".equals(selected)){
                 repeaterChoice(area,command,run,"Read radio settings","get radio");
@@ -2805,6 +2799,70 @@ public final class MainActivity extends Activity {
         page.accept("Network");
         fullScreenPage(network+" · "+Conversations.contactName(contact),outer);
     }
+    private void repeaterHistory(String network,JSONArray samples){
+        LinearLayout body=dialogFields();
+        ScrollView scroll=new ScrollView(this);scroll.addView(body);
+        fullScreenPage(network+" · Repeater history",scroll);
+        if(samples==null||samples.length()==0){empty(body,"No retained readings","Request status or telemetry first.");return;}
+        java.util.Map<String,ArrayList<Double>> series=new java.util.LinkedHashMap<>();
+        for(int i=samples.length()-1;i>=0;i--){
+            JSONObject sample=samples.optJSONObject(i);if(sample==null)continue;
+            JSONObject values=object(sample,"payload");
+            if("status".equals(sample.optString("kind"))){
+                addHistoryValue(series,"Battery (V)",values.optDouble("bat")/1000);
+                addHistoryValue(series,"RSSI (dBm)",values.optDouble("last_rssi"));
+                addHistoryValue(series,"SNR (dB)",values.optDouble("last_snr"));
+                addHistoryValue(series,"Packets received",values.optDouble("nb_recv"));
+                addHistoryValue(series,"Packets transmitted",values.optDouble("nb_sent"));
+            }
+            JSONArray sensors=values.optJSONArray("sensors");
+            if(sensors!=null)for(int j=0;j<sensors.length();j++){
+                JSONObject sensor=sensors.optJSONObject(j);
+                if(sensor!=null&&"temperature".equals(sensor.optString("type")))
+                    addHistoryValue(series,"Temperature "+sensor.optInt("channel")+" (°C)",sensor.optDouble("value"));
+            }
+        }
+        for(java.util.Map.Entry<String,ArrayList<Double>> item:series.entrySet()){
+            ArrayList<Double> readings=item.getValue();
+            double min=java.util.Collections.min(readings),max=java.util.Collections.max(readings);
+            LinearLayout card=card(body);
+            card.addView(ui.strong(item.getKey(),14));
+            card.addView(ui.label(String.format(Locale.US,"Last %.2f · Range %.2f–%.2f · %d samples",
+                    readings.get(readings.size()-1),min,max,readings.size()),12,ui.muted));
+            if(readings.size()>1)card.addView(historyChart(readings,min,max),margins(-1,52,0,6,0,0));
+        }
+        section(body,"Recent readings");
+        for(int i=0;i<samples.length();i++){
+            JSONObject sample=samples.optJSONObject(i);if(sample==null)continue;
+            LinearLayout card=card(body);
+            card.addView(ui.strong(shortTime((long)(sample.optDouble("at")*1000))+" · "+sample.optString("kind"),13));
+            card.addView(ui.label(repeaterText(sample.opt("payload")),13,ui.muted));
+        }
+    }
+
+    private static void addHistoryValue(java.util.Map<String,ArrayList<Double>> series,String key,double value){
+        if(Double.isFinite(value))series.computeIfAbsent(key,ignored->new ArrayList<>()).add(value);
+    }
+
+    private View historyChart(ArrayList<Double> readings,double minimum,double maximum){
+        return new View(this){
+            private final android.graphics.Paint paint=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(android.graphics.Canvas canvas){
+                super.onDraw(canvas);
+                float margin=dp(4),width=getWidth()-2*margin,height=getHeight()-2*margin;
+                if(width<=0||height<=0)return;
+                android.graphics.Path path=new android.graphics.Path();
+                for(int i=0;i<readings.size();i++){
+                    float x=margin+width*i/(readings.size()-1);
+                    float y=margin+height*(maximum==minimum?.5f:(float)((maximum-readings.get(i))/(maximum-minimum)));
+                    if(i==0)path.moveTo(x,y);else path.lineTo(x,y);
+                }
+                paint.setColor(ui.accent);paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(2));canvas.drawPath(path,paint);
+            }
+        };
+    }
+
     private void repeaterChoice(LinearLayout area,EditText command,Runnable run,String title,String value){
         area.addView(ui.pill(title,false,()->{command.setText(value);run.run();}),margins(-2,-2,0,2,0,2));
     }
