@@ -107,3 +107,23 @@ class Build7Preview(unittest.TestCase):
             with messaging.connect() as db:
                 self.assertEqual(bot_library.rate_limits(db,"USA"),(60,2))
                 self.assertEqual(bot_library.rate_limits(db,"Philly"),(30,8))
+
+
+class Build7TrafficSearch(unittest.TestCase):
+    def test_search_resolves_names_and_matches_packet_ids(self):
+        from flask import Flask
+        import traffic
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            app = Flask(__name__)
+            traffic.install(app, messaging.connect, ("USA","Philly"))
+            with messaging.connect() as db:
+                db.execute("INSERT INTO contacts(radio,key,name,alias) VALUES(?,?,?,?)",
+                           ("USA","ab"+"1"*62,"Actual name","Station alias"))
+                db.execute("""INSERT INTO rx_packets(id,radio,at,kind,raw,signature,duplicate,path,hops,route)
+                              VALUES(42,'USA',100,'GRP_TXT','1501ab','signature',0,'ab',1,'FLOOD')""")
+                db.execute("""INSERT INTO rx_packets(id,radio,at,kind,raw,signature,duplicate,path,hops,route)
+                              VALUES(43,'Philly',100,'GRP_TXT','1501ab','another',0,'ab',1,'FLOOD')""")
+            client = app.test_client()
+            self.assertEqual([p["id"] for p in client.get("/api/traffic?q=Station+alias").json["packets"]],[42])
+            self.assertEqual([p["id"] for p in client.get("/api/traffic?q=42").json["packets"]],[42])

@@ -205,17 +205,39 @@ def install(app,connect,radios):
         route=request.args.get("route","")[:32]
         limit=min(5000,max(1,request.args.get("limit",120,type=int)))
         before=request.args.get("before",0,type=int)
-        terms=["(?='All' OR radio=?)","(?='' OR kind=?)","(?='' OR route=?)",
-               "(?='' OR instr(lower(raw||' '||kind||' '||coalesce(channel,'')||' '||coalesce(decoded,'')),?)>0)",
-               "(?=0 OR id<?)"]
-        args=[radio,radio,kind,kind,route,route,query,query,before,before]
+        terms=["(?='All' OR radio=?)","(?='' OR kind=?)","(?='' OR route=?)","(?=0 OR id<?)"]
+        args=[radio,radio,kind,kind,route,route,before,before]
         if request.args.get("unique")=="1":
             terms.append("duplicate=0")
         ordering=dict(latest="id DESC",oldest="id",strongest="rssi IS NULL,rssi DESC,id DESC")[sort]
         with connect() as db:
-            rows=db.execute("SELECT * FROM rx_packets WHERE "+" AND ".join(terms)+f" ORDER BY {ordering} LIMIT ?",(*args,limit))
             known=identities(db,radios)
-            packets=[enrich(dict(row),known[row["radio"]]) for row in rows]
+            if query:
+                # Prefilter candidate name matches using path bytes or the public advert payload.
+                # Match against enriched authenticated identities before returning the result.
+                keys={net:[key for key,name in names.items() if name and query in name.casefold()]
+                      for net,names in known.items()}
+                terms.append("""(instr(lower(raw||' '||kind||' '||signature||' '||coalesce(path,'')||' '||
+                                   coalesce(channel,'')||' '||coalesce(decoded,'')),?)>0 OR CAST(id AS TEXT)=?
+                                   OR EXISTS(SELECT 1 FROM json_each(?) WHERE
+                                       instr(coalesce(rx_packets.path,''),substr(value,1,2))>0 OR
+                                       (kind='ADVERT' AND instr(raw,value)>0)))""")
+                args.extend((query,query,json.dumps([key for names in keys.values() for key in names])))
+            page_size=limit if not query else min(5000,max(200,limit*4))
+            rows=db.execute("SELECT * FROM rx_packets WHERE "+" AND ".join(terms)+f" ORDER BY {ordering} LIMIT ?",(*args,page_size))
+            packets=[]
+            for row in rows:
+                packet=enrich(dict(row),known[row["radio"]])
+                if query:
+                    identities_found=packet["observed_path"]+([packet["transmitter"]] if packet["transmitter"] else [])
+                    searchable=" ".join(str(packet.get(field) or "") for field in
+                                        ("raw","kind","signature","path","channel","decoded")).casefold()
+                    if query!=str(packet["id"]) and query not in searchable and not any(
+                            query in (station.get("name") or "").casefold() for station in identities_found):
+                        continue
+                packets.append(packet)
+                if len(packets)==limit:
+                    break
             stats=[dict(row) for row in db.execute("""SELECT radio,COUNT(*) AS count,SUM(duplicate) AS duplicates,
                        AVG(rssi) AS avg_rssi,AVG(snr) AS avg_snr,MAX(rssi) AS peak_rssi FROM rx_packets GROUP BY radio""")]
             max_rows=retention(db)
