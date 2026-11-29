@@ -1,4 +1,4 @@
-"""Capture actual Build 4 screens on an Android emulator at three logical sizes."""
+"""Capture actual Build 5 screens on an Android emulator at three logical sizes."""
 from pathlib import Path
 import re
 import subprocess
@@ -24,7 +24,7 @@ def find(label, click=False):
             continue
         for node in tree.iter("node"):
             desc, text = node.get("content-desc", ""), node.get("text", "")
-            if desc != label and text != label and not desc.startswith(label + ", "):
+            if desc.casefold() != label.casefold() and text.casefold() != label.casefold() and not desc.casefold().startswith(label.casefold() + ", "):
                 continue
             left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
             if right <= left or bottom <= top:
@@ -112,6 +112,9 @@ def verify_ssh():
     adb("shell","input","text",fixture.fingerprint)
     tap("Password or private-key passphrase")
     adb("shell","input","text","fixturepass")
+    ime=adb("shell","dumpsys","input_method",output=subprocess.PIPE).stdout
+    if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
+        adb("shell","input","keyevent","4")
     tap("Connect")
     if not fixture.shell.wait(25) or not fixture.output.wait(5):
         raise RuntimeError("Authenticated Android SSH PTY did not connect")

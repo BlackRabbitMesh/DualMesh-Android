@@ -181,6 +181,7 @@ public final class TerminalActivity extends Activity {
                 if(getPreferences(0).getBoolean(key+":auth",false))authenticate(unlock);
                 else unlock.run();
             });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setContentDescription("Connect");
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
                 String hostname=endpoint.getText().toString().trim(), account=user.getText().toString().trim();
                 String trusted=fingerprint.getText().toString().trim(), pass=password.getText().toString(), privateKey=pem.getText().toString();
