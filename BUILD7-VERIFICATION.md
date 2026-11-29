@@ -13,7 +13,7 @@
 4. Set the two repository secrets. The second command reads the password interactively.
 
    ```sh
-   base64 < dualmesh.p12 | tr -d '\n' | gh secret set DUALMESH_SIGNING_STORE -R BlackRabbitMesh/DualMesh-Android
+   openssl base64 -A -in dualmesh.p12 | gh secret set DUALMESH_SIGNING_STORE -R BlackRabbitMesh/DualMesh-Android
    gh secret set DUALMESH_SIGNING_PASSWORD -R BlackRabbitMesh/DualMesh-Android
    ```
 
