@@ -8,11 +8,12 @@ import time
 import live_map
 import messaging
 import monitoring
-from dashboard import app
 
 root = Path(os.environ["RUNNER_TEMP"]) / "dualmesh-pi-fixture"
 messaging.DB = live_map.DB = root / "fixture.db"
-messaging.initialize()
+import dashboard
+dashboard.DB = messaging.DB
+app = dashboard.app
 now = int(time.time())
 stamp = datetime.fromtimestamp(now, timezone.utc).isoformat()
 
