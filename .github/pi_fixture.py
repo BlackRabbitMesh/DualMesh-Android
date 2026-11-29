@@ -33,6 +33,10 @@ with messaging.connect() as db:
             name = f"TEST {network} {role}"
             db.execute("INSERT INTO contacts(radio,key,name) VALUES(?,?,?)", (network, key, name))
             monitoring.save_node(db, network, key, dict(type=index,last_advert=now,adv_lat=latitude+.001*index,adv_lon=-75,observed_hops=1,observed_snr=8))
+        next_hop="cd" if network=="USA" else "fa"
+        next_key=next_hop+"8"*62
+        db.execute("INSERT INTO contacts(radio,key,name) VALUES(?,?,?)",(network,next_key,f"TEST {network} Second Hop"))
+        monitoring.save_node(db,network,next_key,dict(type=2,last_advert=now,adv_lat=latitude+.02,adv_lon=-74.98))
         for kind, payload in (
             ("self_info",dict(name=f"TEST {network} radio",radio_freq=frequency,radio_bw=62.5,radio_sf=7,radio_cr=5)),
             ("channel_message",dict(channel_idx=0,text=f"TEST {network}: Connected fixture message")),
@@ -41,7 +45,13 @@ with messaging.connect() as db:
                        (stamp,network,kind,json.dumps(payload)))
         db.execute("INSERT INTO bot_rules VALUES(?,'!fixture','TEST response',0)", (network,))
         db.execute("""INSERT INTO rx_packets(radio,at,kind,raw,signature,duplicate,rssi,snr,path,hops,route,channel,decoded)
-                      VALUES(?,?,'GRP_TXT',?,?,0,-72,8,?,1,'FLOOD','Public','TEST: Synthetic reception')""",
-                   (network,now,"1501"+prefix,"test-packet-"+network,prefix))
+                      VALUES(?,?,'GRP_TXT',?,?,0,-72,8,?,2,'FLOOD','Public','TEST: Synthetic reception')""",
+                   (network,now,"1502"+prefix+next_hop,"test-packet-"+network,prefix+next_hop))
+
+@app.before_request
+def fixture_heartbeat():
+    with messaging.connect() as db:
+        db.execute("UPDATE radio_state SET updated=?",(time.time(),))
+
 
 app.run(host="127.0.0.1",port=8443,ssl_context=(root/"server.crt",root/"server.key"))

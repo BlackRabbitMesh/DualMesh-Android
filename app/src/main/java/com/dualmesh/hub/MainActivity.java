@@ -1603,10 +1603,9 @@ public final class MainActivity extends Activity {
         sort.setSelection(nodeSort.equals("Name")?0:nodeSort.equals("Last heard")?1:2);
         fields.addView(ui.label("Node type",13,ui.muted)); fields.addView(role,lp(-1,48));
         fields.addView(ui.label("Sort",13,ui.muted)); fields.addView(sort,lp(-1,48));
-        new AlertDialog.Builder(this).setTitle("Filter nodes").setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Apply",(dialog,which) -> {
-                    nodeRole=(String)role.getSelectedItem(); nodeSort=(String)sort.getSelectedItem(); renderCatalog();
-                }).show();
+        ui.filterSheet("Filter nodes",fields,null,null,()->{
+            nodeRole=(String)role.getSelectedItem();nodeSort=(String)sort.getSelectedItem();renderCatalog();
+        });
     }
 
     private long lastHeard(JSONObject node) {
@@ -2114,13 +2113,11 @@ public final class MainActivity extends Activity {
         sorting.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,sorts));
         sorting.setSelection(java.util.Arrays.asList(sorts).indexOf(trafficSort));
         form.addView(type);form.addView(route);form.addView(duplicates);form.addView(sorting,lp(-1,48));
-        new AlertDialog.Builder(this).setTitle("Packet filters").setView(form).setNegativeButton("Cancel",null)
-                .setNeutralButton("Retention",(dialog,id)->retentionDialog())
-                .setPositiveButton("Apply",(dialog,id)->{
-                    trafficKind=type.getText().toString().trim().toUpperCase(Locale.ROOT);
-                    trafficRoute=route.getText().toString().trim().toUpperCase(Locale.ROOT);
-                    uniquePackets=duplicates.isChecked();trafficSort=(String)sorting.getSelectedItem();updateTraffic(true);
-                }).show();
+        ui.filterSheet("Packet filters",form,"Retention",this::retentionDialog,()->{
+            trafficKind=type.getText().toString().trim().toUpperCase(Locale.ROOT);
+            trafficRoute=route.getText().toString().trim().toUpperCase(Locale.ROOT);
+            uniquePackets=duplicates.isChecked();trafficSort=(String)sorting.getSelectedItem();updateTraffic(true);
+        });
     }
 
     private void retentionDialog(){

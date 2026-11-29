@@ -13,6 +13,7 @@ import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 final class HubUi {
@@ -96,6 +97,31 @@ final class HubUi {
         label.setSelected(selected);
         action(label, selected ? tint : surface, 24, selected ? Color.TRANSPARENT : stroke, action);
         return label;
+    }
+
+    void filterSheet(String title,View fields,String extra,Runnable extraAction,Runnable apply){
+        android.app.Dialog sheet=new android.app.Dialog(context);
+        sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root=column();
+        root.setPadding(dp(16),dp(12),dp(16),dp(16));
+        root.setBackground(shape(surface,20,stroke));
+        root.addView(strong(title,20));
+        ScrollView scroll=new ScrollView(context);
+        scroll.addView(fields);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout actions=row();
+        actions.addView(pill("Cancel",false,sheet::dismiss),new LinearLayout.LayoutParams(0,-2,1));
+        if(extraAction!=null)actions.addView(pill(extra,false,()->{sheet.dismiss();extraAction.run();}),
+                new LinearLayout.LayoutParams(0,-2,1));
+        actions.addView(pill("Apply",true,()->{sheet.dismiss();apply.run();}),new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(actions);
+        sheet.setContentView(root);
+        sheet.show();
+        android.view.Window window=sheet.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(Gravity.BOTTOM);
+        window.setLayout(-1,-2);
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
     android.app.Dialog managementPage(String title,View body){
