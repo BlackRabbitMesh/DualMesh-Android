@@ -37,7 +37,7 @@ def map_routes(db,nodes):
     from traffic import enrich, identities
     networks=("USA","Philly")
     names=identities(db,networks)
-    locations={(node["radio"],node["key"]):node for node in nodes if node["type"]==2}
+    locations={(node["radio"],node["key"]):node for node in nodes}
     routes,receptions=[],{}
     for radio in networks:
         rows=db.execute("""SELECT * FROM rx_packets WHERE radio=? AND
@@ -57,7 +57,7 @@ def map_routes(db,nodes):
             segments=[]
             for index,hop in enumerate(packet["observed_path"],1):
                 node=location(hop)
-                if node is None:
+                if node is None or node["type"]!=2:
                     if len(segment)>1:segments.append(segment)
                     segment=[]
                 else:
@@ -350,8 +350,12 @@ async function refresh(){
    const label=document.createElement('span');label.textContent=node.name||node.key.slice(0,12);
    dot.bindTooltip(label,{direction:'top'});
    const info=document.createElement('div');info.style.whiteSpace='pre-line';
+   const fixAge=data.gps?Date.now()/1000-data.gps.timestamp:null;
+   const distance=fixAge!==null&&fixAge>=0&&fixAge<30?
+     (L.latLng(data.gps.latitude,data.gps.longitude).distanceTo(dot.getLatLng())/1000).toFixed(2)+' km from phone':
+     'Distance unavailable without a recent phone fix';
    info.textContent=[label.textContent,node.radio,['Mesh node','Companion','Repeater','Room server','Sensor'][node.type]||'Mesh node',
-     'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\\n');
+     distance,'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\\n');
    if(node.type===2){
      const link=document.createElement('a');
      link.textContent='Repeater administration';
