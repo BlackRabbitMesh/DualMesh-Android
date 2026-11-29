@@ -49,6 +49,26 @@ def run():
     launch()
     tap("Both")
     find("Public")
+    # Prove that the authenticated phone can queue a message on one selected network.
+    tap("USA")
+    tap("Public")
+    find("Connected fixture message")
+    tap("Message")
+    adb("shell", "input", "text", "paired%sfixture%smessage")
+    tap("Send message")
+    sent = False
+    for _ in range(20):
+        with sqlite3.connect(fixture / "fixture.db") as db:
+            rows = db.execute("SELECT radio FROM outbox WHERE body='paired fixture message'").fetchall()
+        if rows:
+            assert rows == [("USA",)], rows
+            sent = True
+            break
+        time.sleep(1)
+    assert sent, "The authenticated Compose composer did not queue its message"
+    adb("shell", "am", "force-stop", PACKAGE)
+    launch()
+    tap("Both")
     for name, size, night in (("compact-light", "360x740", "no"), ("standard-dark", "412x880", "yes"),
                               ("wide-light", "720x1000", "no")):
         folder = Path("screenshots") / name
@@ -76,6 +96,11 @@ def run():
         tap("My Nodes")
         find("TEST USA radio")
         shot(folder, "radios")
+        if name == "wide-light":
+            tap("LoRa radio")
+            find("Choose preset")
+            shot(folder, "radio-settings")
+            back()
         tap("Map")
         find("Fit nodes")
         time.sleep(4)

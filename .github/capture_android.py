@@ -27,7 +27,8 @@ def find(label, click=False, attempts=8):
         candidates = []
         for node in tree.iter("node"):
             desc, text = node.get("content-desc", "").casefold(), node.get("text", "").casefold()
-            if desc != match and text != match and not desc.startswith(match + ", "):
+            starts = any(value.startswith(match + delimiter) for value in (desc, text) for delimiter in (", ", "\n"))
+            if desc != match and text != match and not starts:
                 continue
             left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds", "")))
             if right <= left or bottom <= top:
