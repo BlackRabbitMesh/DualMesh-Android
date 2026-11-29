@@ -1,4 +1,4 @@
-"""Capture actual Build 6 screens on an Android emulator at three logical sizes."""
+"""Capture Build 7 screens on an Android emulator in both themes."""
 from pathlib import Path
 import os
 import re
@@ -53,13 +53,31 @@ def back():
     time.sleep(.65)
 
 
+def launch_main():
+    for attempt in range(2):
+        adb("shell","input","keyevent","224")
+        adb("shell","wm","dismiss-keyguard")
+        adb("shell","am","force-stop",PACKAGE)
+        adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
+        try:
+            find("My Nodes", attempts=6)
+            return
+        except RuntimeError:
+            if attempt==0:
+                continue
+            folder=Path("screenshots")/"diagnostics"
+            folder.mkdir(parents=True,exist_ok=True)
+            shot(folder,"main-activity")
+            adb("shell","dumpsys","window","displays")
+            raise
+
+
 def capture(name, size):
     folder=Path("screenshots") / name
     folder.mkdir(parents=True,exist_ok=True)
     adb("shell","wm","density","160")
     adb("shell","wm","size",size)
-    adb("shell","am","force-stop",PACKAGE)
-    adb("shell","am","start","-W","-n",PACKAGE + "/.MainActivity")
+    launch_main()
     tap("My Nodes")
     find("Frequency")
     shot(folder,"01-home")
@@ -121,8 +139,6 @@ def verify_ssh():
     adb("shell","wm","size","400x820")
     adb("shell","am","force-stop",PACKAGE)
     adb("shell","am","start","-W","-n",PACKAGE+"/.MainActivity")
-    tap("My Nodes")
-    find("Frequency")
     tap("Settings")
     tap_scrolling("Pi terminal")
     tap("New")
