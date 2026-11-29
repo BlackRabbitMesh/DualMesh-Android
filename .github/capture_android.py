@@ -188,6 +188,15 @@ def verify_ssh():
     print("Verified Android JSch authentication, verified host fingerprint, shell command execution and xterm PTY output.")
 
 
+def set_fixture_endpoint(port):
+    adb("shell","am","force-stop",PACKAGE)
+    adb("shell","run-as",PACKAGE,"mkdir","-p","shared_prefs")
+    prefs=(f'<?xml version="1.0" encoding="utf-8"?><map><string name="url">'
+           f'https://127.0.0.1:{port}</string></map>').encode()
+    subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],
+                   input=prefs,check=True,timeout=15)
+
+
 def capture_connected():
     fixture=Path(os.environ["RUNNER_TEMP"])/"dualmesh-pi-fixture"
     cert=fixture/"server.crt"
@@ -202,9 +211,7 @@ def capture_connected():
     adb("shell","chmod","644",target)
     adb("shell","restorecon","-R","/data/misc/user/0/cacerts-added")
     adb("reverse","tcp:8443","tcp:8443")
-    adb("shell","am","force-stop",PACKAGE)
-    prefs=b'<?xml version="1.0" encoding="utf-8"?><map><string name="url">https://127.0.0.1:8443</string></map>'
-    subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],input=prefs,check=True,timeout=15)
+    set_fixture_endpoint(8443)
     try:
         for theme,night in (("light","no"),("dark","yes")):
             folder=Path("screenshots")/("connected-test-"+theme)
@@ -233,15 +240,35 @@ def capture_connected():
             tap("Nodes")
             find("TEST USA Repeater")
             shot(folder,"nodes")
-            tap("TEST USA Repeater")
+            tap_scrolling("TEST USA Room")
+            find("Copy public key")
+            shot(folder,"room-server")
+            back()
+            tap_scrolling("TEST USA Sensor")
+            find("Copy public key")
+            shot(folder,"sensor")
+            back()
+            tap_scrolling("TEST USA Repeater")
             find("Copy public key")
             shot(folder,"contact-details")
             tap("Repeater administration")
             find("Verify repeater login")
             shot(folder,"repeater-network")
+            tap("State")
+            find("Status and round-trip time")
+            shot(folder,"repeater-state")
+            tap("Console")
+            find("Run")
+            shot(folder,"repeater-console")
+            tap("Radio")
+            tap_scrolling("Enter radio settings")
+            find("Review settings")
+            shot(folder,"repeater-radio-editor")
+            back()
             back()
             back()
             tap("Chats")
+            shot(folder,"chats")
             tap("Public")
             find("Connected fixture message")
             shot(folder,"conversation")
@@ -251,7 +278,24 @@ def capture_connected():
             time.sleep(2)
             shot(folder,"map")
             tap("Settings")
+            shot(folder,"settings")
+            tap_scrolling("Bots")
+            find("!fixture")
+            shot(folder,"bots")
+            tap("!fixture")
+            find("Preview")
+            shot(folder,"bot-editor")
+            back()
+            back()
             tap_scrolling("Radio configuration")
+            tap("Channel management")
+            find("#fixture")
+            shot(folder,"channels")
+            tap("#fixture")
+            find("Review channel")
+            shot(folder,"channel-editor")
+            back()
+            back()
             tap("Radio information")
             find("Configure radio")
             tap("Configure radio")
@@ -262,26 +306,23 @@ def capture_connected():
     finally:
         adb("shell","rm","-f",target,"/data/local/tmp/dualmesh-fixture.crt")
         adb("reverse","--remove","tcp:8443")
+        set_fixture_endpoint(1)
 
 
 if __name__ == "__main__":
     adb("install","-r","emulator-app/emulator.apk")
     adb("shell","pm","grant",PACKAGE,"android.permission.POST_NOTIFICATIONS")
-    # Force a fast connection refusal for an offline screenshot session.
-    adb("shell","run-as",PACKAGE,"mkdir","-p","shared_prefs")
-    prefs = b'<?xml version="1.0" encoding="utf-8"?><map><string name="url">https://127.0.0.1:1</string></map>'
-    subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],
-                   input=prefs,check=True,timeout=15)
+    set_fixture_endpoint(1)
     (Path("screenshots")/"standard-dark").mkdir(parents=True,exist_ok=True)
     adb("shell","cmd","uimode","night","yes")
     verify_ssh()
+    capture_connected()
     adb("shell","cmd","uimode","night","no")
     capture("compact-light","320x640")
     capture("standard-light","400x820")
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")
     capture("wide-dark","720x960")
-    capture_connected()
     Path("screenshots/README.txt").write_text(
         "Actual Android API 35 emulator captures. No physical Pi/radios were attached.\n"
         "Standard captures use an offline Pi. Connected-test captures use synthetic, visibly TEST-labeled data from local HTTPS Pi API endpoints.\n"
