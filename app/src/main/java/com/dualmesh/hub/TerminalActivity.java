@@ -397,8 +397,15 @@ public final class TerminalActivity extends Activity {
         @JavascriptInterface public void selection(String text){runOnUiThread(()->selection=text);}
         @JavascriptInterface public void ready(){runOnUiThread(()->{if(!isDestroyed()){ready=true;if(selected!=null)deliver(selected.history);}});}
         @JavascriptInterface public void resize(int width,int height){runOnUiThread(()->{
-            cols=Math.max(20,Math.min(300,width));rows=Math.max(5,Math.min(150,height));
-            if(selected!=null&&selected.shell!=null&&!selected.closed)selected.shell.setPtySize(cols,rows,0,0);
+            int columns=Math.max(20,Math.min(300,width)), lines=Math.max(5,Math.min(150,height));
+            if(cols==columns&&rows==lines)return;
+            cols=columns;rows=lines;
+            Connection connection=selected;
+            if(connection!=null&&connection.input!=null&&!connection.closed){
+                writes.execute(()->{
+                    if(!connection.closed)connection.shell.setPtySize(columns,lines,0,0);
+                });
+            }
         });}
     }
     static final class Fingerprint implements HostKeyRepository{

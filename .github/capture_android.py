@@ -1,5 +1,6 @@
 """Capture actual Build 6 screens on an Android emulator at three logical sizes."""
 from pathlib import Path
+import os
 import re
 import subprocess
 import time
@@ -101,8 +102,8 @@ def tap_scrolling(label):
 
 
 def verify_ssh():
-    from ssh_fixture import Fixture
-    fixture=Fixture()
+    fixture=Path(os.environ["RUNNER_TEMP"])/"dualmesh-sshd"
+    fingerprint=(fixture/"fingerprint").read_text().strip()
     adb("reverse","tcp:2222","tcp:2222")
     adb("shell","wm","size","400x820")
     adb("shell","am","force-stop",PACKAGE)
@@ -115,23 +116,27 @@ def verify_ssh():
     tap("22")
     adb("shell","input","keyevent","123","67","67")
     adb("shell","input","text","2222")
+    tap("pi")
+    adb("shell","input","keyevent","123","67","67")
+    adb("shell","input","text","dualmeshfixture")
     tap("Trusted SSH fingerprint (SHA256:…)")
-    adb("shell","input","text",fixture.fingerprint)
+    adb("shell","input","text",fingerprint)
     tap("Password or private-key passphrase")
     adb("shell","input","text","fixturepass")
     ime=adb("shell","dumpsys","input_method",output=subprocess.PIPE).stdout
     if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
         adb("shell","input","keyevent","4")
     tap("Connect")
-    if not fixture.shell.wait(25) or not fixture.output.wait(5):
-        raise RuntimeError("Authenticated Android SSH PTY did not connect")
-    find("pi@127.0.0.1:2222")
+    find("dualmeshfixture@127.0.0.1:2222")
     adb("shell","input","tap","140","215")
     adb("shell","input","text","echo%sdualmesh-execution-check")
     tap("Enter")
-    if not fixture.send_enter.wait(10):
-        raise RuntimeError("Shell command did not execute through the authenticated SSH PTY")
-    time.sleep(1.5)
+    try:
+        find("dualmesh-execution-check", attempts=5)
+    except RuntimeError:
+        shot(Path("screenshots")/"standard-dark","11-ssh-failure")
+        subprocess.run(["sudo","cat",str(fixture/"sshd.log")],check=False)
+        raise
     shot(Path("screenshots")/"standard-dark","11-ssh-fixture")
     adb("reverse","--remove","tcp:2222")
     print("Verified Android JSch authentication, verified host fingerprint, shell command execution and xterm PTY output.")
@@ -145,13 +150,15 @@ if __name__ == "__main__":
     prefs = b'<?xml version="1.0" encoding="utf-8"?><map><string name="url">https://127.0.0.1:1</string></map>'
     subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],
                    input=prefs,check=True,timeout=15)
+    (Path("screenshots")/"standard-dark").mkdir(parents=True,exist_ok=True)
+    adb("shell","cmd","uimode","night","yes")
+    verify_ssh()
     adb("shell","cmd","uimode","night","no")
     capture("compact-light","320x640")
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")
     capture("wide-dark","720x960")
-    verify_ssh()
     Path("screenshots/README.txt").write_text(
         "Actual Android API 35 emulator captures. No physical Pi/radios were attached.\n"
         "Connection, statistics, nodes, map and bot content reflect the offline environment.\n"
-        "The terminal capture connects to a local ephemeral SSH fixture, not to the physical Pi.\n")
+        "The terminal capture connects to a local ephemeral OpenSSH fixture, not to the physical Pi.\n")
