@@ -238,6 +238,8 @@ async def read_channel(mc,radio,slot):
         with connect() as db:
             db.execute("INSERT OR REPLACE INTO radio_channels VALUES(?,?,?)",
                        (radio,slot,result.payload.get("channel_name","")))
+        return result.payload
+    return None
 
 
 async def configure(mc,radio):
@@ -253,14 +255,23 @@ async def configure(mc,radio):
         if job["action"] == "radio":
             result = await mc.commands.set_radio(**args)
         else:
-            result = await mc.commands.set_channel(args["slot"],args["name"],decode_secret(args))
+            channel_key = decode_secret(args)
+            result = await mc.commands.set_channel(args["slot"],args["name"],channel_key)
         timeout = result.type == EventType.ERROR and isinstance(result.payload,dict) and result.payload.get("reason")=="timeout"
         state = "applied" if result.type == EventType.OK else "unconfirmed" if timeout else "rejected"
         if state == "applied":
             if job["action"] == "radio":
-                await mc.commands.send_appstart()
+                readback = await mc.commands.send_appstart()
+                fields={"freq":"radio_freq","bw":"radio_bw","sf":"radio_sf","cr":"radio_cr"}
+                if readback.type != EventType.SELF_INFO or not all(
+                        isinstance(readback.payload.get(field),(int,float)) and
+                        abs(readback.payload[field]-args[name]) <= 0.001 for name,field in fields.items()):
+                    state = "unconfirmed"
             else:
-                await read_channel(mc,radio,args["slot"])
+                readback = await read_channel(mc,radio,args["slot"])
+                expected = channel_key or hashlib.sha256(args["name"].encode()).digest()[:16]
+                if not readback or readback.get("channel_name") != args["name"] or readback.get("channel_secret") != expected:
+                    state = "unconfirmed"
     except Exception:
         state = "unconfirmed"
     with connect() as db:

@@ -65,6 +65,9 @@ public class MainActivityUiTest {
             View root = activity.findViewById(android.R.id.content);
             layout(root,320,568);
             assertNotNull(withText(root,"Packets RX / TX"));
+            assertTrue(withDescription(root,"Reception · open packet monitor").performClick());
+            assertNotNull(withText(root,"Packet monitor"));
+            assertNotNull(withHint(root,"Search packets"));
             assertTrue(withDescription(root,"Chats").performClick());
             layout(root,320,568);
             assertNotNull(withDescription(root,"1 unread"));

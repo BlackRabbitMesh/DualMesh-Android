@@ -55,6 +55,9 @@ def capture(name, size):
     adb("shell","am","start","-n",PACKAGE + "/.MainActivity")
     find("Frequency")
     shot(folder,"01-home")
+    tap("Reception · open packet monitor")
+    shot(folder,"10-packet-monitor")
+    back()
     tap("Chats")
     shot(folder,"02-chats")
     tap("Public")
@@ -77,6 +80,43 @@ def capture(name, size):
     shot(folder,"09-settings")
 
 
+def tap_scrolling(label):
+    try:
+        tap(label)
+    except RuntimeError:
+        adb("shell","input","swipe","200","680","200","270","400")
+        tap(label)
+
+
+def verify_ssh():
+    from ssh_fixture import Fixture
+    fixture=Fixture()
+    adb("reverse","tcp:2222","tcp:2222")
+    adb("shell","wm","size","400x820")
+    adb("shell","am","force-stop",PACKAGE)
+    adb("shell","am","start","-n",PACKAGE+"/.MainActivity")
+    find("Frequency")
+    tap("More")
+    tap_scrolling("Pi terminal")
+    tap("New")
+    tap("22")
+    adb("shell","input","keyevent","123","67","67")
+    adb("shell","input","text","2222")
+    tap("Trusted SSH fingerprint (SHA256:…)")
+    adb("shell","input","text",fixture.fingerprint)
+    tap("Password or private-key passphrase")
+    adb("shell","input","text","fixturepass")
+    adb("shell","input","keyevent","4")
+    tap("Connect")
+    if not fixture.shell.wait(25) or not fixture.output.wait(5):
+        raise RuntimeError("Authenticated Android SSH PTY did not connect")
+    find("pi@127.0.0.1:2222")
+    time.sleep(1.5)
+    shot(Path("screenshots")/"standard-dark","11-ssh-fixture")
+    adb("reverse","--remove","tcp:2222")
+    print("Verified Android JSch authentication, verified host fingerprint and xterm PTY output.")
+
+
 if __name__ == "__main__":
     adb("install","-r","emulator-app/emulator.apk")
     adb("shell","pm","grant",PACKAGE,"android.permission.POST_NOTIFICATIONS")
@@ -90,6 +130,8 @@ if __name__ == "__main__":
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")
     capture("wide-dark","720x960")
+    verify_ssh()
     Path("screenshots/README.txt").write_text(
         "Actual Android API 35 emulator captures. No physical Pi/radios were attached.\n"
-        "Connection, statistics, nodes, map and bot content reflect the offline environment.\n")
+        "Connection, statistics, nodes, map and bot content reflect the offline environment.\n"
+        "The terminal capture connects to a local ephemeral SSH fixture, not to the physical Pi.\n")

@@ -20,6 +20,7 @@ jobs:
           set -o pipefail
           mkdir -p dist
           PYTHONPATH=pi python -m unittest discover -s pi/tests -v 2>&1 | tee dist/PI-TEST-RESULTS.txt
+          PYTHONPATH=pi python -c 'from flask import Flask; from live_map import install_map; import re; app=Flask(__name__); install_map(app); print(re.findall(r"<script>(.*?)</script>",app.test_client().get("/map").text,re.S)[0])' | node pi/tests/map_fixture.js | tee -a dist/PI-TEST-RESULTS.txt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,7 +61,7 @@ jobs:
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs dist/DualMesh-HUB.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/DualMesh-HUB.apk | head -1
-          tar -czf dist/dualmesh-pi-update.tar.gz -C pi collector.py messaging.py monitoring.py traffic.py presets.py radio-presets.json repeater.py bot_library.py release_update.py dashboard.py live_map.py messages.html requirements.txt update.py DEPLOY.md
+          tar -czf dist/dualmesh-pi-update.tar.gz -C pi collector.py messaging.py monitoring.py traffic.py presets.py radio-presets.json repeater.py bot_library.py release_update.py dashboard.py live_map.py leaflet.js leaflet.css LEAFLET-LICENSE messages.html requirements.txt update.py DEPLOY.md
           (cd dist && sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
@@ -80,6 +81,11 @@ jobs:
         with:
           name: emulator-apk
           path: emulator-app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install local SSH test fixture dependency
+        run: python -m pip install paramiko==3.5.1
       - name: Enable KVM for the Android emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

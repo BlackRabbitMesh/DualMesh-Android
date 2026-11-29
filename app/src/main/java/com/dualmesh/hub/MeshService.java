@@ -18,7 +18,7 @@ public final class MeshService extends Service {
     static final String ACTION_SYNC = "com.dualmesh.hub.SYNC";
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private volatile boolean running;
-    private long delay = 3;
+    private long delay = 3, nextDiscovery;
     private NotificationManager notifications;
 
     @Override public IBinder onBind(Intent intent) { return null; }
@@ -45,6 +45,8 @@ public final class MeshService extends Service {
         boolean success = true;
         String origin = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
         HubStore store = HubStore.get(this);
+        boolean checkDiscovery=android.os.SystemClock.elapsedRealtime()>=nextDiscovery;
+        if(checkDiscovery)nextDiscovery=android.os.SystemClock.elapsedRealtime()+30_000;
         for (String radio : HubClient.NETWORKS) {
             if (!running) return;
             String scope = origin + "|" + radio;
@@ -62,6 +64,7 @@ public final class MeshService extends Service {
                     }
                     if (cursor < 0 || !response.getBoolean("more")) break;
                 }
+                if(checkDiscovery&&running) discoveredNotifications(origin,radio);
             } catch (Exception error) {
                 success = false;
                 android.util.Log.w("DualMesh", "Sync failed for " + radio, error);
@@ -77,6 +80,28 @@ public final class MeshService extends Service {
                 // Service was stopped while the request completed.
             }
         }
+    }
+
+    private void discoveredNotifications(String origin,String radio){
+        try{
+            org.json.JSONArray channels=HubClient.request(origin,"/api/discovery/"+radio,"GET",null).getJSONArray("channels");
+            android.content.SharedPreferences state=getSharedPreferences("discovery-notifications",MODE_PRIVATE);
+            android.content.SharedPreferences.Editor edit=state.edit();
+            for(int i=0;i<channels.length();i++){
+                JSONObject channel=channels.getJSONObject(i);
+                String title=channel.getString("name");
+                // Public already has an ordinary message notification when configured on the radio.
+                if(title.equals("Public"))continue;
+                String key=origin+"|"+radio+"|"+title;
+                int current=channel.getInt("messages"),previous=state.getInt(key,-1);
+                edit.putInt(key,current);
+                if(channel.optInt("muted",1)==0&&previous>=0&&current>previous){
+                    notifications.notify("discovery:"+key,0,notification("messages",radio+" · "+title,
+                            (current-previous)+" new observations").setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build());
+                }
+            }
+            edit.apply();
+        }catch(Exception ignored){ /* Older Pi versions have no discovery endpoint. */ }
     }
 
     @Override public void onDestroy() {

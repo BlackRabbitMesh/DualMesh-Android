@@ -1103,6 +1103,7 @@ public final class MainActivity extends Activity {
         actions.addView(ui.pill("Stop GPS",false,() -> stopService(new Intent(this,TrackingService.class))),right);
         gps.addView(actions);
         section(body,"Diagnostics");
+        item(body,"map","Map diagnostics","Basemap, GPS and upload support","",this::mapDiagnostics);
         item(body,"tower","Pi dashboard","Collector status and recent packets","",() -> {
             dashboard = true;
             show(true);
@@ -1181,7 +1182,25 @@ public final class MainActivity extends Activity {
         web.getSettings().setAllowContentAccess(false);
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return request.isForMainFrame() && !sameOrigin(request.getUrl().toString(),endpoint);
+                android.net.Uri uri=request.getUrl();
+                if(request.isForMainFrame() && request.hasGesture() && sameOrigin(view.getUrl(),endpoint)
+                        && "dualmesh".equals(uri.getScheme()) && "repeater".equals(uri.getHost())){
+                    String network=uri.getQueryParameter("radio"),key=uri.getQueryParameter("key");
+                    if(("USA".equals(network)||"Philly".equals(network))&&key!=null&&key.matches("[a-f0-9]{64}")){
+                        try{
+                            JSONArray contacts=store.contacts(endpoint+"|"+network);
+                            for(int i=0;i<contacts.length();i++){
+                                JSONObject contact=contacts.optJSONObject(i);
+                                if(contact!=null&&key.equals(contact.optString("key"))&&contact.optInt("type")==2){
+                                    repeaterDialog(contact,network);return true;
+                                }
+                            }
+                        }catch(org.json.JSONException ignored){}
+                        toast("Sync this discovered repeater before opening administration.");
+                    }
+                    return true;
+                }
+                return request.isForMainFrame() && !sameOrigin(uri.toString(),endpoint);
             }
 
             @Override public void onPageFinished(WebView view,String url) {
@@ -2014,8 +2033,9 @@ public final class MainActivity extends Activity {
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
     }
 
-    private void repeaterDialog(JSONObject contact){
-        String key=contact.optString("key"), network=radio, endpoint=origin();
+    private void repeaterDialog(JSONObject contact){repeaterDialog(contact,radio);}
+    private void repeaterDialog(JSONObject contact,String network){
+        String key=contact.optString("key"), endpoint=origin();
         LinearLayout form=dialogFields();
         EditText admin=field("Pi radio admin token","",true), credential=field("Repeater guest or administrator password","",true),
             command=field("Supported command, e.g. status","status",true);
@@ -2146,6 +2166,21 @@ public final class MainActivity extends Activity {
                         catch(org.json.JSONException ignored){}
                     }).show();
         }).setNegativeButton("Done",null).show();
+    }
+
+    private void mapDiagnostics(){
+        String endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/map","GET",null), data->{
+            JSONObject gps=data.optJSONObject("gps"),upload=data.optJSONObject("upload");
+            long fix=gps==null?0:Math.round(gps.optDouble("timestamp",0)*1000);
+            String fixStatus=fix==0?"Unavailable":HubClient.staleFix(fix,System.currentTimeMillis())?
+                    "Stale · "+shortTime(fix):"Fresh · "+shortTime(fix);
+            String uploadStatus=upload==null||!upload.optBoolean("supported")?
+                    "MeshMapper authentication, pending, failed and successful uploads unavailable on this Pi.":
+                    "Pending "+value(upload,"pending","")+" · Failed "+value(upload,"failed","")+" · Sent "+value(upload,"successful","");
+            new AlertDialog.Builder(this).setTitle("Map diagnostics").setMessage("Pi HTTPS: connected\nGPS: "+fixStatus
+                    +"\nBasemap preference: "+basemap+"\n\n"+uploadStatus).setPositiveButton("Done",null).show();
+        },null,true);
     }
 
     private String basemap="Street", tileUrl="", tileAttribution="", cartoKey="";

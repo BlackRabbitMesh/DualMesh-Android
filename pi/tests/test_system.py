@@ -156,7 +156,8 @@ class DualMeshTest(unittest.TestCase):
             self.assertEqual(self.client.post(view,json=fields,headers=headers).status_code,400)
             self.assertEqual(self.client.post(view,json={**fields,"confirm":True,"freq":875},headers=headers).status_code,400)
             self.assertEqual(self.client.post(view,json={**fields,"confirm":True},headers=headers).status_code,202)
-        radio = SimpleNamespace(commands=SimpleNamespace(set_radio=AsyncMock(return_value=Event(EventType.OK,{})),send_appstart=AsyncMock()))
+        radio = SimpleNamespace(commands=SimpleNamespace(set_radio=AsyncMock(return_value=Event(EventType.OK,{})),send_appstart=AsyncMock(
+            return_value=Event(EventType.SELF_INFO,dict(radio_freq=910.525,radio_bw=125,radio_sf=7,radio_cr=5)))))
         asyncio.run(collector.configure(radio,"Philly"))
         radio.commands.set_radio.assert_not_awaited()
         asyncio.run(collector.configure(radio,"USA"))
@@ -182,7 +183,7 @@ class DualMeshTest(unittest.TestCase):
             with messaging.connect() as db:
                 self.assertNotIn(key,db.execute("SELECT payload FROM radio_commands").fetchone()[0])
             commands = SimpleNamespace(set_channel=AsyncMock(return_value=Event(EventType.OK,{})),
-                get_channel=AsyncMock(return_value=Event(EventType.CHANNEL_INFO,dict(channel_idx=2,channel_name="Private",channel_secret=key))))
+                get_channel=AsyncMock(return_value=Event(EventType.CHANNEL_INFO,dict(channel_idx=2,channel_name="Private",channel_secret=bytes.fromhex(key)))))
             asyncio.run(collector.configure(SimpleNamespace(commands=commands),"USA"))
             commands.set_channel.assert_awaited_once_with(2,"Private",bytes.fromhex(key))
             info = self.client.get("/api/radio/USA").json

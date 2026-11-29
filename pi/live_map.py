@@ -50,6 +50,12 @@ def install_map(app):
             abort(404)
         return send_from_directory(Path(__file__).with_name("tiles"),f"{z}/{x}/{y}.png")
 
+    @app.get("/map-assets/<filename>")
+    def bundled_map_asset(filename):
+        if filename not in ("leaflet.js","leaflet.css"):
+            abort(404)
+        return send_from_directory(Path(__file__).parent,filename)
+
     @app.route("/map")
     def live_map():
         return """
@@ -60,8 +66,8 @@ def install_map(app):
 content="width=device-width, initial-scale=1">
 <title>DualMesh Live Map</title>
 <link rel="stylesheet"
-href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+href="/map-assets/leaflet.css">
+<script src="/map-assets/leaflet.js"></script>
 <style>
 body {
  margin:0;background:#10151d;
@@ -217,6 +223,12 @@ async function refresh(){
    const info=document.createElement('div');info.style.whiteSpace='pre-line';
    info.textContent=[label.textContent,node.radio,['Mesh node','Companion','Repeater','Room server','Sensor'][node.type]||'Mesh node',
      'Advertised location',node.last_advert?new Date(node.last_advert*1000).toLocaleString():'Advert time unavailable'].join('\\n');
+   if(node.type===2){
+     const link=document.createElement('a');
+     link.textContent='Repeater administration';
+     link.href='dualmesh://repeater?radio='+encodeURIComponent(node.radio)+'&key='+encodeURIComponent(node.key);
+     info.appendChild(document.createElement('br'));info.appendChild(link);
+   }
    dot.bindPopup(info);
    const id=node.radio+':'+node.key;
    dot.on('click',()=>{activeNode=id;activePacket=null;});
