@@ -31,7 +31,7 @@ avahi-publish-service "DualMesh HUB" _dualmesh._tcp 8080 "hostname=your-pi.local
 - Compose owns the launcher and the primary Chats, Nodes, Map, My Nodes and Settings destinations. The existing Android SSH terminal and several advanced management paths are reused during the migration.
 - Mesh actions carry an explicit USA or Philly scope. The combined dashboard does not send a message without a specific conversation radio.
 - The Pi update protects API writes that previously accepted anonymous clients. Retained legacy server credentials still authorize valid legacy requests. Build 7 clients that sent requests without Authorization need the original Pi server for rollback.
-- The terminal uses a saved, verified profile for the Pi address when exactly one is available. Initial SSH setup and OS permissions remain separate from app pairing.
-- Automatic SSH key provisioning, authorized MeshMapper uploads and full reference parity are not covered by this preview.
+- The terminal uses a saved, verified profile for the Pi address when exactly one is available. Initial SSH setup and OS permissions remain separate from app pairing. The connection page can generate an SSH key on the phone and display its public half for the Pi account owner to authorize. A successful verified connection stores the private key in the encrypted device vault if saving is enabled.
+- Automatic installation into the Pi account’s authorized_keys file, authorized MeshMapper uploads and full reference parity are not covered by this preview.
 - Use official OpenFreeMap vector styles and on-map attribution. [OpenFreeMap integration documentation](https://openfreemap.org/quick_start/)
 - The official KiekR v0.8.2 Beta package was inspected for architectural dependencies. No source license for adapting the app was verified. [KiekR official release](https://kiekr.app/)

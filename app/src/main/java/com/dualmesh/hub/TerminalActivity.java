@@ -246,6 +246,7 @@ public final class TerminalActivity extends Activity {
         Switch remember=new Switch(this); remember.setText("Save credentials on this device");
         for(EditText value:new EditText[]{endpoint,port,user,fingerprint,password,pem}) content.addView(value);
         content.addView(remember);
+        content.addView(ui.pill("Generate a device SSH key",false,()->generateDeviceKey(pem,remember)));
         Switch biometric=new Switch(this);biometric.setText("Require device authentication for saved credentials");
         biometric.setVisibility(android.os.Build.VERSION.SDK_INT>=30?View.VISIBLE:View.GONE);
         content.addView(biometric);
@@ -309,6 +310,39 @@ public final class TerminalActivity extends Activity {
             });
         });
         dialog.show();
+    }
+
+    private void generateDeviceKey(EditText field,Switch remember){
+        toast("Generating a new device key…");
+        io.execute(()->{
+            com.jcraft.jsch.KeyPair key=null;
+            try{
+                key=com.jcraft.jsch.KeyPair.genKeyPair(new JSch(),com.jcraft.jsch.KeyPair.RSA,3072);
+                java.io.ByteArrayOutputStream privateBytes=new java.io.ByteArrayOutputStream();
+                java.io.ByteArrayOutputStream publicBytes=new java.io.ByteArrayOutputStream();
+                key.writePrivateKey(privateBytes);
+                key.writePublicKey(publicBytes,"dualmesh-android");
+                String privateKey=privateBytes.toString(StandardCharsets.US_ASCII.name());
+                String publicKey=publicBytes.toString(StandardCharsets.US_ASCII.name()).trim();
+                runOnUiThread(()->{
+                    if(isDestroyed()||!field.isAttachedToWindow())return;
+                    field.setText(privateKey);
+                    remember.setChecked(true);
+                    LinearLayout body=ui.column();
+                    ScrollView scroll=new ScrollView(this);
+                    scroll.addView(body);
+                    body.setPadding(ui.dp(12),ui.dp(12),ui.dp(12),ui.dp(12));
+                    body.addView(ui.label("Add this public key to the authorized_keys file of your existing Pi account. Then connect and verify the Pi host fingerprint.",14,ui.text));
+                    TextView display=ui.label(publicKey,12,ui.muted);
+                    display.setTextIsSelectable(true);
+                    body.addView(display);
+                    body.addView(ui.pill("Copy public key",true,()->clipboard().setPrimaryClip(
+                            ClipData.newPlainText("DualMesh SSH public key",publicKey))));
+                    ui.managementPage("Authorize your SSH key",scroll);
+                });
+            }catch(Exception error){runOnUiThread(()->toast("Could not generate an SSH key."));}
+            finally{if(key!=null)key.dispose();}
+        });
     }
 
     private void loadCredential(EditText endpoint,EditText port,EditText user,EditText password,EditText pem){
