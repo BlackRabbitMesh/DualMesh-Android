@@ -119,7 +119,10 @@ public final class TerminalActivity extends Activity {
                 return;
             }
             String command=line.getText().toString();
-            send(command+"\r",false);
+            if(control){
+                if(command.length()!=1 || command.charAt(0)<64 || command.charAt(0)>127){toast("Enter one control key, such as X or C.");return;}
+                send(command,true);
+            }else send(command+"\r",false);
             line.setText("");
             android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
             if(keyboard!=null)keyboard.hideSoftInputFromWindow(line.getWindowToken(),0);
@@ -138,6 +141,9 @@ public final class TerminalActivity extends Activity {
         LinearLayout keys=ui.row();
         addKey(keys,"Esc","\u001b"); addKey(keys,"Tab","\t"); addKey(keys,"Enter","\r");
         keys.addView(ui.pill("Ctrl",false,()->{control=!control; toast(control?"Ctrl is armed":"Ctrl released");}));
+        keys.addView(ui.pill("Ctrl+C",false,()->{control=false;send("\u0003",false);}));
+        keys.addView(ui.pill("Ctrl+X",false,()->{control=false;send("\u0018",false);}));
+        keys.addView(ui.pill("Ctrl+O",false,()->{control=false;send("\u000f",false);}));
         addKey(keys,"↑","\u001b[A"); addKey(keys,"↓","\u001b[B"); addKey(keys,"←","\u001b[D"); addKey(keys,"→","\u001b[C");
         keys.addView(ui.pill("Copy",false,()->clipboard().setPrimaryClip(ClipData.newPlainText("Terminal selection",selection))));
         keys.addView(ui.pill("Paste",false,()->{
