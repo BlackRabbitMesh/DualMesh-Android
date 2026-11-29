@@ -1416,8 +1416,7 @@ public final class MainActivity extends Activity {
         java.util.List<String> names=helpNames(body);
         String scoped=profileKey("custom_commands");
         new AlertDialog.Builder(this).setTitle("Add to this bot profile?")
-                .setMessage(String.join(", ",names)+"
-Descriptions and parameters are unavailable in this response.")
+                .setMessage(String.join(", ",names)+"\nDescriptions and parameters are unavailable in this response.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Add",(dialog,id)->{
                     JSONArray entries=localCommands();
                     java.util.Set<String> existing=new java.util.HashSet<>();
