@@ -149,9 +149,17 @@ def verify_ssh():
     adb("shell","input","text","dualmeshfixture")
     tap("Password or private-key passphrase")
     adb("shell","input","text","fixturepass")
-    ime=adb("shell","dumpsys","input_method",output=subprocess.PIPE).stdout
+    for attempt in range(3):
+        try:
+            ime=adb("shell","dumpsys","input_method",output=subprocess.PIPE).stdout
+            break
+        except subprocess.CalledProcessError:
+            if attempt==2:
+                raise
+            adb("wait-for-device")
+            time.sleep(1)
     if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
-        adb("shell","input","keyevent","4")
+        back()
     tap("Connect")
     try:
         find("Verify SSH host key")
