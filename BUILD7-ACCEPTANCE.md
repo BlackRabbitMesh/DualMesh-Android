@@ -33,3 +33,5 @@ This candidate starts at Build 6 commit `84834b6`. The acceptance record follows
 - **Incomplete** · The full redesign, comprehensive per-item acceptance, all remaining repeater/bot workflows, and capture for every nested page remain open. The table above identifies gaps by master section.
 
 [Signing steps and physical procedure](BUILD7-VERIFICATION.md)
+- **Implemented and tested** · Repeater login reports the firmware-authenticated role without sending a CLI command. The Pi credential lookup rejects an operation prepared for a different active Pi address.
+- **Implemented but awaiting physical verification** · Repeater credentials can be saved or cleared per Pi, network, and public key. Temporary settings use the same radio editor with an explicit 1–30 minute duration and confirmation.

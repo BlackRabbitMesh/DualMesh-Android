@@ -113,6 +113,21 @@ class Build5(unittest.TestCase):
         with messaging.connect() as db:
             self.assertIsNone(db.execute("SELECT sealed_secret FROM repeater_jobs").fetchone()[0])
 
+    def test_repeater_login_reports_guest_without_sending_cli(self):
+        key="ab"*32
+        with messaging.connect() as db:
+            monitoring.save_node(db,"USA",key,{"type":2})
+        result=self.client.post("/api/repeater/USA",headers=self.headers,
+                                json={"key":key,"password":"fixture","command":"login"})
+        ident=result.json["id"]
+        radio=SimpleNamespace(contacts={key:{}})
+        with patch.object(repeater,"login",AsyncMock(return_value={"is_admin":False})), patch.object(repeater,"cli",AsyncMock()) as cli:
+            asyncio.run(repeater.run(radio,"USA",messaging.connect))
+            cli.assert_not_awaited()
+        reply=self.client.get("/api/repeater/USA/"+str(ident),headers=self.headers).json
+        self.assertEqual(reply["state"],"authenticated")
+        self.assertEqual(reply["result"],{"access":"guest"})
+
     def test_disabled_bot_templates_preserve_existing_rules(self):
         with messaging.connect() as db:
             db.execute("INSERT INTO bot_rules VALUES('USA','!existing','Existing reply',1)")

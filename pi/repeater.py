@@ -43,7 +43,7 @@ def changes(command):
 def validate(command,confirmed):
     if not isinstance(command,str) or len(command.encode())>110 or not command.isprintable():
         raise ValueError("Invalid repeater command")
-    if command in READS or command in ("status","telemetry"):
+    if command in READS or command in ("status","telemetry","login"):
         return
     if not confirmed:
         raise ValueError("Explicit confirmation required for changes")
@@ -202,6 +202,8 @@ async def run(mc,radio,connect):
             auth=await login(mc,key,password)
             if not auth or "is_admin" not in auth:
                 state="login rejected"
+            elif command=="login":
+                state,value="authenticated",dict(access="administrator" if auth["is_admin"] else "guest")
             elif changes(command) and not auth["is_admin"]:
                 state="administrator required"
             elif command in ("status","telemetry"):

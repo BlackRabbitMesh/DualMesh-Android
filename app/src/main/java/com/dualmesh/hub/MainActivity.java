@@ -1077,7 +1077,7 @@ public final class MainActivity extends Activity {
                         .put("enabled",enabled.isChecked()?1:0).put("channel",slot<0?JSONObject.NULL:slot);
                 if(preview){
                     result.setText("Generating preview without transmitting…");
-                    withAdmin(access->submit(()->HubClient.request(endpoint,"/api/bot-preview/"+network,"POST",payload,access),
+                    withAdmin(endpoint,access->submit(()->HubClient.request(endpoint,"/api/bot-preview/"+network,"POST",payload,access),
                             data->result.setText(data.optString("reply")),()->result.setText("Preview unavailable."),false));
                     return;
                 }
@@ -1838,7 +1838,7 @@ public final class MainActivity extends Activity {
         fields.addView(ui.label(warning,14,ui.text));
         String endpoint=origin();
         new AlertDialog.Builder(this).setTitle("Confirm "+network+" change").setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Apply",(dialog,id)->withAdmin(access->submit(
+                .setPositiveButton("Apply",(dialog,id)->withAdmin(endpoint,access->submit(
                     ()->HubClient.request(endpoint,"/api/radio/"+network,"POST",command.put("confirm",true),access),
                     result->pollRadioCommand(endpoint,network,result.optLong("id"),0),null,true))).show();
     }
@@ -2178,7 +2178,7 @@ public final class MainActivity extends Activity {
 
     private void authorizedPost(String path,JSONObject payload,Consumer<JSONObject> done){
         String endpoint=origin();
-        withAdmin(access->submit(()->HubClient.request(endpoint,path,"POST",payload,access),done,null,true));
+        withAdmin(endpoint,access->submit(()->HubClient.request(endpoint,path,"POST",payload,access),done,null,true));
     }
 
     private void copyText(String label,String text){
@@ -2272,8 +2272,8 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    private void withAdmin(Consumer<String> action){
-        String endpoint=origin();
+    private void withAdmin(String endpoint,Consumer<String> action){
+        if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the page.");return;}
         if(endpoint.equals(unlockedPiOrigin)&&!unlockedPiToken.isEmpty()){action.accept(unlockedPiToken);return;}
         if(!piCredentials.has(endpoint)){enterPiToken(endpoint,action);return;}
         Runnable open=()->{
@@ -2504,6 +2504,12 @@ public final class MainActivity extends Activity {
         LinearLayout outer=dialogFields();
         EditText credential=field("Repeater guest or administrator password","",true);
         credential.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        String savedKey="repeater:"+endpoint+"|"+network+"|"+key;
+        PiCredentials repeaterVault=new PiCredentials(getSharedPreferences("repeater_credentials",MODE_PRIVATE));
+        if(repeaterVault.has(savedKey)){
+            try{credential.setText(repeaterVault.load(savedKey));}
+            catch(Exception unavailable){toast("Could not unlock the saved repeater credential.");}
+        }
         outer.addView(credential);
         LinearLayout tabs=ui.row();outer.addView(tabs,margins(-1,-2,0,7,0,5));
         ScrollView scroller=new ScrollView(this);
@@ -2514,10 +2520,11 @@ public final class MainActivity extends Activity {
         JSONObject[] lastRadioReading={new JSONObject()};
         Runnable run=()->{
             String password=credential.getText().toString(), text=command.getText().toString().trim();
+            if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             if(password.isEmpty()||text.isEmpty()){toast("Repeater credentials and command are required.");return;}
             boolean disruptive=text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors").contains(text);
-            Runnable execute=()->withAdmin(token->{
+            Runnable execute=()->withAdmin(endpoint,token->{
                 history.add(text);
                 output.setText("Waiting for "+text+"…");
                 submit(()->HubClient.request(endpoint,"/api/repeater/"+network,"POST",new JSONObject().put("key",key)
@@ -2535,6 +2542,18 @@ public final class MainActivity extends Activity {
             area.removeAllViews();
             if("Network".equals(selected)){
                 area.addView(ui.label(key,11,ui.muted));
+                area.addView(ui.pill("Copy repeater key",false,()->copyText("Repeater public key",key)));
+                repeaterChoice(area,command,run,"Verify repeater login","login");
+                area.addView(ui.pill("Save repeater credential",false,()->{
+                    String secret=credential.getText().toString();
+                    if(secret.isEmpty()||secret.getBytes(StandardCharsets.UTF_8).length>64){toast("Enter a repeater password of up to 64 bytes.");return;}
+                    try{repeaterVault.save(savedKey,secret);toast("Repeater credential saved on this phone.");}
+                    catch(Exception unavailable){toast("Could not save the repeater credential.");}
+                }));
+                area.addView(ui.pill("Clear repeater credential",false,()->{
+                    repeaterVault.forget(savedKey);credential.setText("");output.setText("Credentials cleared. The repeater refreshes login per operation.");
+                }));
+
                 area.addView(ui.label("Login is refreshed per operation. Guest and admin access are enforced by firmware.",13,ui.muted),margins(-1,-2,0,5,0,5));
                 repeaterChoice(area,command,run,"Status round-trip","status");
                 repeaterChoice(area,command,run,"Read neighbours","neighbors");
@@ -2558,7 +2577,7 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Clock","time");
                 repeaterChoice(area,command,run,"Repeat mode","get repeat");
                 repeaterChoice(area,command,run,"Read radio settings","get radio");
-                area.addView(ui.pill("Historical readings",false,()->withAdmin(token->submit(
+                area.addView(ui.pill("Historical readings",false,()->withAdmin(endpoint,token->submit(
                     ()->HubClient.request(endpoint,"/api/repeater/"+network+"/history/"+key,"GET",null,token),data->{
                         JSONArray samples=data.optJSONArray("samples");
                         StringBuilder historyText=new StringBuilder();
@@ -2579,6 +2598,20 @@ public final class MainActivity extends Activity {
                             settings.optString("sf")+","+settings.optString("cr"));
                     run.run();
                 })));
+                area.addView(ui.pill("Temporary radio settings",false,()->{
+                    EditText duration=field("Duration (minutes)","5",true);
+                    duration.setInputType(InputType.TYPE_CLASS_NUMBER);
+                    new AlertDialog.Builder(this).setTitle("Temporary settings revert on the repeater")
+                        .setView(duration).setNegativeButton("Cancel",null).setPositiveButton("Continue",(dialog,id)->{
+                            String minutes=duration.getText().toString().trim();
+                            if(!minutes.matches("[1-9]|[12][0-9]|30")){toast("Choose 1–30 minutes.");return;}
+                            radioForm("Temporary repeater settings",lastRadioReading[0],settings->{
+                                command.setText("tempradio "+settings.optString("freq")+","+settings.optString("bw")+","+
+                                        settings.optString("sf")+","+settings.optString("cr")+","+minutes);
+                                run.run();
+                            });
+                        }).show();
+                }));
                 area.addView(ui.pill("Review radio command",true,run));
                 area.addView(ui.label("Record the current settings before changing frequencies. If contact is lost, restore those settings over serial.",13,ui.muted));
             }else{
@@ -2762,7 +2795,7 @@ public final class MainActivity extends Activity {
             section(body,network);
             TextView result=ui.label("Load coverage to query this network’s regional feed.",14,ui.muted);
             body.addView(result);
-            body.addView(ui.pill("Load "+network+" coverage",false,()->withAdmin(token->{
+            body.addView(ui.pill("Load "+network+" coverage",false,()->withAdmin(endpoint,token->{
                 result.setText("Loading coverage…");
                 submit(()->HubClient.request(endpoint,"/api/meshmapper/coverage/"+network,"GET",null,token),data->{
                     if(!data.optBoolean("configured")){result.setText("No integration key configured on the Pi.");return;}
