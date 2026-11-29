@@ -39,6 +39,8 @@ def read_radio(text):
 
 REGION_NAME=r"(?:\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})"
 REGION_WRITE=re.compile(r"region (allowf|denyf|home|default) ("+REGION_NAME+r")")
+REGION_CREATE=re.compile(r"region put ("+REGION_NAME+r")(?: ("+REGION_NAME+r"))?")
+REGION_REMOVE=re.compile(r"region remove ("+REGION_NAME+r")")
 ACL_WRITE=re.compile(r"setperm [0-9a-f]{64}(?: [0-3])?")
 
 
@@ -57,7 +59,7 @@ def manual_route(command):
 
 
 def changes(command):
-    return command in ROUTE_WRITE or manual_route(command) is not None or bool(ACL_WRITE.fullmatch(command)) or bool(REGION_WRITE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
+    return command in ROUTE_WRITE or manual_route(command) is not None or bool(ACL_WRITE.fullmatch(command)) or bool(REGION_WRITE.fullmatch(command) or REGION_CREATE.fullmatch(command) or REGION_REMOVE.fullmatch(command)) or command=="region save" or command.startswith(("set ","tempradio ","neighbor.remove ")) or command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync")
 
 
 def validate(command,confirmed):
@@ -69,7 +71,7 @@ def validate(command,confirmed):
         raise ValueError("Explicit confirmation required for changes")
     if command in ROUTE_WRITE or manual_route(command) is not None or ACL_WRITE.fullmatch(command):
         return
-    if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync","region save") or REGION_WRITE.fullmatch(command):
+    if command in ("reboot","discover.neighbors","advert","advert.zerohop","clock sync","region save") or REGION_WRITE.fullmatch(command) or REGION_CREATE.fullmatch(command) or REGION_REMOVE.fullmatch(command):
         return
     if re.fullmatch(r"neighbor\.remove [a-f0-9]{64}",command):
         return
@@ -205,10 +207,42 @@ async def cli(mc,key,command):
         subscription.unsubscribe()
 
 
+def region_pattern(name):
+    return re.compile(re.escape(name)+r"(?: \([^)]+\))?( F)?")
+
+
+async def create_or_remove_region(mc,key,command,match,create):
+    name=match[1]
+    if name=="*":
+        return "wildcard cannot be created or removed",None
+    query="region get "+name
+    state,before=await cli(mc,key,query)
+    exact=state=="response" and isinstance(before,str) and bool(region_pattern(name).fullmatch(before.strip()))
+    if create:
+        if state!="response" or not isinstance(before,str) or before.strip()!="Err - unknown region":
+            return "new region unavailable; no change sent",dict(readback=before,readback_state=state)
+        parent=match[2]
+        if parent:
+            parent_state,parent_readback=await cli(mc,key,"region get "+parent)
+            if parent_state!="response" or not isinstance(parent_readback,str) or not region_pattern(parent).fullmatch(parent_readback.strip()):
+                return "parent not confirmed; no change sent",dict(readback=parent_readback,readback_state=parent_state)
+    elif not exact:
+        return "region name not confirmed; no change sent",dict(readback=before,readback_state=state)
+    state,response=await cli(mc,key,command)
+    if state!="response":
+        return state,response
+    state,after=await cli(mc,key,query)
+    expected_parent=match[2] if create else None
+    expected=name+(" ("+expected_parent+")" if expected_parent and expected_parent!="*" else "")+" F"
+    verified=state=="response" and isinstance(after,str) and (after.strip()==expected if create else after.strip()=="Err - unknown region")
+    return ("region verified" if verified else "region readback unconfirmed"),dict(
+        response=response,readback=after,readback_state=state)
+
+
 async def update_region(mc,key,command,region_change):
     operation,name=region_change.groups()
     query="region get "+name
-    pattern=re.compile(re.escape(name)+r"(?: \([^)]+\))?( F)?")
+    pattern=region_pattern(name)
     state,before=await cli(mc,key,query)
     if state!="response" or not isinstance(before,str) or not pattern.fullmatch(before.strip()):
         return "region name not confirmed; no change sent",dict(readback=before,readback_state=state)
@@ -296,6 +330,10 @@ async def run(mc,radio,connect):
                 state="response" if value is not None else "unconfirmed"
             elif region_change:=REGION_WRITE.fullmatch(command):
                 state,value=await update_region(mc,key,command,region_change)
+            elif region_create:=REGION_CREATE.fullmatch(command):
+                state,value=await create_or_remove_region(mc,key,command,region_create,True)
+            elif region_remove:=REGION_REMOVE.fullmatch(command):
+                state,value=await create_or_remove_region(mc,key,command,region_remove,False)
             else:
                 state,value=await cli(mc,key,command)
                 if state=="response" and command=="get radio":

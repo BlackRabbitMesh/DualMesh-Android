@@ -2665,7 +2665,7 @@ public final class MainActivity extends Activity {
             if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the repeater.");return;}
             boolean localRoute=text.startsWith("route ");
             if(text.isEmpty()||(!localRoute&&password.isEmpty())){toast("Repeater credentials and command are required.");return;}
-            boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.startsWith("region home ")||text.startsWith("region default ")||
+            boolean disruptive=(localRoute&&!text.equals("route show"))||text.startsWith("set ")||text.startsWith("tempradio ")||text.startsWith("neighbor.remove ")||text.startsWith("region allowf ")||text.startsWith("region denyf ")||text.startsWith("region home ")||text.startsWith("region default ")||text.startsWith("region put ")||text.startsWith("region remove ")||
                     text.startsWith("setperm ")||text.equals("region save")||
                     java.util.Arrays.asList("reboot","advert","advert.zerohop","discover.neighbors","clock sync").contains(text);
             Runnable execute=()->withAdmin(endpoint,token->{
@@ -2734,8 +2734,10 @@ public final class MainActivity extends Activity {
                     LinearLayout form=dialogFields();
                     EditText name=field("Exact region name or wildcard","",true);
                     form.addView(name);
-                    String[] actions={"Read region","Allow flood traffic","Deny flood traffic","Set home region","Set default region"};
-                    String[] verbs={"get","allowf","denyf","home","default"};
+                    EditText parent=field("Optional parent for new region","",true);
+                    form.addView(parent);
+                    String[] actions={"Read region","Allow flood traffic","Deny flood traffic","Set home region","Set default region","Create region","Remove region"};
+                    String[] verbs={"get","allowf","denyf","home","default","put","remove"};
                     android.widget.Spinner choice=new android.widget.Spinner(this);
                     choice.setAdapter(new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,actions));
                     form.addView(choice,lp(-1,48));
@@ -2745,7 +2747,13 @@ public final class MainActivity extends Activity {
                             toast("Enter an exact region name or *.");
                             return;
                         }
-                        command.setText("region "+verbs[choice.getSelectedItemPosition()]+" "+region);
+                        String action=verbs[choice.getSelectedItemPosition()];
+                        String parentName=parent.getText().toString().trim();
+                        if(action.equals("put")&&!parentName.isEmpty()&&!parentName.matches("(?:\\*|#?[A-Za-z0-9][A-Za-z0-9_-]{0,30})")){
+                            toast("Enter an exact parent name or *.");
+                            return;
+                        }
+                        command.setText("region "+action+" "+region+(action.equals("put")&&!parentName.isEmpty()?" "+parentName:""));
                         run.run();
                     });
                 }));

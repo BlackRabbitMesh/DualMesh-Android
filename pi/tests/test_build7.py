@@ -357,3 +357,18 @@ class Build7RepeaterRouting(unittest.TestCase):
             state,_=asyncio.run(repeater.update_region(None,"key",command,operation))
             self.assertEqual(state,"region verified")
             self.assertEqual([call.args[2] for call in cli.await_args_list],["region get #field",command,"region get #field"])
+
+    def test_create_never_overwrites_existing_region(self):
+        import asyncio
+        import repeater
+        from unittest.mock import AsyncMock
+        command="region put #field"
+        repeater.validate(command,True)
+        match=repeater.REGION_CREATE.fullmatch(command)
+        with patch.object(repeater,"cli",AsyncMock(return_value=("response"," #field F"))) as cli:
+            state,_=asyncio.run(repeater.create_or_remove_region(None,"key",command,match,True))
+            self.assertIn("no change sent",state)
+            cli.assert_awaited_once()
+        with patch.object(repeater,"cli",AsyncMock(side_effect=[("response","Err - unknown region"),("response","OK"),("response"," #field F")])):
+            state,_=asyncio.run(repeater.create_or_remove_region(None,"key",command,match,True))
+            self.assertEqual(state,"region verified")
