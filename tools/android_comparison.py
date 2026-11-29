@@ -132,6 +132,14 @@ def capture(device, package, directory, name, path, marker=None):
         device.replay(package, path)
         xml, nodes = device.snapshot(package)
         selected = [n for n in nodes if n.get("package") == package]
+        for _ in range(3):
+            if not marker or match(selected, marker) is not None or not device.scroll(nodes, package):
+                break
+            previous = xml
+            xml, nodes = device.snapshot(package)
+            selected = [n for n in nodes if n.get("package") == package]
+            if xml == previous:
+                break
         xml_file.write_bytes(xml)
         screenshot.write_bytes(device.adb("exec-out", "screencap", "-p"))
         controls = [{"labels": labels(n), "class": n.get("class"), "bounds": n.get("bounds"),
@@ -177,13 +185,14 @@ def main():
     parser.add_argument("--app", choices=PACKAGES, required=True)
     parser.add_argument("--run-label", choices=("emulator-fixture", "emulator-no-radio", "physical"), required=True)
     parser.add_argument("--reference-limit", type=int, default=16)
+    parser.add_argument("--only", nargs="+", choices=DUALMESH, help="Limit DualMesh captures to named scenarios")
     parser.add_argument("--require", nargs="*", default=[], help="Names of DualMesh scenarios required to pass")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial, preserve_connection=args.run_label == "physical")
     if args.app == "dualmesh":
         results = [capture(device, PACKAGES[args.app], args.output, name, path, marker)[0]
-                   for name, (path, marker) in DUALMESH.items()]
+                   for name, (path, marker) in DUALMESH.items() if args.only is None or name in args.only]
         pending = []
     else:
         results, pending = reference(device, args.output, args.reference_limit)
