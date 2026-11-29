@@ -1855,25 +1855,72 @@ public final class MainActivity extends Activity {
         }).setNegativeButton("Done",null).show();
     }
     private void manageLocalRadio(String network){
-        String[] tools={"Read and configure radio","Channels","Broadcast direct advert","Restart radio","Set path hash size","Advertised location policy","Set transmit power"};
-        new AlertDialog.Builder(this).setTitle(network+" USB radio").setItems(tools,(dialog,index)->{
-            if(index==0){radioDetail(network);return;}
-            if(index==1){channelList(network);return;}
-            if(index<4)try{
-                confirmCommand(network,tools[index]+" on "+network+"?",new JSONObject().put("action",index==2?"local_advert":"local_restart"));
-            }catch(org.json.JSONException ignored){}
-            else{
-                String action=index==4?"local_path":index==5?"local_location":"local_power";
-                LinearLayout form=dialogFields();EditText value=field(index==4?"Mode 0–2":index==5?"Policy 0–2":"Power 1–22 dBm","",true);
-                value.setInputType(InputType.TYPE_CLASS_NUMBER);form.addView(value);
-                new AlertDialog.Builder(this).setTitle(tools[index]).setView(form).setNegativeButton("Cancel",null)
-                    .setPositiveButton("Review",(view,id)->{
-                        try{confirmCommand(network,"Apply "+tools[index]+" to "+network+"?",new JSONObject().put("action",action)
-                                .put("value",Integer.parseInt(value.getText().toString())));}
-                        catch(Exception error){toast("Enter a supported numeric setting.");}
-                    }).show();
+        String endpoint=origin();
+        submit(()->HubClient.request(endpoint,"/api/monitor","GET",null),data->{
+            JSONObject info=object(object(object(data,"radios"),network),"info");
+            LinearLayout form=dialogFields();
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            fullScreenPage(network+" USB radio",scroll);
+            section(form,"Configuration");
+            item(form,"tower","Radio settings","Readback and preset selection","",()->radioDetail(network));
+            item(form,"channel","Channels","Manage firmware slots","",()->channelList(network));
+            item(form,"person","Node name",info.optString("name","Unavailable"),"",()->localIdentityEditor(network,info,false));
+            item(form,"map","Node coordinates","Set the position advertised by this radio","",()->localIdentityEditor(network,info,true));
+            String[] actions={"local_path","local_location","local_power"};
+            String[] labels={"Path hash size","Advertised location policy","Transmit power"};
+            String[] hints={"Mode 0–2","Policy 0–2","Power 1–22 dBm"};
+            for(int i=0;i<actions.length;i++){
+                int index=i;
+                item(form,"settings",labels[i],hints[i],"",()->{
+                    EditText value=field(hints[index],"",true);
+                    value.setInputType(InputType.TYPE_CLASS_NUMBER);
+                    new AlertDialog.Builder(this).setTitle(labels[index]).setView(value).setNegativeButton("Cancel",null)
+                        .setPositiveButton("Review",(view,id)->{
+                            try{submitLocalAction(endpoint,network,labels[index],new JSONObject().put("action",actions[index])
+                                    .put("value",Integer.parseInt(value.getText().toString().trim())));}
+                            catch(Exception invalid){toast("Enter a supported numeric setting.");}
+                        }).show();
+                });
             }
-        }).setNegativeButton("Done",null).show();
+            section(form,"Radio operations");
+            String[] operation={"local_advert","local_flood_advert","local_restart"};
+            String[] captions={"Broadcast direct advert","Broadcast flood advert","Restart radio"};
+            for(int i=0;i<operation.length;i++){
+                int index=i;
+                item(form,"tower",captions[i],network,"",()->{
+                    try{submitLocalAction(endpoint,network,captions[index],new JSONObject().put("action",operation[index]));}
+                    catch(org.json.JSONException invalid){toast("Could not prepare radio command.");}
+                });
+            }
+        },null,true);
+    }
+
+    private void submitLocalAction(String endpoint,String network,String label,JSONObject data){
+        if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the radio.");return;}
+        confirmCommand(network,label+" on "+network+"?",data);
+    }
+
+    private void localIdentityEditor(String network,JSONObject info,boolean position){
+        String endpoint=origin(), title=position?"Node coordinates":"Node name";
+        LinearLayout form=dialogFields();
+        EditText first=field(position?"Latitude (°)":"Node name",info.optString(position?"adv_lat":"name",""),true);
+        EditText second=field("Longitude (°)",info.optString("adv_lon",""),true);
+        form.addView(first);
+        if(position){
+            for(EditText coordinate:new EditText[]{first,second})
+                coordinate.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL|InputType.TYPE_NUMBER_FLAG_SIGNED);
+            form.addView(second);
+        }
+        new AlertDialog.Builder(this).setTitle(title).setView(form).setNegativeButton("Cancel",null)
+                .setPositiveButton("Review",(dialog,index)->{
+                    try{
+                        JSONObject command=new JSONObject().put("action",position?"local_position":"local_name");
+                        if(position)command.put("lat",Double.parseDouble(first.getText().toString().trim()))
+                                .put("lon",Double.parseDouble(second.getText().toString().trim()));
+                        else command.put("name",first.getText().toString().trim());
+                        submitLocalAction(endpoint,network,title,command);
+                    }catch(org.json.JSONException|NumberFormatException invalid){toast("Enter valid coordinates.");}
+                }).show();
     }
 
     private void channelEditor(String network,int slot,String existing) {

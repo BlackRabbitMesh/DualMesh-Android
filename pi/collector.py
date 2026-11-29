@@ -286,9 +286,20 @@ async def configure(mc,radio):
             # Reboot often interrupts transport before an acknowledgement is possible.
             await mc.commands.reboot()
             state="unconfirmed"
-        elif action=="local_advert":
-            result=await mc.commands.send_advert(flood=False)
+        elif action in ("local_advert","local_flood_advert"):
+            result=await mc.commands.send_advert(flood=action=="local_flood_advert")
             state="submitted" if result.type==EventType.OK else "unconfirmed"
+        elif action in ("local_name","local_position"):
+            result=await (mc.commands.set_name(args["name"]) if action=="local_name"
+                          else mc.commands.set_coords(args["lat"],args["lon"]))
+            readback=await mc.commands.send_appstart()
+            actual=readback.payload if readback.type==EventType.SELF_INFO else {}
+            if action=="local_name":
+                matches=actual.get("name")==args["name"]
+            else:
+                matches=all(type(actual.get(field)) in (int,float) and abs(actual[field]-args[key])<=0.0000011
+                            for field,key in (("adv_lat","lat"),("adv_lon","lon")))
+            state="applied" if result.type==EventType.OK and matches else "unconfirmed"
         elif action in ("local_path","local_location","local_power"):
             value=args["value"]
             if action=="local_path":

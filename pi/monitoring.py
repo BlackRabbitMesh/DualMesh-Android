@@ -61,8 +61,18 @@ def parse_command(body):
                 or type(sf) is not int or not 7 <= sf <= 12 or type(cr) is not int or not 5 <= cr <= 8):
             raise ValueError("Use 902–928 MHz, bandwidth 62.5/125/250/500 kHz, SF 7–12 and CR 5–8")
         return action, dict(freq=freq,bw=bw,sf=sf,cr=cr)
-    if action in ("local_advert","local_restart"):
+    if action in ("local_advert","local_flood_advert","local_restart"):
         return action,{}
+    if action=="local_name":
+        name=body.get("name")
+        if not isinstance(name,str) or not name.strip() or not name.isprintable() or len(name.encode())>23:
+            raise ValueError("Use a node name of 1–23 UTF-8 bytes")
+        return action,dict(name=name.strip())
+    if action=="local_position":
+        lat,lon=body.get("lat"),body.get("lon")
+        if type(lat) not in (int,float) or type(lon) not in (int,float) or not (-90<=lat<=90 and -180<=lon<=180):
+            raise ValueError("Use valid latitude and longitude in decimal degrees")
+        return action,dict(lat=lat,lon=lon)
     if action in ("local_path","local_location","local_power"):
         value=body.get("value")
         lo,hi=(1,22) if action=="local_power" else (0,2)
@@ -125,7 +135,7 @@ def install(app, connect, radios):
     def monitor():
         data = {}
         kinds = {"self_info":"info", "stats_core":"core", "stats_radio":"signal", "stats_packets":"packets", "device_info":"device", "battery_info":"battery"}
-        fields = {"info":("name","radio_freq","radio_bw","radio_sf","radio_cr","tx_power","max_tx_power","public_key","adv_loc_policy"),
+        fields = {"info":("name","radio_freq","radio_bw","radio_sf","radio_cr","tx_power","max_tx_power","public_key","adv_loc_policy","adv_lat","adv_lon"),
                   "device":("fw ver","fw_build","ver","model","path_hash_mode","max_channels"),
                   "battery":("level","used_kb","total_kb"),
                   "core":("battery_mv","uptime_secs"),"signal":("noise_floor","last_rssi","last_snr"),

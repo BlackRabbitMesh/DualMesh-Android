@@ -155,3 +155,45 @@ class Build7DirectBots(unittest.TestCase):
             with messaging.connect() as db:
                 self.assertEqual([tuple(row) for row in db.execute("SELECT radio,kind,target,body FROM outbox")],
                                  [("USA","direct",key,"OK")])
+
+
+class Build7LocalIdentity(unittest.TestCase):
+    def test_name_and_position_require_confirmation_and_valid_values(self):
+        import monitoring
+        for action in (dict(action="local_name",name="Desk"),dict(action="local_position",lat=40,lon=-75)):
+            with self.assertRaises(ValueError):
+                monitoring.parse_command(action)
+        with self.assertRaises(ValueError):
+            monitoring.parse_command(dict(action="local_name",name="x"*24,confirm=True))
+        with self.assertRaises(ValueError):
+            monitoring.parse_command(dict(action="local_position",lat=float("nan"),lon=0,confirm=True))
+        self.assertEqual(monitoring.parse_command(dict(action="local_name",name="Desk",confirm=True)),
+                         ("local_name",{"name":"Desk"}))
+
+    def test_local_name_update_checks_readback_and_flood_uses_firmware_flag(self):
+        import asyncio
+        import json
+        import time
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        import collector
+        from meshcore import EventType
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            commands=SimpleNamespace(
+                set_name=AsyncMock(return_value=SimpleNamespace(type=EventType.OK)),
+                send_appstart=AsyncMock(return_value=SimpleNamespace(type=EventType.SELF_INFO,payload={"name":"Wrong"})),
+                send_advert=AsyncMock(return_value=SimpleNamespace(type=EventType.OK)),
+            )
+            with messaging.connect() as db:
+                db.execute("INSERT INTO radio_commands(radio,action,payload,state,created) VALUES(?,?,?,?,?)",
+                           ("Philly","local_name",json.dumps({"name":"Desk"}),"queued",time.time()))
+                db.execute("INSERT INTO radio_commands(radio,action,payload,state,created) VALUES(?,?,?,?,?)",
+                           ("USA","local_flood_advert","{}","queued",time.time()))
+            for network in ("Philly","USA"):
+                asyncio.run(collector.configure(SimpleNamespace(commands=commands),network))
+            commands.set_name.assert_awaited_once_with("Desk")
+            commands.send_advert.assert_awaited_once_with(flood=True)
+            with messaging.connect() as db:
+                self.assertEqual([row[0] for row in db.execute("SELECT state FROM radio_commands ORDER BY id")],
+                                 ["unconfirmed","submitted"])
