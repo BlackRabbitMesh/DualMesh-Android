@@ -27,6 +27,11 @@ final class HubClient {
         return "https://" + uri.getRawAuthority().toLowerCase(java.util.Locale.ROOT);
     }
 
+    static final class HttpError extends IOException {
+        final int status;
+        HttpError(int status, String message) { super(message); this.status = status; }
+    }
+
     static JSONObject request(String origin, String path, String method, JSONObject body) throws Exception {
         return request(origin,path,method,body,deviceCredential.apply(origin));
     }
@@ -67,7 +72,7 @@ final class HubClient {
                     if (!success) throw new IOException("Pi HTTP " + status);
                     throw invalid;
                 }
-                if (!success) throw new IOException(response.optString("error", "Pi HTTP " + status));
+                if (!success) throw new HttpError(status, response.optString("error", "Pi HTTP " + status));
                 return response;
             }
         } finally {

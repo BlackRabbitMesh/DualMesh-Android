@@ -29,7 +29,9 @@ def digest(value):
 
 
 def proof_header():
-    return request.headers.get("Authorization", "").removeprefix("Bearer " + DEVICE_PREFIX)
+    value = request.headers.get("Authorization", "")
+    prefix = "Bearer " + DEVICE_PREFIX
+    return value[len(prefix):] if value.startswith(prefix) else ""
 
 
 def valid_proof(value):
@@ -61,6 +63,15 @@ def install(app, connect):
             if not authorize(admin_token()):
                 return jsonify(error="Pair this phone in DualMesh settings"), 403
         return None
+
+    @app.post("/api/device/revoke")
+    def revoke_self():
+        if not g.paired_device:
+            return jsonify(error="Device authorization required"), 403
+        with connect() as db:
+            db.execute("UPDATE paired_devices SET revoked=? WHERE id=? AND revoked IS NULL",
+                       (int(time.time()), g.paired_device))
+        return jsonify(revoked=True)
 
     @app.post("/api/pairing/request")
     def pair_request():

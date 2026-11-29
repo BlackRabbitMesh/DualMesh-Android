@@ -114,6 +114,15 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         return true
     }
 
+    fun load(path: String, onLoaded: (JSONObject) -> Unit) = api(path, "GET", null, onLoaded)
+    fun write(path: String, data: JSONObject, onSuccess: (JSONObject) -> Unit) = api(path, "POST", data, onSuccess)
+    private fun api(path: String, method: String, data: JSONObject?, onSuccess: (JSONObject) -> Unit) = viewModelScope.launch {
+        val origin = view.value.origin
+        runCatching { withContext(Dispatchers.IO) { HubClient.request(origin, path, method, data) } }
+            .onSuccess { if (view.value.origin == origin) onSuccess(it) }
+            .onFailure { if (view.value.origin == origin) fail(it.message ?: "Pi request failed.") }
+    }
+
     fun poll() = viewModelScope.launch {
         while (true) {
             refreshNow()
@@ -137,7 +146,16 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
                 Triple(catalog, radios.await(), reception.await())
             }
         }
-        val paired = withContext(Dispatchers.IO) { repository.pairing.credential(origin).isNotEmpty() }
+        val paired = withContext(Dispatchers.IO) {
+            val saved = repository.pairing.credential(origin)
+            if (saved.isEmpty()) false else {
+                val error = runCatching { repository.get(origin, "/api/admin/session") }.exceptionOrNull()
+                if (error is HubClient.HttpError && error.status == 403) {
+                    repository.pairing.forget(origin)
+                    false
+                } else true
+            }
+        }
         view.update {
             if (it.origin != origin) it else it.copy(chats = result.first.flatMap { result -> result.first },
                 nodes = result.first.flatMap { result -> result.second }, radios = result.second ?: JSONObject(),
@@ -156,8 +174,11 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun forget() {
-        repository.pairing.forget(view.value.origin)
-        view.update { it.copy(paired = false, pairing = null) }
+        val origin = view.value.origin
+        write("/api/device/revoke", JSONObject()) {
+            repository.pairing.forget(origin)
+            view.update { state -> if (state.origin == origin) state.copy(paired = false, pairing = null) else state }
+        }
     }
 
     fun markRead(row: ChatRow) {

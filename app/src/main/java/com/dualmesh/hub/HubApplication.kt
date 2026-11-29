@@ -7,7 +7,7 @@ class HubApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         val vault = DevicePairing(this)
-        HubClient.deviceCredential = { origin -> vault.credential(origin) }
+        HubClient.deviceCredential = java.util.function.Function { origin -> vault.credential(origin) }
     }
 }
 

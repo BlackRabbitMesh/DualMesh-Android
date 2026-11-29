@@ -80,7 +80,7 @@ private val destinations = listOf(
 private val networks = listOf("Both", "USA", "Philly")
 private fun Dashboard.visible(radio: Radio) = network == "Both" || network == radio.label
 private fun shortTime(value: Long) = if (value > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) else ""
-private fun JSONObject.field(key: String, unit: String = "") = if (isNull(key)) "Unavailable" else optString(key) + unit
+internal fun JSONObject.field(key: String, unit: String = "") = if (isNull(key)) "Unavailable" else optString(key) + unit
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,6 +120,10 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 TopAppBar(title = { Text(when (route) {
                     "pair" -> "Pi connection"
                     "traffic" -> "Live Traffic"
+                    "channels/{radio}" -> "Channels"
+                    "bots/{radio}" -> "Bots"
+                    "radio/{radio}" -> "Radio settings"
+                    "repeater/{radio}/{key}" -> "Repeater"
                     "node/{radio}/{key}" -> "Node details"
                     else -> "Conversation"
                 }, style = MaterialTheme.typography.titleMedium) },
@@ -153,7 +157,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 LaunchedEffect(state.origin) { while (true) { model.loadMap().join(); delay(12_000) } }
                 NativeMeshMap(state, dark, model::network)
             }
-            composable("radios") { LocalRadios(state, model::network) { legacy("RADIO", it) } }
+            composable("radios") { LocalRadios(state, model::network) { controller.navigate("radio/$it") } }
             composable("settings") {
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     item { Group("Connection and security") {
@@ -165,10 +169,14 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                     } }
                     item { Group("Appearance") { Segments(listOf("System", "Light", "Dark"), state.theme, model::theme) } }
                     item { Group("Mesh tools") {
-                        SettingRow("Channels and radio", "Manage hardware slots", { legacy("RADIO") })
+                        Radio.entries.forEach { radio ->
+                            SettingRow("${radio.label} channels", "Manage hardware slots") { controller.navigate("channels/${radio.label}") }
+                        }
                         SettingRow("Discovered channels", "Passive hashtag discovery", { legacy("DISCOVERY") })
                         SettingRow("Radio presets", "Regional and custom profiles", { legacy("PRESETS") })
-                        SettingRow("Bots", "Rules and activity", { legacy("BOTS") })
+                        Radio.entries.forEach { radio ->
+                            SettingRow("${radio.label} bots", "Rules and activity") { controller.navigate("bots/${radio.label}") }
+                        }
                         SettingRow("Live Traffic", "Packet history and signal", { controller.navigate("traffic") })
                         SettingRow("GPS, notifications and diagnostics", "Pi status and phone tracking", { legacy("SETTINGS") })
                         SettingRow("Coverage and updates", "Coverage feeds and verified downloads", { legacy("MORE") })
@@ -177,6 +185,19 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
             }
             composable("pair") { PairingPage(state, model) }
             composable("traffic") { TrafficPage(state, model) }
+            val radioArgument = listOf(navArgument("radio") { type = NavType.StringType })
+            composable("channels/{radio}", radioArgument) {
+                ChannelsPage(model, Radio.valueOf(it.arguments?.getString("radio") ?: "USA"))
+            }
+            composable("bots/{radio}", radioArgument) {
+                BotsPage(model, Radio.valueOf(it.arguments?.getString("radio") ?: "USA"))
+            }
+            composable("radio/{radio}", radioArgument) {
+                val radio = Radio.valueOf(it.arguments?.getString("radio") ?: "USA")
+                RadioSettingsPage(model, radio, state.radios.optJSONObject(radio.label)?.optJSONObject("info") ?: JSONObject()) {
+                    legacy("RADIO", radio.label)
+                }
+            }
             val arguments = listOf(navArgument("radio") { type = NavType.StringType }, navArgument("key") { type = NavType.StringType })
             composable("chat/{radio}/{key}", arguments) { entry ->
                 val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
@@ -189,12 +210,20 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 }
                 if (row != null) ChatPage(row, model, state.origin) else Text("Conversation unavailable", Modifier.padding(16.dp))
             }
+            composable("repeater/{radio}/{key}", arguments) { entry ->
+                val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
+                val key = entry.arguments?.getString("key").orEmpty()
+                state.nodes.firstOrNull { it.radio == radio && it.key == key }?.let {
+                    RepeaterPage(model, it, state.origin)
+                }
+            }
             composable("node/{radio}/{key}", arguments) { entry ->
                 val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
                 val key = entry.arguments?.getString("key").orEmpty()
                 val node = state.nodes.firstOrNull { it.radio == radio && it.key == key }
                 if (node != null) NodeDetail(node, { controller.navigate("chat/${radio.label}/direct%3A${node.key}") }, {
-                    context.startActivity(Intent(context, MainActivity::class.java).putExtra("destination", "CONTACTS")
+                    if (node.data.optInt("type") == 2) controller.navigate("repeater/${radio.label}/${node.key}")
+                    else context.startActivity(Intent(context, MainActivity::class.java).putExtra("destination", "CONTACTS")
                         .putExtra("network", radio.label).putExtra("contactKey", node.key))
                 })
             }
@@ -232,7 +261,7 @@ internal fun Segments(options: List<String>, selected: String, choose: (String) 
 }
 
 @Composable
-private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
         Text(title, Modifier.padding(8.dp).semantics { heading() }, style = MaterialTheme.typography.labelLarge)
         Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp)) {
@@ -242,7 +271,7 @@ private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-private fun SettingRow(title: String, caption: String, action: (() -> Unit)? = null) {
+internal fun SettingRow(title: String, caption: String, action: (() -> Unit)? = null) {
     ListItem(headlineContent = { Text(title, maxLines = 2) }, supportingContent = { Text(caption) },
         modifier = if (action == null) Modifier else Modifier.clickable(onClick = action),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
