@@ -141,6 +141,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                     "pair" -> "Pi connection"
                     "traffic" -> "Live Traffic"
                     "discovery" -> "Discovered channels"
+                    "device-settings" -> "GPS and notifications"
                     "channels/{radio}" -> "Channels"
                     "bots/{radio}" -> "Bots"
                     "radio/{radio}" -> "Radio settings"
@@ -199,13 +200,14 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                             SettingRow("${radio.label} bots", "Rules and activity") { controller.navigate("bots/${radio.label}") }
                         }
                         SettingRow("Live Traffic", "Packet history and signal", { controller.navigate("traffic") })
-                        SettingRow("GPS, notifications and diagnostics", "Pi status and phone tracking", { legacy("SETTINGS") })
+                        SettingRow("GPS and notifications", "Background messaging and phone tracking") { controller.navigate("device-settings") }
                         SettingRow("Coverage and updates", "Coverage feeds and verified downloads", { legacy("MORE") })
                     } }
                 }
             }
             composable("pair") { PairingPage(state, model) }
             composable("traffic") { TrafficPage(state, model) }
+            composable("device-settings") { DeviceSettingsPage(state, model) }
             composable("discovery") { DiscoveryPage(model, state.origin, state.network) }
             val radioArgument = listOf(navArgument("radio") { type = NavType.StringType })
             composable("channels/{radio}", radioArgument) {

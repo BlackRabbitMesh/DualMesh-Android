@@ -103,6 +103,21 @@ private fun DiscoveredChannel(model: MeshViewModel, radio: Radio, path: String, 
     val name = channel.optString("name")
     var pinned by remember { mutableStateOf(channel.optInt("pinned") != 0) }
     var muted by remember { mutableStateOf(channel.optInt("muted") != 0) }
+    var emptySlot by remember { mutableStateOf<Int?>(null) }
+    var command by remember { mutableStateOf<Long?>(null) }
+    var commandState by remember { mutableStateOf("") }
+    val radioPath = "/api/radio/${radio.label}"
+    LaunchedEffect(command) {
+        val id = command ?: return@LaunchedEffect
+        while (true) {
+            model.load(radioPath) { snapshot ->
+                snapshot.optJSONArray("commands").objects().firstOrNull { it.optLong("id") == id }
+                    ?.let { commandState = it.optString("state") }
+            }.join()
+            if (commandState !in listOf("Queued", "queued", "pending", "running")) break
+            kotlinx.coroutines.delay(4000)
+        }
+    }
     var history by remember { mutableStateOf<List<JSONObject>?>(null) }
     var saving by remember { mutableStateOf(false) }
     LaunchedEffect(path, name) {
@@ -114,6 +129,26 @@ private fun DiscoveredChannel(model: MeshViewModel, radio: Radio, path: String, 
                 item {
                     PreferenceSwitch("Pin channel", pinned) { pinned = it }
                     PreferenceSwitch("Mute notifications", muted) { muted = it }
+                    if (name.startsWith("#") && command == null) {
+                        val slot = emptySlot
+                        if (slot == null) TextButton(onClick = {
+                            model.load(radioPath) { snapshot ->
+                                emptySlot = snapshot.optJSONArray("channels").objects()
+                                    .firstOrNull { it.optInt("slot", -1) in 1..7 && it.optString("name", "?").isEmpty() }
+                                    ?.optInt("slot")
+                                if (emptySlot == null) model.fail("The Pi has not confirmed an empty slot.")
+                            }
+                        }) { Text("Find an empty radio slot") }
+                        else TextButton(enabled = !saving, onClick = {
+                            saving = true
+                            model.write(radioPath, JSONObject().put("action", "channel").put("confirm", true)
+                                .put("slot", slot).put("name", name).put("secret", "").put("require_empty", true)) {
+                                commandState = "Queued"
+                                command = it.optLong("id")
+                            }.invokeOnCompletion { saving = false }
+                        }) { Text("Configure ${radio.label} slot $slot") }
+                    }
+                    if (command != null) Text("Radio command #$command · $commandState")
                     Text(when {
                         history == null -> "Waiting for message history"
                         history.isNullOrEmpty() -> "No retained messages"
