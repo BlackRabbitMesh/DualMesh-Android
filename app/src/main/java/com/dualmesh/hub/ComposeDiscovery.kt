@@ -114,7 +114,7 @@ private fun DiscoveredChannel(model: MeshViewModel, radio: Radio, path: String, 
                 snapshot.optJSONArray("commands").objects().firstOrNull { it.optLong("id") == id }
                     ?.let { commandState = it.optString("state") }
             }.join()
-            if (commandState !in listOf("Queued", "queued", "pending", "running")) break
+            if (commandState !in listOf("Queued", "queued", "applying")) break
             kotlinx.coroutines.delay(4000)
         }
     }
