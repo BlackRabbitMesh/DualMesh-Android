@@ -946,28 +946,31 @@ public final class MainActivity extends Activity {
         form.addView(address,margins(-1,-2,0,0,0,8));
         form.addView(ui.label(nodeSummary(contact),13,ui.muted),margins(-1,-2,0,0,0,8));
         if(nodeType(key).equals("Repeater"))form.addView(ui.pill("Repeater administration",false,()->repeaterDialog(contact)),margins(-2,-2,0,0,0,7));
-        AlertDialog[] detailDialog = new AlertDialog[1];
-        if (hasNodeLocation(contact)) form.addView(ui.pill("Show on map",false,() -> {
-            detailDialog[0].dismiss();
-            mapNode = key;
-            followMap = false;
-            if (radio.equals("USA")) mapUsa = true; else mapPhilly = true;
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        android.app.Dialog detail=fullScreenPage(network+" · "+Conversations.contactName(contact),scroll);
+        form.addView(ui.pill("Copy public key",false,()->copyText("Mesh public key",key)));
+        form.addView(ui.pill("Message",false,()->{
+            if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active network changed.");return;}
+            detail.dismiss();openThread("direct:"+key);
+        }));
+        if(hasNodeLocation(contact))form.addView(ui.pill("Show on map",false,()->{
+            if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active network changed.");return;}
+            detail.dismiss();mapNode=key;followMap=false;
+            if(network.equals("USA"))mapUsa=true;else mapPhilly=true;
             selectTab(Tab.MAP);
-        }),margins(-2,-2,0,0,0,8));
-        form.addView(ui.label("Contact alias",13,ui.muted));
-        EditText alias = field("Alias",contact.optString("alias"),true);
+        }));
+        section(form,"Contact settings");
+        EditText alias=field("Alias",contact.optString("alias"),true);
         form.addView(alias,margins(-1,-2,0,5,0,8));
-        Switch hidden = toggle("Hide from new conversation picker",contact.optInt("hidden") != 0);
+        Switch hidden=toggle("Hide from new conversation picker",contact.optInt("hidden")!=0);
         form.addView(hidden);
-        detailDialog[0] = new AlertDialog.Builder(this).setTitle(Conversations.contactName(contact)).setView(form)
-                .setNeutralButton("Message",(dialog,id) -> openThread("direct:" + key))
-                .setNegativeButton("Cancel",null).setPositiveButton("Save",(dialog,id) -> {
-                    String value = alias.getText().toString();
-                    boolean hide = hidden.isChecked();
-                    submit(() -> HubClient.request(endpoint,"/api/contacts/" + network + "/" + key,"POST",
-                            new JSONObject().put("alias",value).put("hidden",hide)),
-                            result -> refresh(false),null,true);
-                }).show();
+        form.addView(ui.pill("Save contact",true,()->{
+            if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active network changed.");return;}
+            String name=alias.getText().toString();boolean hide=hidden.isChecked();
+            submit(()->HubClient.request(endpoint,"/api/contacts/"+network+"/"+key,"POST",
+                    new JSONObject().put("alias",name).put("hidden",hide)),
+                    result->{detail.dismiss();refresh(false);},null,true);
+        }));
     }
 
     private void bots() {
@@ -1024,7 +1027,7 @@ public final class MainActivity extends Activity {
                 JSONObject event=recent.optJSONObject(i);
                 if (event==null) continue;
                 TextView row=ui.label(shortTime(Math.round(event.optDouble("at",0)*1000))+" · "+event.optString("trigger")+
-                        " · Channel "+event.optInt("channel")+" · "+event.optString("status"),13,ui.muted);
+                        " · "+(event.isNull("channel")?"Direct":"Channel "+event.optInt("channel"))+" · "+event.optString("status"),13,ui.muted);
                 body.addView(row,margins(-1,-2,4,5,0,6));
             }
         },() -> { if (isVisible(body)) {
@@ -1043,6 +1046,8 @@ public final class MainActivity extends Activity {
             form.addView(cooldown);
             form.addView(ui.label("Replies per ten minutes · 1–8",13,ui.muted),margins(-1,-2,0,10,0,0));
             form.addView(burst);
+            Switch direct=toggle("Reply to direct commands",data.optBoolean("direct"));
+            form.addView(direct);
             for(EditText control:new EditText[]{cooldown,burst})control.setInputType(InputType.TYPE_CLASS_NUMBER);
             android.app.Dialog page=fullScreenPage(network+" bot limits",scroll);
             form.addView(ui.pill("Save limits",true,()->{
@@ -1050,7 +1055,7 @@ public final class MainActivity extends Activity {
                     int seconds=Integer.parseInt(cooldown.getText().toString());
                     int count=Integer.parseInt(burst.getText().toString());
                     if(seconds<30||seconds>600||count<1||count>8){toast("Use the limits shown above.");return;}
-                    JSONObject update=new JSONObject().put("cooldown",seconds).put("burst",count);
+                    JSONObject update=new JSONObject().put("cooldown",seconds).put("burst",count).put("direct",direct.isChecked());
                     withAdmin(endpoint,token->submit(()->HubClient.request(endpoint,"/api/bot-policy/"+network,"POST",update,token),
                             saved->{page.dismiss();toast(network+" limits saved");},null,true));
                 }catch(NumberFormatException|org.json.JSONException invalid){toast("Enter numeric limits.");}

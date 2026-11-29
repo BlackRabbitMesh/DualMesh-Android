@@ -49,18 +49,20 @@ def save_contact(db, radio, key, name):
                       WHERE excluded.name != ''""", (radio, key, str(name or "")))
 
 
-def run_bot(db, radio, payload, now):
+def run_bot(db, radio, payload, now, peer=None):
     text = str(payload.get("text", "")).strip()
-    command = text if text.startswith("!") else text.split(": ", 1)[-1]
-    channel = payload.get("channel_idx")
-    if type(channel) is not int or not 0 <= channel <= 7:
+    channel = payload.get("channel_idx") if peer is None else None
+    if peer is None and (type(channel) is not int or not 0 <= channel <= 7):
         return
+    if peer is not None and (payload.get("txt_type") != 0 or not bot_library.direct_enabled(db,radio)):
+        return
+    command = text if peer is not None or text.startswith("!") else text.split(": ", 1)[-1]
     rule = db.execute("""SELECT reply FROM bot_rules LEFT JOIN bot_channels USING(radio,trigger)
                          WHERE radio=? AND trigger=? AND enabled=1 AND (channel IS NULL OR channel=?)""", (radio, command, channel)).fetchone()
     if not rule:
         return
     db.execute("DELETE FROM bot_seen WHERE seen<?", (now - 86400,))
-    fingerprint = hashlib.sha256(json.dumps([channel, payload.get("sender_timestamp"), text]).encode()).hexdigest()
+    fingerprint = hashlib.sha256(json.dumps([channel if peer is None else peer, payload.get("sender_timestamp"), text]).encode()).hexdigest()
     if not db.execute("INSERT OR IGNORE INTO bot_seen VALUES(?,?,?)", (radio, fingerprint, now)).rowcount:
         return
     last = db.execute("SELECT sent FROM bot_last WHERE radio=?", (radio,)).fetchone()
@@ -72,7 +74,7 @@ def run_bot(db, radio, payload, now):
         return
     reply = bot_library.render(db,radio,command,rule["reply"],now,payload)
     reply = bot_library.mesh_reply(reply)
-    ident = enqueue(db, radio, "channel", str(channel), reply)
+    ident = enqueue(db, radio, "channel", str(channel), reply) if peer is None else enqueue(db, radio, "direct", peer, reply)
     db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))
     db.execute("INSERT OR REPLACE INTO bot_last VALUES(?,?)", (radio, now))
 
@@ -104,6 +106,7 @@ def record(radio, event):
                     if type(hops) is int and (0 <= hops <= 63 or hops == 255):
                         observation["observed_hops"] = 0 if hops == 255 else hops
                     save_node(db,radio,keys[0]["key"],observation)
+                    run_bot(db,radio,payload,now,peer=keys[0]["key"])
         elif event.type == CHANNEL:
             run_bot(db, radio, payload, now)
         elif event.type in (EventType.ADVERTISEMENT, EventType.NEW_CONTACT, EventType.RX_LOG_DATA) and isinstance(payload, dict):

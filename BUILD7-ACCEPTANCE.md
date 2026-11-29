@@ -36,3 +36,9 @@ This candidate starts at Build 6 commit `84834b6`. The acceptance record follows
 - **Implemented and tested** · Repeater login reports the firmware-authenticated role without sending a CLI command. The Pi credential lookup rejects an operation prepared for a different active Pi address.
 - **Implemented but awaiting physical verification** · Repeater credentials can be saved or cleared per Pi, network, and public key. Temporary settings use the same radio editor with an explicit 1–30 minute duration and confirmation.
 - **Implemented and tested** · Network-specific bot rate limits require Pi administration and preserve existing defaults. Compact shared rows now carry the same visual treatment across list screens. The emulator capture includes light and dark at the same standard viewport.
+
+## Resumed candidate
+
+- **Implemented and tested** · Live Traffic search covers packet IDs and resolved aliases. Direct bot replies default to disabled, require an explicit authenticated policy update, and use the same duplicate and rate controls as channel replies. The simulated collector test verifies exact sender resolution, network isolation, and rejection of CLI responses.
+- **Implemented but awaiting physical verification** · The contact details screen is now full-screen with copy, message, map and save actions. Forwarding creates a reviewable draft on the active network without overwriting a saved draft. The terminal follows the app theme.
+- **Incomplete** · Comprehensive on-device redesign and per-item verification, connected emulator capture of all nested screens, and remaining firmware-specific management workflows are still open.

@@ -127,3 +127,31 @@ class Build7TrafficSearch(unittest.TestCase):
             client = app.test_client()
             self.assertEqual([p["id"] for p in client.get("/api/traffic?q=Station+alias").json["packets"]],[42])
             self.assertEqual([p["id"] for p in client.get("/api/traffic?q=42").json["packets"]],[42])
+
+
+class Build7DirectBots(unittest.TestCase):
+    def test_direct_replies_require_opt_in_plain_text_and_unique_contact(self):
+        from types import SimpleNamespace
+        import collector
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            key="ab"*32
+            with messaging.connect() as db:
+                for network in ("USA","Philly"):
+                    db.execute("INSERT INTO contacts(radio,key,name) VALUES(?,?,?)",(network,key,"Peer"))
+                    db.execute("INSERT INTO bot_rules VALUES(?,'!health','OK',1)",(network,))
+                db.execute("INSERT INTO contacts(radio,key,name) VALUES('Philly',?,'Other')",(key[:12]+"cd"*26,))
+            def receive(network,kind=0):
+                collector.record(network,SimpleNamespace(type=collector.DIRECT,payload={
+                    "text":"!health","pubkey_prefix":key[:12],"txt_type":kind,"sender_timestamp":1}))
+            receive("USA")
+            with messaging.connect() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0],0)
+                db.executemany("INSERT INTO bot_direct_policy VALUES(?)",[("USA",),("Philly",)])
+            receive("USA",1)
+            receive("Philly")
+            receive("USA")
+            receive("USA")
+            with messaging.connect() as db:
+                self.assertEqual([tuple(row) for row in db.execute("SELECT radio,kind,target,body FROM outbox")],
+                                 [("USA","direct",key,"OK")])

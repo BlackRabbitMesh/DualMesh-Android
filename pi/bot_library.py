@@ -12,6 +12,7 @@ from flask import jsonify, request
 from monitoring import admin_token, authorize
 
 SCHEMA="""
+CREATE TABLE IF NOT EXISTS bot_direct_policy(radio TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS bot_policy(radio TEXT PRIMARY KEY,cooldown INTEGER NOT NULL,burst INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
 CREATE TABLE IF NOT EXISTS bot_solar(id INTEGER PRIMARY KEY,observed REAL,flux REAL);
@@ -80,7 +81,7 @@ def install(app,connect,radios):
         if request.method=="GET":
             with connect() as db:
                 cooldown,burst=rate_limits(db,radio)
-            return jsonify(cooldown=cooldown,burst=burst)
+                return jsonify(cooldown=cooldown,burst=burst,direct=direct_enabled(db,radio))
         if not authorize(admin_token()):
             return jsonify(error="Valid Pi radio admin token required"),403
         body=request.get_json(silent=True)
@@ -89,9 +90,16 @@ def install(app,connect,radios):
         cooldown,burst=body.get("cooldown"),body.get("burst")
         if type(cooldown) is not int or not 30<=cooldown<=600 or type(burst) is not int or not 1<=burst<=8:
             return jsonify(error="Use a 30–600 second cooldown and 1–8 replies per 10 minutes"),400
+        direct=body.get("direct")
+        if "direct" in body and type(direct) is not bool:
+            return jsonify(error="Direct replies must be enabled or disabled explicitly"),400
         with connect() as db:
             db.execute("INSERT OR REPLACE INTO bot_policy VALUES(?,?,?)",(radio,cooldown,burst))
-        return jsonify(cooldown=cooldown,burst=burst)
+            if direct is True:
+                db.execute("INSERT OR IGNORE INTO bot_direct_policy VALUES(?)",(radio,))
+            elif direct is False:
+                db.execute("DELETE FROM bot_direct_policy WHERE radio=?",(radio,))
+            return jsonify(cooldown=cooldown,burst=burst,direct=direct_enabled(db,radio))
 
     @app.post("/api/bot-preview/<radio>")
     def preview_bot(radio):
@@ -108,6 +116,10 @@ def install(app,connect,radios):
         with connect() as db:
             result=render(db,radio,trigger,reply,time.time())
         return jsonify(reply=mesh_reply(result))
+
+
+def direct_enabled(db,radio):
+    return db.execute("SELECT 1 FROM bot_direct_policy WHERE radio=?",(radio,)).fetchone() is not None
 
 
 def rate_limits(db,radio):
