@@ -295,7 +295,7 @@ private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
             "Rooms" -> row.room
             else -> true
         } && (row.thread.title.contains(search, true) || (row.thread.latest()?.body ?: "").contains(search, true))
-    }.sortedWith(compareByDescending<ChatRow> { model.preference(it.ref, "pin") }.thenByDescending { it.thread.latest()?.time ?: 0 })
+    }.sortedWith(chatOrder { model.preference(it, "pin") })
     Column {
         Segments(networks, state.network, network)
         Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it }
@@ -309,7 +309,7 @@ private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
                     supportingContent = { Text(last?.body ?: "No messages", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     trailingContent = {
                         Column(horizontalAlignment = Alignment.End) {
-                            Text(shortTime(last?.time ?: 0), style = MaterialTheme.typography.labelSmall)
+                            Text(shortTime(last?.time ?: 0L), style = MaterialTheme.typography.labelSmall)
                             Text(row.ref.radio.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                             if (row.thread.unread.isNotEmpty()) Badge { Text(row.thread.unread.size.toString()) }
                         }

@@ -20,6 +20,10 @@ import java.util.UUID
 internal enum class Radio(val label: String) { USA("USA"), Philly("Philly") }
 internal data class ThreadRef(val radio: Radio, val key: String)
 internal data class ChatRow(val ref: ThreadRef, val thread: Conversations.Thread, val room: Boolean, val writable: Boolean)
+internal fun chatOrder(isPinned: (ThreadRef) -> Boolean): Comparator<ChatRow> =
+    compareByDescending<ChatRow> { isPinned(it.ref) }
+        .thenByDescending { row -> row.thread.latest()?.time ?: 0L }
+
 internal data class MeshNode(val radio: Radio, val data: JSONObject) {
     val key get() = data.optString("key")
     val name get() = Conversations.contactName(data)
