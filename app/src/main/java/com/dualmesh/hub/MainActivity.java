@@ -560,7 +560,8 @@ public final class MainActivity extends Activity {
 
     private void renderInbox(Conversations data,String network) {
         String filter = query.trim().toLowerCase(Locale.ROOT);
-        ArrayList<Conversations.Thread> channels = new ArrayList<>(), direct = new ArrayList<>();
+        ArrayList<Conversations.Thread> entries = new ArrayList<>();
+        boolean hiddenChannels = false;
         for (Conversations.Thread entry : data.threads.values()) {
             if(chatFilter.equals("Channels")&&!entry.channel || chatFilter.equals("Direct")&&(entry.channel||data.isRoom(entry.address)) ||
                     chatFilter.equals("Rooms")&&(entry.channel||!data.isRoom(entry.address)))continue;
@@ -568,42 +569,40 @@ public final class MainActivity extends Activity {
             boolean matches = Conversations.matches(filter, entry.title, entry.address,
                     entry.channel ? "channel " + entry.address : "private", latest == null ? "" : latest.body)
                     || entry.messages.stream().anyMatch(message -> Conversations.matches(filter, message.body));
-            if (matches) (entry.channel ? channels : direct).add(entry);
+            if(!matches)continue;
+            boolean inactive = entry.channel && !data.configured(entry.address) && latest == null &&
+                    entry.unread.isEmpty() && !entry.address.equals("0");
+            if(inactive)hiddenChannels=true;
+            if(!inactive||showAllChannels||!filter.isEmpty())entries.add(entry);
         }
-        direct.sort((a,b) -> Long.compare(b.latest() == null ? 0 : b.latest().time, a.latest() == null ? 0 : a.latest().time));
-        channels.sort((a,b)->Boolean.compare(prefs.getBoolean(channelPreference(network,b.address,"pin"),false),
-                prefs.getBoolean(channelPreference(network,a.address,"pin"),false)));
-        if (!channels.isEmpty()) {
-            section(rows,"Channels");
-            boolean canExpand = false;
-            for (Conversations.Thread entry : channels) {
-                boolean inactive = !data.configured(entry.address) && entry.latest() == null && entry.unread.isEmpty() && !entry.address.equals("0");
-                if (inactive) canExpand = true;
-                if (!inactive || showAllChannels || !filter.isEmpty()) conversationRow(rows,entry,network);
-            }
-            if (filter.isEmpty() && canExpand) {
-                rows.addView(ui.pill(showAllChannels ? "Show active channels" : "Show all channels",false,() -> {
-                    showAllChannels = !showAllChannels;
-                    renderCatalog();
-                }),margins(-2,-2,0,2,0,4));
-            }
+        entries.sort((first,second)->{
+            boolean firstPinned=first.channel&&prefs.getBoolean(channelPreference(network,first.address,"pin"),false);
+            boolean secondPinned=second.channel&&prefs.getBoolean(channelPreference(network,second.address,"pin"),false);
+            if(firstPinned!=secondPinned)return Boolean.compare(secondPinned,firstPinned);
+            return Long.compare(second.latest()==null?0:second.latest().time,first.latest()==null?0:first.latest().time);
+        });
+        for(Conversations.Thread entry:entries)conversationRow(rows,entry,network,!entry.channel&&data.isRoom(entry.address));
+        if(filter.isEmpty()&&hiddenChannels){
+            rows.addView(ui.pill(showAllChannels?"Show active channels":"Show all channels",false,()->{
+                showAllChannels=!showAllChannels;
+                renderCatalog();
+            }),margins(-2,-2,0,4,0,4));
         }
-        if (!direct.isEmpty() || filter.isEmpty()&& !chatFilter.equals("Channels")) {
-            section(rows,"Private conversations");
-            for (Conversations.Thread entry : direct) conversationRow(rows,entry,network);
-            if (direct.isEmpty()) empty(rows,"No private conversations","Open a contact or enter a public key to start one.");
+        if(entries.isEmpty()){
+            String name=filter.isEmpty()?"No "+chatFilter.toLowerCase(Locale.ROOT)+" conversations":"No matching conversations";
+            if(filter.isEmpty()&&chatFilter.equals("All"))name="No conversations yet";
+            empty(rows,name,filter.isEmpty()?"Start a chat or select another filter.":"Try a name, channel, or message.");
         }
-        if (!filter.isEmpty() && direct.isEmpty() && channels.isEmpty()) empty(rows,"No matching conversations","Try a name, channel, or message.");
         if (network.equals(radio) && moreHistory && (data.incoming.size() >= historyLimit || data.outgoing.size() >= historyLimit)) {
             rows.addView(ui.pill("Load older conversations",false,this::older),margins(-2,-2,0,8,0,8));
         }
     }
 
-    private void conversationRow(LinearLayout parent, Conversations.Thread entry,String network) {
+    private void conversationRow(LinearLayout parent, Conversations.Thread entry,String network,boolean room) {
         Conversations.Message latest = entry.latest();
         String description = latest == null ? entry.channel ? "Channel " + entry.address : "Private message" : latest.body;
         String trailing = latest == null ? "" : shortTime(latest.time);
-        String icon=entry.channel?"channel":chatFilter.equals("Rooms")?"room":"person";
+        String icon=entry.channel?"channel":room?"room":"person";
         LinearLayout row = presentation.listEntry(icon,entry.title,description,trailing,network,entry.unread.size(),
                 () -> { switchForThread(network); openThread(entry.key()); });
         parent.addView(row);

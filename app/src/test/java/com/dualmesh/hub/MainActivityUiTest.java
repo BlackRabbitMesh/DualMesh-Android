@@ -92,7 +92,7 @@ public class MainActivityUiTest {
             assertTrue(composer.getHeight() > 0);
             assertTrue(y(composer) + composer.getHeight() <= root.getHeight());
             activity.onBackPressed();
-            assertNotNull(withText(root,"Private conversations"));
+            assertNotNull(withDescription(root,"Chat options"));
             assertNull(withDescription(root,"1 unread"));
             assertNotNull(withText(root,"Show all channels"));
             assertTrue(withText(root,"Show all channels").performClick());
