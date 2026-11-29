@@ -105,6 +105,31 @@ public final class TerminalActivity extends Activity {
         web.addJavascriptInterface(new Bridge(),"NativeTerminal");
         root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
         web.loadUrl("file:///android_asset/terminal/index.html");
+        LinearLayout commandBar=ui.row();
+        EditText line=field("SSH command","",false);
+        line.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        commandBar.addView(line,new LinearLayout.LayoutParams(0,ui.dp(44),1));
+        Runnable enterLine=()->{
+            Connection connection=selected;
+            if(connection==null||connection.closed||connection.input==null){
+                toast("No connected SSH session.");
+                return;
+            }
+            String command=line.getText().toString();
+            send(command+"\r",false);
+            line.setText("");
+            android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
+            if(keyboard!=null)keyboard.hideSoftInputFromWindow(line.getWindowToken(),0);
+            line.clearFocus();
+        };
+        line.setOnEditorActionListener((field,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND &&
+                    (event==null||event.getKeyCode()!=android.view.KeyEvent.KEYCODE_ENTER))return false;
+            if(event==null||event.getAction()==android.view.KeyEvent.ACTION_UP)enterLine.run();
+            return true;
+        });
+        commandBar.addView(ui.pill("Run",false,enterLine));
+        root.addView(commandBar);
         HorizontalScrollView scroll=new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         LinearLayout keys=ui.row();

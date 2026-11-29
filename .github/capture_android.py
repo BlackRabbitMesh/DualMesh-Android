@@ -142,9 +142,9 @@ def verify_ssh():
         shot(Path("screenshots")/"standard-dark","13-ssh-host-verification")
         tap("Fingerprint verified")
         find("dualmeshfixture@127.0.0.1:2222")
-        adb("shell","input","tap","140","215")
+        tap("SSH command")
         adb("shell","input","text","echo%sdualmesh-execution-check")
-        tap("Enter")
+        tap("Run")
         find("dualmesh-execution-check", attempts=5)
     except RuntimeError:
         shot(Path("screenshots")/"standard-dark","11-ssh-failure")
