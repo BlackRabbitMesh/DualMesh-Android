@@ -2,6 +2,8 @@ package com.dualmesh.hub
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -24,12 +26,26 @@ internal fun matchesPreset(reading: JSONObject, preset: JSONObject): Boolean =
 @Composable
 internal fun PresetsPage(state: Dashboard, model: MeshViewModel, openRadio: (Radio, String) -> Unit) {
     val path = "/api/presets"
+    val context = LocalContext.current
+    var catalog by remember(state.origin) { mutableStateOf<JSONObject?>(null) }
+    var importFile by remember(state.origin) { mutableStateOf<Uri?>(null) }
     var presets by remember(state.origin) { mutableStateOf<List<JSONObject>?>(null) }
     var query by remember { mutableStateOf("") }
     var selected by remember(state.origin) { mutableStateOf<JSONObject?>(null) }
     var editor by remember(state.origin) { mutableStateOf<Pair<JSONObject, Boolean>?>(null) }
     var delete by remember(state.origin) { mutableStateOf(false) }
-    fun load() = model.load(path) { presets = it.optJSONArray("presets").objects() }
+    fun load() = model.load(path) { catalog = it; presets = it.optJSONArray("presets").objects() }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { importFile = it }
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { target ->
+        if (target != null) catalog?.let { model.exportJson(context.contentResolver, target, it) }
+    }
+    importFile?.let { uri ->
+        AlertDialog(onDismissRequest = { importFile = null }, title = { Text("Import custom radio presets?") },
+            confirmButton = { TextButton(onClick = {
+                importFile = null
+                model.importPresets(context.contentResolver, uri) { load() }
+            }) { Text("Import") } }, dismissButton = { TextButton(onClick = { importFile = null }) { Text("Cancel") } })
+    }
     LaunchedEffect(state.origin) { load().join() }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
         item {
@@ -42,6 +58,10 @@ internal fun PresetsPage(state: Dashboard, model: MeshViewModel, openRadio: (Rad
                         for (field in listOf("freq", "bw", "sf", "cr")) value.put(field, current.opt("radio_$field"))
                     } to false
                 }
+            }
+            Row {
+                TextButton(onClick = { open.launch(arrayOf("application/json")) }) { Text("Import") }
+                TextButton(enabled = catalog != null, onClick = { save.launch("dualmesh-presets.json") }) { Text("Export") }
             }
             TextButton(onClick = { model.write("$path/refresh", JSONObject()) { load() } }) { Text("Refresh published presets") }
             if (presets == null) Text("Waiting for the Pi preset catalog")

@@ -245,8 +245,10 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
                 .onSuccess {
                     preferences.edit().remove(messageKey).remove(requestKey).apply()
                     if (view.value.origin == origin) {
-                        draft(row.ref, "")
-                        done()
+                        if (draft(row.ref) == value) {
+                            draft(row.ref, "")
+                            done()
+                        }
                     }
                     refresh()
                 }.onFailure { fail(it.message ?: "Message could not be queued.") }
@@ -261,18 +263,43 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
             .onFailure { fail(it.message ?: "Map observations are unavailable.") }
     }
 
-    fun traffic(network: String, query: String) = viewModelScope.launch {
+    suspend fun traffic(network: String, query: String) {
         val origin = view.value.origin
         val encoded = java.net.URLEncoder.encode(query, "UTF-8")
         runCatching { withContext(Dispatchers.IO) { repository.get(origin, "/api/traffic?radio=${if (network == "Both") "All" else network}&limit=120&q=$encoded") } }
             .onSuccess { if (view.value.origin == origin) packetState.value = it }
-            .onFailure { fail(it.message ?: "Packet history is unavailable.") }
+            .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                if (view.value.origin == origin) fail(it.message ?: "Packet history is unavailable.")
+            }
     }
 
-    fun exportTraffic(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) = viewModelScope.launch {
+    fun importPresets(resolver: android.content.ContentResolver, uri: android.net.Uri, complete: () -> Unit) = viewModelScope.launch {
+        val origin = view.value.origin
+        runCatching {
+            withContext(Dispatchers.IO) {
+                val content = requireNotNull(resolver.openInputStream(uri)).use { stream ->
+                    val buffer = ByteArray(8192)
+                    val document = java.io.ByteArrayOutputStream()
+                    while (true) {
+                        val size = stream.read(buffer)
+                        if (size == -1) break
+                        require(document.size() + size <= 1_000_000) { "The preset file is too large." }
+                        document.write(buffer, 0, size)
+                    }
+                    document.toString("UTF-8")
+                }
+                JSONObject(content).getJSONArray("presets")
+            }
+        }.onSuccess { entries ->
+            if (view.value.origin == origin) write("/api/presets", JSONObject().put("action", "import").put("presets", entries)) { complete() }
+        }.onFailure { fail(it.message ?: "Could not read the preset file.") }
+    }
+
+    fun exportJson(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) = viewModelScope.launch {
         runCatching { withContext(Dispatchers.IO) {
             requireNotNull(resolver.openOutputStream(target)).use { it.write(snapshot.toString(2).toByteArray()) }
-        } }.onFailure { fail("Could not export packet history.") }
+        } }.onFailure { fail("Could not export the file.") }
     }
 
     fun fail(message: String) = view.update { it.copy(error = message) }

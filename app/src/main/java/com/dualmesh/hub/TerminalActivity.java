@@ -1,6 +1,5 @@
 package com.dualmesh.hub;
 
-import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -11,14 +10,12 @@ import android.security.keystore.KeyProperties;
 import android.text.InputType;
 import android.util.Base64;
 import android.view.View;
-import android.view.WindowInsets;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
@@ -49,7 +46,7 @@ import javax.crypto.spec.GCMParameterSpec;
 
 import org.json.JSONObject;
 
-public final class TerminalActivity extends Activity {
+public final class TerminalActivity extends androidx.activity.ComponentActivity {
     private static final String ALIAS="DualMeshSshCredential";
     private final ExecutorService io=Executors.newCachedThreadPool();
     private final ExecutorService writes=Executors.newSingleThreadExecutor();
@@ -57,7 +54,8 @@ public final class TerminalActivity extends Activity {
     private final ArrayList<String> commandHistory=new ArrayList<>();
     private HubUi ui;
     private WebView web;
-    private TextView status;
+    private final androidx.compose.runtime.MutableState<String> status =
+            androidx.compose.runtime.SnapshotStateKt.mutableStateOf("Disconnected", androidx.compose.runtime.SnapshotStateKt.structuralEqualityPolicy());
     private Connection selected;
     private boolean ready, control;
     private int cols=80, rows=24;
@@ -69,28 +67,6 @@ public final class TerminalActivity extends Activity {
         setTheme(dark?R.style.HubDark:R.style.HubLight);
         super.onCreate(state);
         ui=new HubUi(this,dark);
-        LinearLayout root=ui.column();
-        root.setPadding(ui.dp(8),0,ui.dp(8),0);
-        root.setBackgroundColor(ui.background);
-        root.setOnApplyWindowInsetsListener((view,insets)->{
-            if(android.os.Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets bars=insets.getInsets(WindowInsets.Type.systemBars());
-                view.setPadding(ui.dp(8)+bars.left,bars.top,ui.dp(8)+bars.right,
-                        Math.max(bars.bottom,insets.getInsets(WindowInsets.Type.ime()).bottom));
-            }
-            return insets;
-        });
-        LinearLayout toolbar=ui.row();
-        toolbar.addView(ui.iconButton("back","Back",0,ui.text,this::finish),lp(44,48));
-        TextView heading=ui.strong("Pi terminal",18);
-        toolbar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        toolbar.addView(ui.iconButton("plus","New SSH connection",0,ui.accent,this::connectDialog),lp(48,48));
-        toolbar.addView(ui.pill("Saved",false,this::savedConnections),lp(-2,-2));
-        toolbar.addView(ui.pill("Sessions",false,this::sessions),lp(-2,-2));
-        root.addView(toolbar);
-        status=ui.label("Disconnected",13,ui.muted);
-        status.setPadding(ui.dp(8),ui.dp(4),0,ui.dp(7));
-        root.addView(status);
         web=new WebView(this);
         web.setWebViewClient(new WebViewClient(){
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
@@ -105,68 +81,55 @@ public final class TerminalActivity extends Activity {
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setBlockNetworkLoads(true);
         web.addJavascriptInterface(new Bridge(),"NativeTerminal");
-        root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
         web.setBackgroundColor(ui.background);
         web.loadUrl("file:///android_asset/terminal/index.html"+(dark?"":"#light"));
-        LinearLayout commandBar=ui.row();
-        EditText line=field("SSH command","",false);
-        line.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
-        commandBar.addView(line,new LinearLayout.LayoutParams(0,ui.dp(44),1));
-        Runnable enterLine=()->{
-            Connection connection=selected;
-            if(connection==null||connection.closed||connection.input==null){
-                toast("No connected SSH session.");
-                return;
-            }
-            String command=line.getText().toString();
-            if(control){
-                if(command.length()!=1 || command.charAt(0)<64 || command.charAt(0)>127){toast("Enter one control key, such as X or C.");return;}
-                send(command,true);
-            }else send(command+"\r",false);
-            line.setText("");
-            android.view.inputmethod.InputMethodManager keyboard=getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if(keyboard!=null)keyboard.hideSoftInputFromWindow(line.getWindowToken(),0);
-            line.clearFocus();
-        };
-        line.setOnEditorActionListener((field,action,event)->{
-            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_SEND &&
-                    (event==null||event.getKeyCode()!=android.view.KeyEvent.KEYCODE_ENTER))return false;
-            if(event==null||event.getAction()==android.view.KeyEvent.ACTION_UP)enterLine.run();
-            return true;
-        });
-        commandBar.addView(ui.pill("Run",false,enterLine));
-        root.addView(commandBar);
-        HorizontalScrollView scroll=new HorizontalScrollView(this);
-        scroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout keys=ui.row();
-        addKey(keys,"Esc","\u001b"); addKey(keys,"Tab","\t"); addKey(keys,"Enter","\r");
-        keys.addView(ui.pill("Ctrl",false,()->{control=!control; toast(control?"Ctrl is armed":"Ctrl released");}));
-        keys.addView(ui.pill("Ctrl+C",false,()->{control=false;send("\u0003",false);}));
-        keys.addView(ui.pill("Ctrl+X",false,()->{control=false;send("\u0018",false);}));
-        keys.addView(ui.pill("Ctrl+O",false,()->{control=false;send("\u000f",false);}));
-        addKey(keys,"↑","\u001b[A"); addKey(keys,"↓","\u001b[B"); addKey(keys,"←","\u001b[D"); addKey(keys,"→","\u001b[C");
-        keys.addView(ui.pill("Copy",false,()->clipboard().setPrimaryClip(ClipData.newPlainText("Terminal selection",selection))));
-        keys.addView(ui.pill("Paste",false,()->{
-            if(clipboard().hasPrimaryClip()){
-                ClipData data=clipboard().getPrimaryClip();
-                if(data!=null && ready) web.evaluateJavascript("terminal.paste("+JSONObject.quote(
-                        data.getItemAt(0).coerceToText(this).toString())+")",null);
-            }
-        }));
-        keys.addView(ui.pill("Tools",false,this::tools));
-        keys.addView(ui.pill("Authorize paired SSH",false,()->pairedSsh(true)));
-        scroll.addView(keys);
-        root.addView(scroll);
-        setContentView(root);
-        if(state==null&&getIntent().getBooleanExtra("connectDefault",false))root.post(this::connectDefaultProfile);
+        ComposeTerminal.install(this,web,dark,status);
+        if(state==null&&getIntent().getBooleanExtra("connectDefault",false))
+            getWindow().getDecorView().post(this::connectDefaultProfile);
     }
 
-    private LinearLayout.LayoutParams lp(int width,int height){
-        return new LinearLayout.LayoutParams(width<0?width:ui.dp(width),height<0?height:ui.dp(height));
+    boolean submitCommand(String command){
+        Connection connection=selected;
+        if(connection==null||connection.closed||connection.input==null){
+            toast("No connected SSH session.");
+            return false;
+        }
+        if(control){
+            if(command.length()!=1 || command.charAt(0)<64 || command.charAt(0)>127){
+                toast("Enter one control key, such as X or C.");
+                return false;
+            }
+            send(command,true);
+        }else send(command+"\r",false);
+        return true;
     }
+
+    void shortcut(String name){
+        switch(name){
+            case "Esc" -> send("\u001b",false);
+            case "Tab" -> send("\t",false);
+            case "Enter" -> send("\r",false);
+            case "Ctrl" -> {control=!control;toast(control?"Ctrl is armed":"Ctrl released");}
+            case "Ctrl+C" -> {control=false;send("\u0003",false);}
+            case "Ctrl+X" -> {control=false;send("\u0018",false);}
+            case "Ctrl+O" -> {control=false;send("\u000f",false);}
+            case "↑" -> send("\u001b[A",false);
+            case "↓" -> send("\u001b[B",false);
+            case "←" -> send("\u001b[D",false);
+            case "→" -> send("\u001b[C",false);
+            case "Copy" -> clipboard().setPrimaryClip(ClipData.newPlainText("Terminal selection",selection));
+            case "Paste" -> {
+                ClipData data=clipboard().getPrimaryClip();
+                if(data!=null&&data.getItemCount()>0&&ready)
+                    web.evaluateJavascript("terminal.paste("+JSONObject.quote(data.getItemAt(0).coerceToText(this).toString())+")",null);
+            }
+            case "Tools" -> tools();
+            case "Authorize paired SSH" -> pairedSsh(true);
+        }
+    }
+
     private ClipboardManager clipboard(){return getSystemService(ClipboardManager.class);}
     private void toast(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
-    private void addKey(LinearLayout bar,String label,String key){bar.addView(ui.pill(label,false,()->send(key,false)));}
 
     @Override protected void onDestroy(){
         for(Connection connection:connections.values()) connection.close();
@@ -264,7 +227,7 @@ public final class TerminalActivity extends Activity {
         });
     }
 
-    private void savedConnections() {
+    void savedConnections() {
         LinearLayout connectionsList=ui.column();
         connectionsList.setPadding(ui.dp(12),0,ui.dp(12),0);
         ScrollView scroll=new ScrollView(this);
@@ -299,7 +262,7 @@ public final class TerminalActivity extends Activity {
         else connect.run();
     }
 
-    private void connectDialog(){
+    void connectDialog(){
         String origin=getIntent().getStringExtra("origin");
         String host=origin==null?"":URI.create(origin).getHost();
         ScrollView scroll=new ScrollView(this);
@@ -492,7 +455,7 @@ public final class TerminalActivity extends Activity {
         Connection connection=new Connection(user+"@"+host+":"+port);
         connections.put(java.util.UUID.randomUUID().toString(),connection);
         select(connection);
-        status.setText("Connecting to "+connection.name);
+        status.setValue("Connecting to "+connection.name);
         io.execute(()->{
             Fingerprint pin=new Fingerprint(fingerprint);
             try {
@@ -536,7 +499,7 @@ public final class TerminalActivity extends Activity {
                     }catch(Exception ignored){runOnUiThread(()->toast("Connection opened. Credential could not be saved."));}
                 }
                 getPreferences(0).edit().putString(pinKey(host,port),fingerprint).apply();
-                runOnUiThread(()->{if(selected==connection)status.setText(connection.name);});
+                runOnUiThread(()->{if(selected==connection)status.setValue(connection.name);});
                 while(!connection.closed && session.isConnected() && !shell.isClosed()){
                     Thread.sleep(300);
                 }
@@ -552,7 +515,7 @@ public final class TerminalActivity extends Activity {
                 runOnUiThread(()->{if(!isDestroyed()&&selected==connection)toast(reason);});
             }finally{
                 connection.close();
-                runOnUiThread(()->{if(!isDestroyed()&&selected==connection)status.setText("Disconnected · "+connection.name);});
+                runOnUiThread(()->{if(!isDestroyed()&&selected==connection)status.setValue("Disconnected · "+connection.name);});
             }
         });
     }
@@ -589,7 +552,7 @@ public final class TerminalActivity extends Activity {
         preferences.edit().putStringSet("ssh_profiles",profiles).putString(key,sealed).putBoolean(key+":auth",requireAuth).apply();
     }
 
-    private void sessions(){
+    void sessions(){
         Connection[] all=connections.values().toArray(new Connection[0]);
         if(all.length==0){connectDialog();return;}
         String[] labels=Arrays.stream(all).map(item->item.name+(item.closed?" · Disconnected":"")).toArray(String[]::new);
@@ -605,7 +568,7 @@ public final class TerminalActivity extends Activity {
         }
         selected=connection;
         resizeSession(connection,cols,rows);
-        status.setText(connection==null?"Disconnected":connection.name+(connection.closed?" · Disconnected":""));
+        status.setValue(connection==null?"Disconnected":connection.name+(connection.closed?" · Disconnected":""));
         if(ready) {
             web.evaluateJavascript("terminal.reset()",null);
             if(connection!=null) deliver(connection.history);
@@ -641,7 +604,7 @@ public final class TerminalActivity extends Activity {
             catch(java.io.IOException error){
                 connection.close();
                 runOnUiThread(()->{if(!isDestroyed()&&selected==connection){
-                    status.setText("Disconnected · "+connection.name);toast("SSH input could not be sent.");
+                    status.setValue("Disconnected · "+connection.name);toast("SSH input could not be sent.");
                 }});
             }
         });

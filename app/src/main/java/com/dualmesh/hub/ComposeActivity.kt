@@ -575,16 +575,16 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
     val data by model.packets.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
     var paused by remember { mutableStateOf(false) }
-    var detail by remember { mutableStateOf<JSONObject?>(null) }
+    var detail by remember(state.origin, state.network) { mutableStateOf<JSONObject?>(null) }
     val context = LocalContext.current
     var export by remember { mutableStateOf<JSONObject?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { target ->
         val snapshot = export
         export = null
-        if (target != null && snapshot != null) model.exportTraffic(context.contentResolver, target, snapshot)
+        if (target != null && snapshot != null) model.exportJson(context.contentResolver, target, snapshot)
     }
     LaunchedEffect(state.origin, state.network, query, paused) {
-        if (!paused) while (true) { model.traffic(state.network, query).join(); delay(4_000) }
+        if (!paused) while (true) { model.traffic(state.network, query); delay(4_000) }
     }
     Column {
         Segments(networks, state.network, model::network)
@@ -615,7 +615,9 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
                     }
                 }
             }
-            items(data.optJSONArray("packets").objects(), key = { it.optLong("id") }) { packet ->
+            items(data.optJSONArray("packets").objects().filter {
+                state.network == "Both" || it.optString("radio") == state.network
+            }, key = { it.optLong("id") }) { packet ->
                 SettingRow("${packet.field("radio")} · ${packet.field("kind")}",
                     "${packet.field("route")} · ${packet.field("rssi", " dBm")} · ${packet.field("snr", " dB")}") { detail = packet }
             }

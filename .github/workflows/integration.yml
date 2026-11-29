@@ -136,12 +136,86 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: python3 .github/${{ contains(fromJSON('["dualmesh-compose","dualmesh-consolidated-repair"]'), github.ref_name) && 'capture_compose.py' || 'capture_android.py' }}
+          script: bash -o pipefail -c 'mkdir -p screenshots && python3 .github/${{ contains(fromJSON('["dualmesh-compose","dualmesh-consolidated-repair"]'), github.ref_name) && 'capture_compose.py' || 'capture_android.py' }} 2>&1 | tee screenshots/EMULATOR-TEST-RESULTS.txt'
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: DualMesh-screenshots
           path: screenshots/
+  consolidated-test-release:
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-consolidated-repair'
+    needs: [verify, screenshots]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: DualMesh-integration
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: DualMesh-screenshots
+          path: screenshots
+      - uses: actions/download-artifact@v4
+        with:
+          name: Android-test-results
+          path: android-test-results
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'build-tools;35.0.0'
+      - name: Compare signer with the working Build 7 APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$tool" verify --print-certs dist/DualMesh-HUB.apk > dist/APK-SIGNING.txt
+          mkdir reference
+          if gh release download dualmesh-hub-build-7 -D reference -p DualMesh-HUB.apk &&
+              "$tool" verify --print-certs reference/DualMesh-HUB.apk > reference/signer; then
+            grep '^Signer #[0-9]* certificate SHA-256 digest:' dist/APK-SIGNING.txt > reference/candidate
+            grep '^Signer #[0-9]* certificate SHA-256 digest:' reference/signer > reference/working
+            if cmp -s reference/candidate reference/working; then
+              result='Matches the published Build 7 signer. Verify your installed APK before updating.'
+            else
+              result='Differs from the published Build 7 signer. Use a separate test installation.'
+            fi
+            printf '\nPublished Build 7:\n' >> dist/APK-SIGNING.txt
+            cat reference/signer >> dist/APK-SIGNING.txt
+          else
+            result='Published Build 7 signer comparison unavailable. Use a separate test installation unless you verify the signer.'
+          fi
+          printf '\n%s\n' "$result" >> dist/APK-SIGNING.txt
+      - name: Publish checksummed consolidated test release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=dualmesh-hub-consolidated-test
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "The consolidated test release already exists."
+            exit 0
+          fi
+          cp CONSOLIDATED-TEST.md dist/
+          cp screenshots/EMULATOR-TEST-RESULTS.txt dist/
+          zip -q -r dist/Android-test-results.zip android-test-results
+          zip -q -r dist/DualMesh-screenshots.zip screenshots
+          cd dist
+          sha256sum -c SHA256SUMS
+          rm SHA256SUMS
+          sha256sum * > ../SHA256SUMS
+          mv ../SHA256SUMS SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat > ../release-notes.md <<NOTES
+          DualMesh HUB test release for USA and Philly over the existing Pi USB deployment.
+
+          See CONSOLIDATED-TEST.md for installation, rollback, the changelog and physical hardware acceptance. Consult APK-SIGNING.txt before updating an existing installation.
+
+          [Automated verification](https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)
+          NOTES
+          gh release create "$tag" ./* --target "$GITHUB_SHA" --prerelease --latest=false \
+            --title "DualMesh HUB consolidated test" --notes-file ../release-notes.md
+
   publish:
     if: >-
       github.repository == 'BlackRabbitMesh/DualMesh-Android' &&
