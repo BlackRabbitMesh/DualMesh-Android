@@ -53,15 +53,16 @@ def match(nodes, label):
 
 
 class Device:
-    def __init__(self, serial):
+    def __init__(self, serial, preserve_connection=False):
         self.prefix = ["adb"] + (["-s", serial] if serial else [])
+        self.preserve_connection = preserve_connection
 
     def adb(self, *args):
         return subprocess.check_output([*self.prefix, *args], timeout=45)
 
     def launch(self, package):
-        # Force stop only the selected app. No reset, permission changes or pairing on a real phone.
-        self.adb("shell", "am", "force-stop", package)
+        if not self.preserve_connection:
+            self.adb("shell", "am", "force-stop", package)
         self.adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
         time.sleep(2)
 
@@ -105,15 +106,22 @@ class Device:
 
     def replay(self, package, path):
         self.launch(package)
-        for label in path:
+        for step, label in enumerate(path):
             for attempt in range(5):
                 _, nodes = self.snapshot(package)
                 node = match([n for n in nodes if n.get("package") == package], label)
                 if node is not None:
                     self.tap(node)
                     break
-                if attempt == 4 or not self.scroll(nodes, package):
+                if attempt == 4:
                     raise RuntimeError(f"Control absent: {label}")
+                if self.scroll(nodes, package):
+                    continue
+                if self.preserve_connection and step == 0:
+                    self.adb("shell", "input", "keyevent", "4")
+                    time.sleep(.7)
+                    continue
+                raise RuntimeError(f"Control absent: {label}")
 
 
 def capture(device, package, directory, name, path, marker=None):
@@ -172,7 +180,7 @@ def main():
     parser.add_argument("--require", nargs="*", default=[], help="Names of DualMesh scenarios required to pass")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
-    device = Device(args.serial)
+    device = Device(args.serial, preserve_connection=args.run_label == "physical")
     if args.app == "dualmesh":
         results = [capture(device, PACKAGES[args.app], args.output, name, path, marker)[0]
                    for name, (path, marker) in DUALMESH.items()]

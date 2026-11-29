@@ -15,6 +15,6 @@ adb devices
 powershell -ExecutionPolicy Bypass -File .\tools\Compare-Android.ps1
 ```
 
-The script uses the two installed apps, leaves app storage intact and writes PNGs, XML hierarchies and JSON inventories to a local folder. It relaunches the target app for each route, so radio connections that do not reconnect after relaunch may need manual setup. Review captures before sharing because they can include personal messages, device names, or location information. The script does not upload anything.
+The script uses the two installed apps, leaves app storage intact and writes PNGs, XML hierarchies and JSON inventories to a local folder. On a physical phone it brings the app to the foreground without force-stopping it, so an existing Bluetooth session can stay connected. Review captures before sharing because they can include personal messages, device names, or location information. The script does not upload anything.
 
 The reference crawl follows an allowlist of read-only navigation, has a finite depth and screen limit, and reports unobserved routes. It does not click destructive controls, submit data, or infer BLE/RF results. Public CI downloads the official KiekR build only if it matches the supplied APK byte for byte. Raw reference captures remain on the temporary runner.
