@@ -45,9 +45,10 @@ def labels(node):
 
 def match(nodes, label):
     target = label.casefold()
+    targets = (target, "radios") if target == "my nodes" else (target,)
     for node in nodes:
-        if any(v.casefold() == target or v.casefold().startswith((target + ", ", target + "\n"))
-               for v in labels(node)):
+        if any(v.casefold() == name or v.casefold().startswith((name + ", ", name + "\n"))
+               for v in labels(node) for name in targets):
             return node
     return None
 

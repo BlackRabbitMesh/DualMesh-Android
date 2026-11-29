@@ -105,7 +105,7 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash -o pipefail -c 'bash .github/compare_emulator.sh 2>&1 | tee dist/emulator-results.txt'
-      - name: Package the download
+      - name: Package the verified compact-layout download
         run: |
           cd dist
           sha256sum DualMesh-HUB-TEST.apk > SHA256SUMS

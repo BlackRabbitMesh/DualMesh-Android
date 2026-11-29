@@ -93,7 +93,7 @@ def run():
         tap("Nodes")
         find("TEST USA Repeater")
         shot(folder, "nodes")
-        tap("My Nodes")
+        tap("Radios")
         find("TEST USA radio")
         shot(folder, "radios")
         if name == "wide-light":
