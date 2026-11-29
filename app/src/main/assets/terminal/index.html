@@ -6,8 +6,14 @@
 <style>html,body,#terminal{width:100%;height:100%;margin:0;overflow:hidden;background:#101b20}</style>
 <script src="xterm.js"></script></head><body><div id="terminal"></div>
 <script>
-const terminal = new Terminal({cursorBlink:true, screenReaderMode:true, fontSize:13, scrollback:4000,
-  theme:{background:'#101b20',foreground:'#edf5f4',cursor:'#8de5ce'}});
+const light = location.hash === '#light';
+const theme = light
+  ? {background:'#f3f5f4',foreground:'#142a30',cursor:'#086b62',green:'#176b36',yellow:'#815210',
+     white:'#405256',brightGreen:'#18793a',selectionBackground:'#c8e9db'}
+  : {background:'#101b20',foreground:'#edf5f4',cursor:'#8de5ce'};
+document.body.style.background = theme.background;
+document.getElementById('terminal').style.background = theme.background;
+const terminal = new Terminal({cursorBlink:true, screenReaderMode:true, fontSize:13, scrollback:4000, theme});
 terminal.open(document.getElementById('terminal'));
 terminal.onData(data => NativeTerminal.input(data));
 terminal.onSelectionChange(() => NativeTerminal.selection(terminal.getSelection()));

@@ -64,7 +64,8 @@ public final class TerminalActivity extends Activity {
     private String selection="";
 
     @Override public void onCreate(Bundle state) {
-        boolean dark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        boolean systemDark=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK)==Configuration.UI_MODE_NIGHT_YES;
+        boolean dark=getIntent().getBooleanExtra("dark",systemDark);
         setTheme(dark?R.style.HubDark:R.style.HubLight);
         super.onCreate(state);
         ui=new HubUi(this,dark);
@@ -104,7 +105,8 @@ public final class TerminalActivity extends Activity {
         web.getSettings().setBlockNetworkLoads(true);
         web.addJavascriptInterface(new Bridge(),"NativeTerminal");
         root.addView(web,new LinearLayout.LayoutParams(-1,0,1));
-        web.loadUrl("file:///android_asset/terminal/index.html");
+        web.setBackgroundColor(ui.background);
+        web.loadUrl("file:///android_asset/terminal/index.html"+(dark?"":"#light"));
         LinearLayout commandBar=ui.row();
         EditText line=field("SSH command","",false);
         line.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);

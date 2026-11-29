@@ -2439,7 +2439,7 @@ public final class MainActivity extends Activity {
     }
 
     private void openTerminal(){
-        startActivity(new Intent(this,TerminalActivity.class).putExtra("origin",origin()));
+        startActivity(new Intent(this,TerminalActivity.class).putExtra("origin",origin()).putExtra("dark",ui.dark));
     }
 
     private void checkUpdates(){
