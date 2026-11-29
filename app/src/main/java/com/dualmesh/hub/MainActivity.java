@@ -340,11 +340,14 @@ public final class MainActivity extends Activity {
             network.setPadding(dp(7), 0, 0, 0);
             bar.addView(network);
         } else {
-            ImageView logo = new ImageView(this);
-            logo.setImageResource(R.drawable.ic_hub);
-            logo.setContentDescription("Reception · open packet monitor");
-            ui.action(logo,Color.TRANSPARENT,12,Color.TRANSPARENT,()->selectTab(Tab.TRAFFIC));
-            bar.addView(logo, lp(40,48));
+            boolean chats=tab==Tab.MESSAGES;
+            if(!chats){
+                ImageView logo = new ImageView(this);
+                logo.setImageResource(R.drawable.ic_hub);
+                logo.setContentDescription("Reception · open packet monitor");
+                ui.action(logo,Color.TRANSPARENT,12,Color.TRANSPARENT,()->selectTab(Tab.TRAFFIC));
+                bar.addView(logo,lp(40,48));
+            }
             receptionBar(bar);
             TextView switcher=ui.strong(radio+" ▾",11);
             switcher.setGravity(Gravity.CENTER);
@@ -358,6 +361,16 @@ public final class MainActivity extends Activity {
                 networks.show();
             });
             bar.addView(switcher,margins(54,48,3,0,0,0));
+            if(chats){
+                bar.addView(ui.iconButton("search","Search conversations",Color.TRANSPARENT,ui.text,()->{
+                    inboxSearch=!inboxSearch;
+                    if(!inboxSearch){query="";hideKeyboard();}
+                    show(false);
+                }),lp(48,48));
+                View overflow=ui.iconButton("overflow","Chat options",Color.TRANSPARENT,ui.text,()->{});
+                overflow.setOnClickListener(this::chatMenu);
+                bar.addView(overflow,lp(48,48));
+            }
         }
         top.addView(bar);
         if(thread!=null||dashboard)receptionIndicators.clear();
@@ -456,17 +469,6 @@ public final class MainActivity extends Activity {
     }
 
     private void inbox() {
-        LinearLayout bar = presentation.toolbar("Chats");
-        bar.addView(ui.iconButton("search","Search conversations",Color.TRANSPARENT,ui.text,()->{
-            inboxSearch=!inboxSearch;
-            if(!inboxSearch){query="";hideKeyboard();}
-            show(false);
-        }),lp(48,48));
-        bar.addView(ui.iconButton("plus","New conversation",Color.TRANSPARENT,ui.accent,this::newConversation),lp(48,48));
-        View overflow=ui.iconButton("overflow","Chat options",Color.TRANSPARENT,ui.text,()->{});
-        overflow.setOnClickListener(this::chatMenu);
-        bar.addView(overflow,lp(48,48));
-        screen.addView(bar);
         if(inboxSearch || !query.isEmpty()) search("Search conversations");
         screen.addView(presentation.segments(new String[]{"All","Channels","Direct","Rooms"},chatFilter,choice->{
             chatFilter=choice;
@@ -478,6 +480,8 @@ public final class MainActivity extends Activity {
 
     private void chatMenu(View anchor) {
         android.widget.PopupMenu menu = new android.widget.PopupMenu(this,anchor);
+        menu.getMenu().add("New conversation").setOnMenuItemClickListener(item->{newConversation();return true;});
+        menu.getMenu().add("Live Traffic").setOnMenuItemClickListener(item->{selectTab(Tab.TRAFFIC);return true;});
         menu.getMenu().add(combined ? "Switch to "+radio+" inbox" : "Show both networks").setOnMenuItemClickListener(item->{
             combined=!combined;
             prefs.edit().putBoolean("combined_inbox",combined).apply();
@@ -756,17 +760,19 @@ public final class MainActivity extends Activity {
     }
 
     private void bubble(Conversations.Message message) {
+        LinearLayout messageRow=ui.column();
         LinearLayout bubble = ui.column();
         int fill = message.outgoing ? ui.tint : ui.surface;
         bubble.setBackground(ui.shape(message.outgoing ? fill : ui.raised, 18, Color.TRANSPARENT));
         bubble.setPadding(dp(10),dp(5),dp(10),dp(5));
         String sender = !message.bot.isEmpty() ? "Bot · " + message.bot : message.sender;
-        if (!sender.isEmpty()) bubble.addView(ui.label(sender,12,ui.accent),margins(-1,-2,0,0,0,3));
+        if (!sender.isEmpty()) messageRow.addView(ui.label(sender,12,ui.accent),margins(-1,-2,0,0,0,3));
         bubble.setOnLongClickListener(view -> { messageOptions(message); return true; });
         TextView body = ui.label(message.body,14,ui.text);
         body.setMaxWidth(Math.min(dp(480),getResources().getDisplayMetrics().widthPixels - dp(106)));
         body.setOnLongClickListener(view -> { messageOptions(message); return true; });
         bubble.addView(body);
+        messageRow.addView(bubble,new LinearLayout.LayoutParams(-2,-2));
         LinearLayout meta = ui.row();
         meta.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         int color = message.icon().equals("warning") ? ui.danger : message.icon().equals("clock") ? ui.pending : ui.muted;
@@ -776,10 +782,10 @@ public final class MainActivity extends Activity {
             meta.addView(ui.icon(message.icon(),color,15),lp(22,17));
         }
         if (!note.isEmpty()) meta.addView(ui.label(note,11,color));
-        bubble.addView(meta,margins(-1,-2,0,4,0,0));
+        messageRow.addView(meta,margins(-1,-2,2,3,2,0));
         LinearLayout.LayoutParams placement = margins(-2,-2,message.outgoing ? 48 : 0,2,message.outgoing ? 0 : 48,2);
         placement.gravity = message.outgoing ? Gravity.END : Gravity.START;
-        rows.addView(bubble,placement);
+        rows.addView(messageRow,placement);
     }
 
     private void scrollBottom() {
@@ -2618,7 +2624,7 @@ public final class MainActivity extends Activity {
         body.addView(controls);
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         empty(list,"Loading observations",network);
-        android.app.Dialog page=fullScreenPage(network+" · Direct Reception",body);
+        android.app.Dialog page=ui.detailSheet(network+" · Direct Reception",body);
         ArrayList<JSONObject> stations=new ArrayList<>();
         Consumer<Integer> render=sort->{
             list.removeAllViews();

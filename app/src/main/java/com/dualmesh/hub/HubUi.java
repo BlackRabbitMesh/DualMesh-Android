@@ -151,6 +151,33 @@ final class HubUi {
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
 
+    android.app.Dialog detailSheet(String title, View content) {
+        android.app.Dialog sheet = new android.app.Dialog(context);
+        sheet.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root = column();
+        root.setPadding(dp(14), dp(9), dp(14), dp(10));
+        root.setBackground(shape(surface,24,Color.TRANSPARENT));
+        View handle = new View(context);
+        handle.setBackground(shape(muted,4,Color.TRANSPARENT));
+        LinearLayout.LayoutParams handlePosition = new LinearLayout.LayoutParams(dp(30), dp(4));
+        handlePosition.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(handle,handlePosition);
+        LinearLayout header = row();
+        header.addView(strong(title,18),new LinearLayout.LayoutParams(0,-2,1));
+        header.addView(iconButton("close","Close",Color.TRANSPARENT,text,sheet::dismiss),
+                new LinearLayout.LayoutParams(dp(48),dp(48)));
+        root.addView(header);
+        root.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+        sheet.setContentView(root);
+        sheet.show();
+        android.view.Window window = sheet.getWindow();
+        window.setBackgroundDrawableResource(android.R.color.transparent);
+        window.setGravity(Gravity.BOTTOM);
+        int available=context.getResources().getDisplayMetrics().heightPixels;
+        window.setLayout(-1,Math.round(available*.78f));
+        return sheet;
+    }
+
     android.app.Dialog managementPage(String title,View body){
         android.app.Dialog page=new android.app.Dialog(context);
         page.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -219,6 +246,7 @@ final class HubUi {
                 case "bot": c.drawRoundRect(4,7,20,19,4,4,paint); path(c,12,7,12,3); path(c,8,12,8,13); path(c,16,12,16,13); break;
                 case "settings": path(c,3,6,21,6); path(c,3,12,21,12); path(c,3,18,21,18); path(c,8,3,8,9); path(c,16,9,16,15); path(c,10,15,10,21); break;
                 case "channel": path(c,10,3,7,21); path(c,17,3,14,21); path(c,4,9,20,9); path(c,3,15,19,15); break;
+                case "close": path(c,6,6,18,18); path(c,18,6,6,18); break;
                 case "clear": path(c,5,6,19,6); path(c,9,6,9,3,15,3,15,6); path(c,7,6,8,20,16,20,17,6); break;
                 case "switch": path(c,4,8,20,8,16,4); path(c,20,16,4,16,8,20); break;
                 case "share": path(c,6,12,17,5); path(c,6,12,17,19); c.drawCircle(5,12,2,paint); c.drawCircle(18,4,2,paint); c.drawCircle(18,20,2,paint); break;
