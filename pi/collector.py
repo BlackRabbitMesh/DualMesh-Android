@@ -333,6 +333,11 @@ async def configure_channels_or_radio(mc,radio,job,args):
     if job["action"] == "radio":
         result = await mc.commands.set_radio(**args)
     else:
+        if args.get("require_empty"):
+            # Recheck the radio itself in case another client changed the slot since queueing.
+            current=await read_channel(mc,radio,args["slot"])
+            if current is None or current.get("channel_name")!="":
+                return "rejected"
         if job["action"]=="remove_channel":
             with connect() as db:
                 if channel_snapshot(db,radio,args["slot"])[0] in (None,"","Public"):

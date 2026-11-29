@@ -92,7 +92,10 @@ def parse_command(body):
         if not isinstance(key,str) or (name.startswith("#") and (len(name)==1 or key)) or (
                 not name.startswith("#") and not re.fullmatch("[a-fA-F0-9]{32}",key)):
             raise ValueError("Use a #name for a derived key or a private name with a 32-digit hex key")
-        return action, dict(slot=slot,name=name,secret=key)
+        require_empty=body.get("require_empty",False)
+        if type(require_empty) is not bool:
+            raise ValueError("Invalid empty-slot condition")
+        return action, dict(slot=slot,name=name,secret=key,require_empty=require_empty)
     raise ValueError("Unsupported radio command")
 
 
@@ -202,6 +205,8 @@ def install(app, connect, radios):
                 maximum=json.loads(entry[0]).get("max_channels") if entry else None
                 if type(maximum) is int and payload["slot"]>=maximum:
                     return jsonify(error="Slot exceeds the firmware channel capacity"),400
+            if payload.get("require_empty") and channel_snapshot(db,radio,payload["slot"])[0]!="":
+                return jsonify(error="Channel slot is no longer confirmed empty"),409
             if action=="remove_channel" and channel_snapshot(db,radio,payload["slot"])[0] in (None,"","Public"):
                 return jsonify(error="Only confirmed non-Public channels can be removed"),409
             ident = db.execute("INSERT INTO radio_commands(radio,action,payload,state,created) VALUES(?,?,?,'queued',?)",

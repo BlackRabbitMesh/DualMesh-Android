@@ -44,3 +44,5 @@ This candidate starts at Build 6 commit `84834b6`. The acceptance record follows
 - **Incomplete** · Comprehensive on-device redesign and per-item verification, connected emulator capture of all nested screens, and remaining firmware-specific management workflows are still open.
 - **Implemented and tested** · Local node name and coordinates require confirmation and firmware readback. Flood advert uses the firmware flood flag. The collector tests cover a mismatched name and advert submission.
 - **Implemented but awaiting physical verification** · Both USB radios have a full-screen management entry with preset, channel, identity, position, power and advertisement operations scoped to the selected radio.
+- **Implemented and tested** · Adding a discovered hashtag to an empty slot now checks both cached state at queue time and live firmware state immediately before the write. The regression fixture verifies that a newly occupied slot is preserved.
+- **Implemented but awaiting physical verification** · Packet details show each observed hop in order with decoded content and expandable hex. Discovered channel history and preferences have a full-screen view.

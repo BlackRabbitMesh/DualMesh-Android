@@ -1826,7 +1826,7 @@ public final class MainActivity extends Activity {
             });
             dialog.setPositiveButton("Add channel",(view,id)->{
                 if(free<0)toast("No empty channel slot confirmed for this radio.");
-                else channelEditor(network,free,"");
+                else channelEditor(network,free,"",true);
             }).show();
         },null,true);
     }
@@ -1924,6 +1924,10 @@ public final class MainActivity extends Activity {
     }
 
     private void channelEditor(String network,int slot,String existing) {
+        channelEditor(network,slot,existing,false);
+    }
+
+    private void channelEditor(String network,int slot,String existing,boolean requireEmpty) {
         LinearLayout fields=dialogFields();
         EditText name=field("#Public or private name",existing,true);
         EditText key=field("Private key · 32 hex characters","",true);
@@ -1939,7 +1943,8 @@ public final class MainActivity extends Activity {
                     }
                     try {
                         confirmCommand(network,"Replacing slot "+slot+" may prevent peers using the old channel from hearing you.",
-                                new JSONObject().put("action","channel").put("slot",slot).put("name",label).put("secret",secret));
+                                new JSONObject().put("action","channel").put("slot",slot).put("name",label).put("secret",secret)
+                                        .put("require_empty",requireEmpty));
                     } catch (org.json.JSONException error) { toast("Invalid channel"); }
                 }).show();
     }
@@ -2053,19 +2058,47 @@ public final class MainActivity extends Activity {
     private String encoded(String value){return android.net.Uri.encode(value);}
 
     private void packetDetails(JSONObject packet){
-        String detail=DateFormat.getDateTimeInstance().format(new Date(packet.optLong("at")*1000))
-                +"\n"+packet.optString("route","Unavailable")+" · "+value(packet,"hops"," hops")
-                +"\nRSSI "+prettySignal(packet,"rssi"," dBm")+" · SNR "+prettySignal(packet,"snr"," dB")
-                +"\nSize: "+packet.optInt("bytes")+" bytes · ID "+packet.optString("signature")
-                +"\nSender: "+(packet.isNull("sender")?"Unavailable":packet.optString("sender"))
-                +" · Destination: "+(packet.isNull("destination")?"Unavailable":packet.optString("destination"))
-                +"\nLast hop: "+(packet.isNull("transmitter")?"Unavailable":observedName(object(packet,"transmitter")))
-                +"\nObserved path: "+(packet.optString("path").isEmpty()?"No hop data":packet.optString("path"))
-                +(packet.isNull("decoded")?"":"\n"+packet.optString("channel")+": "+packet.optString("decoded"))
-                +"\n\n"+packet.optString("raw");
-        new AlertDialog.Builder(this).setTitle(packet.optString("radio")+" · "+packet.optString("kind")).setMessage(detail)
-                .setNeutralButton("Copy hex",(dialog,id)->copyText("MeshCore packet",packet.optString("raw")))
-                .setPositiveButton("Done",null).show();
+        LinearLayout body=dialogFields();
+        ScrollView scroll=new ScrollView(this);scroll.addView(body);
+        fullScreenPage(packet.optString("radio")+" · "+packet.optString("kind"),scroll);
+        LinearLayout summary=card(body);
+        summary.addView(ui.strong(DateFormat.getDateTimeInstance().format(new Date(packet.optLong("at")*1000)),15));
+        summary.addView(ui.label(packet.optString("route","Unavailable")+" · "+value(packet,"hops"," hops")+
+                " · "+packet.optInt("bytes")+" bytes",13,ui.muted));
+        summary.addView(ui.label("RSSI "+prettySignal(packet,"rssi"," dBm")+" · SNR "+prettySignal(packet,"snr"," dB"),13,ui.muted));
+        if(packet.optInt("duplicate")!=0)summary.addView(ui.label("Repeated observation",13,ui.pending));
+        String packetId=packet.optString("signature");
+        if(!packetId.isEmpty()){
+            TextView id=ui.label("Packet ID · "+packetId,12,ui.muted);id.setTextIsSelectable(true);summary.addView(id);
+        }
+        section(body,"Observed route");
+        JSONArray hops=packet.optJSONArray("observed_path");
+        if(hops!=null&&hops.length()>0){
+            for(int i=0;i<hops.length();i++){
+                JSONObject hop=hops.optJSONObject(i);if(hop==null)continue;
+                LinearLayout line=ui.row();
+                line.addView(ui.icon(i==hops.length()-1?"pin":"arrow",ui.accent,18),lp(32,40));
+                LinearLayout labels=ui.column();
+                labels.addView(ui.strong((i+1)+". "+observedName(hop),14));
+                labels.addView(ui.label(hop.optString("identifier")+(i==hops.length()-1?" · Last observed transmitter":""),12,ui.muted));
+                line.addView(labels,new LinearLayout.LayoutParams(0,-2,1));
+                body.addView(line);
+            }
+        }else{
+            JSONObject transmitter=packet.optJSONObject("transmitter");
+            body.addView(ui.label(transmitter==null?"No ordered transmitter path was observed.":observedName(transmitter),14,ui.muted));
+        }
+        if(!packet.isNull("decoded")){
+            section(body,"Decoded message");
+            TextView transcript=ui.label(packet.optString("channel")+" · "+packet.optString("decoded"),15,ui.text);
+            transcript.setTextIsSelectable(true);body.addView(transcript);
+        }
+        section(body,"Packet bytes");
+        TextView hex=ui.label(packet.optString("raw"),13,ui.muted);
+        hex.setTypeface(android.graphics.Typeface.MONOSPACE);hex.setTextIsSelectable(true);hex.setVisibility(View.GONE);
+        body.addView(ui.pill("Show or hide hex",false,()->hex.setVisibility(hex.getVisibility()==View.VISIBLE?View.GONE:View.VISIBLE)));
+        body.addView(ui.pill("Copy hex",false,()->copyText("MeshCore packet",packet.optString("raw"))));
+        body.addView(hex,margins(-1,-2,0,8,0,0));
     }
 
     private void trafficFilters(){
@@ -2162,19 +2195,32 @@ public final class MainActivity extends Activity {
                 JSONObject message=history.optJSONObject(i);
                 if(message!=null)text.append(shortTime(message.optLong("at")*1000)).append(" · ").append(message.optString("body")).append("\n\n");
             }
-            ScrollView scroll=new ScrollView(this);
-            TextView transcript=ui.label(text.length()==0?"No retained messages":text,14,ui.text);
-            scroll.addView(transcript);form.addView(scroll,lp(-1,250));
-            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle(network+" · "+name).setView(form)
-                    .setNegativeButton("Done",null).setPositiveButton("Save preferences",(view,id)->{
-                        try{authorizedPost("/api/discovery/"+network,new JSONObject().put("action","preferences").put("name",name)
-                                .put("pinned",pin.isChecked()).put("muted",mute.isChecked()),result->show(false));}
-                        catch(org.json.JSONException ignored){}
-                    });
-            if(name.startsWith("#"))dialog.setNeutralButton("Configure a radio slot",(view,id)->
-                    new AlertDialog.Builder(this).setTitle("Choose slot to replace")
-                            .setItems(new String[]{"0","1","2","3","4","5","6","7"},(selection,slot)->channelEditor(network,slot,name)).show());
-            dialog.show();
+            ScrollView scroll=new ScrollView(this);scroll.addView(form);
+            android.app.Dialog page=fullScreenPage(network+" · "+name,scroll);
+            form.addView(ui.pill("Save preferences",true,()->{
+                if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active network changed.");return;}
+                try{authorizedPost("/api/discovery/"+network,new JSONObject().put("action","preferences").put("name",name)
+                        .put("pinned",pin.isChecked()).put("muted",mute.isChecked()),result->{page.dismiss();show(false);});}
+                catch(org.json.JSONException invalid){toast("Invalid channel preferences.");}
+            }));
+            if(name.startsWith("#"))form.addView(ui.pill("Configure an empty radio slot",false,()->{
+                if(!endpoint.equals(origin())||!network.equals(radio)){toast("The active network changed.");return;}
+                submit(()->HubClient.request(endpoint,"/api/radio/"+network,"GET",null),slots->{
+                    JSONArray channels=slots.optJSONArray("channels");
+                    if(channels!=null)for(int i=0;i<channels.length();i++){
+                        JSONObject info=channels.optJSONObject(i);
+                        if(info!=null&&"".equals(info.optString("name","?"))){
+                            int slot=info.optInt("slot",-1);
+                            if(slot<0||slot>7)continue;
+                            channelEditor(network,slot,name,true);return;
+                        }
+                    }
+                    toast("The Pi has not confirmed an empty slot.");
+                },null,true);
+            }));
+            section(form,"Retained messages");
+            TextView transcript=ui.label(text.length()==0?"No retained messages":text.toString(),14,ui.text);
+            transcript.setTextIsSelectable(true);form.addView(transcript);
         },null,true);
     }
 

@@ -197,3 +197,17 @@ class Build7LocalIdentity(unittest.TestCase):
             with messaging.connect() as db:
                 self.assertEqual([row[0] for row in db.execute("SELECT state FROM radio_commands ORDER BY id")],
                                  ["unconfirmed","submitted"])
+
+
+class Build7ChannelSafety(unittest.TestCase):
+    def test_discovered_channel_cannot_replace_a_slot_filled_after_queueing(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        import collector
+        cmd=SimpleNamespace(set_channel=AsyncMock())
+        with patch.object(collector,"read_channel",AsyncMock(return_value={"channel_name":"Occupied"})):
+            state=asyncio.run(collector.configure_channels_or_radio(SimpleNamespace(commands=cmd),"USA",
+                               {"action":"channel"},{"slot":2,"name":"#new","require_empty":True}))
+        self.assertEqual(state,"rejected")
+        cmd.set_channel.assert_not_awaited()
