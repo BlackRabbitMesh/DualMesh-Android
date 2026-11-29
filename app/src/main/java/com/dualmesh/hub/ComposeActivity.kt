@@ -154,7 +154,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
             composable("chats") { ChatDirectory(state, model, model::network, { controller.navigate("pair") }) {
                 controller.navigate("chat/${it.radio.label}/${android.net.Uri.encode(it.key)}")
             } }
-            composable("nodes") { NodeDirectory(state, model::network) {
+            composable("nodes") { NodeDirectory(state, model, model::network) {
                 controller.navigate("node/${it.radio.label}/${android.net.Uri.encode(it.key)}")
             } }
             composable("map") {
@@ -380,26 +380,59 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
 }
 
 @Composable
-private fun NodeDirectory(state: Dashboard, network: (String) -> Unit, open: (MeshNode) -> Unit) {
+private fun NodeDirectory(state: Dashboard, model: MeshViewModel, network: (String) -> Unit, open: (MeshNode) -> Unit) {
     val types = listOf("All", "Chats", "Repeaters", "Rooms", "Sensors")
     var type by remember { mutableStateOf("All") }
     var query by remember { mutableStateOf("") }
-    val list = state.nodes.filter { state.visible(it.radio) &&
-        (type == "All" || it.data.optInt("type") == types.indexOf(type)) &&
-        (it.name.contains(query, true) || it.key.contains(query, true))
-    }.sortedByDescending { it.data.optLong("last_advert") }
+    var showOlder by remember { mutableStateOf(false) }
+    val visible = state.nodes.filter { state.visible(it.radio) && (it.name.contains(query, true) || it.key.contains(query, true)) }
+    val list = visible.filter { type == "All" || it.data.optInt("type") == types.indexOf(type) }
+        .sortedByDescending { maxOf(it.data.optLong("last_advert"), it.data.optLong("observed_at")) }
+    val now = System.currentTimeMillis() / 1000
+    val groups = list.groupBy {
+        val age = now - maxOf(it.data.optLong("last_advert"), it.data.optLong("observed_at"))
+        when {
+            model.favorite(it) -> "Favorites"
+            age in 0..900 -> "Live · last 15 minutes"
+            age in 0..86400 -> "Recently heard"
+            else -> "Older or unknown"
+        }
+    }
     Column {
         Segments(networks, state.network, network)
         SearchField(query, { query = it }, "Find by name or public key")
-        Segments(types, type) { type = it }
+        val withCounts = types.mapIndexed { index, label ->
+            "$label ${if (index == 0) visible.size else visible.count { it.data.optInt("type") == index }}"
+        }
+        Segments(withCounts, withCounts[types.indexOf(type)]) { type = types[withCounts.indexOf(it)] }
         LazyColumn {
-            items(list, key = { it.radio.label + it.key }) { node ->
-                val observed = node.data.optInt("observed_hops", -1)
-                val route = if (observed < 0) "Path unavailable" else if (observed == 0) "Direct" else "$observed hops"
-                ListItem(headlineContent = { Text(node.name) }, leadingContent = { Avatar(node.name.take(1)) },
-                    supportingContent = { Text("${node.radio.label} · $route · ${node.data.field("observed_snr", " dB")}") },
-                    trailingContent = { Text(shortTime(node.data.optLong("last_advert") * 1000), style = MaterialTheme.typography.labelSmall) },
-                    modifier = Modifier.clickable { open(node) })
+            listOf("Favorites", "Live · last 15 minutes", "Recently heard", "Older or unknown").forEach { group ->
+                val entries = groups[group].orEmpty()
+                if (entries.isNotEmpty()) {
+                    item { SettingRow(group, "${entries.size} nodes", if (group == "Older or unknown") ({
+                        showOlder = !showOlder
+                    }) else null) }
+                    if (group != "Older or unknown" || showOlder || query.isNotEmpty()) items(entries, key = { it.radio.label + it.key }) { node ->
+                        val observed = node.data.optInt("observed_hops", -1)
+                        val route = if (observed < 0) "Path unavailable" else if (observed == 0) "Direct" else "$observed hops"
+                        ListItem(headlineContent = { Text(node.name) }, leadingContent = { Avatar(node.name.take(1)) },
+                            supportingContent = {
+                                val signal = node.data.optDouble("observed_snr")
+                                val bars = if (!signal.isFinite()) "" else if (signal >= 8) "▂▄▆ " else if (signal >= 2) "▂▄ " else "▂ "
+                                Text("${node.radio.label} · $route · $bars${node.data.field("observed_snr", " dB")}")
+                            },
+                            trailingContent = {
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(shortTime(maxOf(node.data.optLong("last_advert"), node.data.optLong("observed_at")) * 1000),
+                                        style = MaterialTheme.typography.labelSmall)
+                                    IconButton(onClick = { model.toggleFavorite(node) }) {
+                                        Icon(Icons.Default.Star, "Toggle favorite for ${node.name}",
+                                            tint = if (model.favorite(node)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                                    }
+                                }
+                            }, modifier = Modifier.clickable { open(node) })
+                    }
+                }
             }
         }
     }

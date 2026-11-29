@@ -23,6 +23,7 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression.*
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.PropertyFactory.*
 import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
@@ -39,6 +40,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
     var query by remember { mutableStateOf("") }
+    var selected by remember { mutableStateOf<org.maplibre.geojson.Feature?>(null) }
     var type by remember { mutableStateOf(0) }
     val features = remember(state.map, state.network, query, type) { mapFeatures(state.map, state.network, query, type) }
     DisposableEffect(lifecycle, view) {
@@ -60,6 +62,15 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
             view.onDestroy()
         }
     }
+    DisposableEffect(map) {
+        val activeMap = map
+        val click = MapLibreMap.OnMapClickListener { location ->
+            selected = activeMap?.queryRenderedFeatures(activeMap.projection.toScreenLocation(location), "mesh-nodes")?.firstOrNull()
+            selected != null
+        }
+        activeMap?.addOnMapClickListener(click)
+        onDispose { activeMap?.removeOnMapClickListener(click) }
+    }
     LaunchedEffect(map, dark) {
         style = null
         map?.setStyle(if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty") { loaded ->
@@ -70,10 +81,13 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
                     stop("Philly", "#E5904B")))))
             loaded.addLayer(CircleLayer("mesh-clusters", "mesh-points").withFilter(has("point_count")).withProperties(
                 circleRadius(15f), circleColor("#257E53"), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2f)))
+            loaded.addLayer(SymbolLayer("mesh-cluster-labels", "mesh-points").withFilter(has("point_count"))
+                .withProperties(textField(get("point_count_abbreviated")), textSize(13f), textColor("#FFFFFF")))
             loaded.addLayer(CircleLayer("mesh-nodes", "mesh-points").withFilter(not(has("point_count"))).withProperties(
                 circleRadius(7f), circleColor(match(get("radio"), literal("#3C9CF5"),
                     stop("Philly", "#E5904B"), stop("GPS", "#39AB72"))),
-                circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")))
+                circleStrokeWidth(2f), circleStrokeColor(match(get("age"), literal("#FFFFFF"),
+                    stop("recent", "#65D99A"), stop("older", "#E4BD69")))))
             style = loaded
         }
     }
@@ -98,6 +112,21 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
         }
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            selected?.let { feature ->
+                val coordinates = feature.geometry() as? org.maplibre.geojson.Point
+                Surface(Modifier.align(Alignment.BottomStart).padding(12.dp).widthIn(max = 245.dp),
+                    shape = MaterialTheme.shapes.medium) {
+                    Column(Modifier.padding(9.dp)) {
+                        Text(feature.getStringProperty("name").ifBlank { "Mesh observation" })
+                        Text(feature.getStringProperty("radio"), style = MaterialTheme.typography.labelSmall)
+                        if (coordinates != null && features.gps != null) {
+                            val distance = features.gps.distanceTo(LatLng(coordinates.latitude(), coordinates.longitude())) / 1000
+                            Text(String.format(java.util.Locale.ROOT, "%.1f km from your GPS fix", distance))
+                        }
+                        TextButton(onClick = { selected = null }) { Text("Close details") }
+                    }
+                }
+            }
             Column(Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
                 Button(onClick = {
                     val points = features.positions
@@ -124,9 +153,9 @@ private fun mapFeatures(data: JSONObject, network: String, query: String, type: 
         return if (lat in -90.0..90.0 && lon in -180.0..180.0) LatLng(lat, lon) else null
     }
     fun member(radio: String) = radio in listOf("USA", "Philly") && (network == "Both" || network == radio)
-    fun feature(geometry: String, coordinates: Any, radio: String, name: String = "") = JSONObject()
+    fun feature(geometry: String, coordinates: Any, radio: String, name: String = "", age: String = "") = JSONObject()
         .put("type", "Feature")
-        .put("properties", JSONObject().put("radio", radio).put("name", name))
+        .put("properties", JSONObject().put("radio", radio).put("name", name).put("age", age))
         .put("geometry", JSONObject().put("type", geometry).put("coordinates", coordinates))
     fun point(location: LatLng) = JSONArray().put(location.longitude).put(location.latitude)
     data.optJSONArray("nodes").objects().forEach { node ->
@@ -135,8 +164,17 @@ private fun mapFeatures(data: JSONObject, network: String, query: String, type: 
             (node.optString("name").contains(query, true) || node.optString("key").contains(query, true))) {
             coordinate(node)?.let {
                 positions += it
-                points.put(feature("Point", point(it), radio, node.optString("name")))
+                val seconds = System.currentTimeMillis() / 1000 - node.optLong("last_advert")
+                points.put(feature("Point", point(it), radio, node.optString("name"),
+                    if (seconds in 0..900) "recent" else "older"))
             }
+        }
+    }
+    data.optJSONArray("receptions").objects().forEach { observation ->
+        val radio = observation.optString("radio")
+        if (type == 0 && query.isBlank() && member(radio)) coordinate(observation)?.let {
+            points.put(feature("Point", point(it), radio,
+                observation.optString("name", "Observed last hop") + " · Last hop"))
         }
     }
     data.optJSONArray("routes").objects().forEach { route ->

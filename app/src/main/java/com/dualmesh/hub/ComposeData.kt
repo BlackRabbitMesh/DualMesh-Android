@@ -217,6 +217,14 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         view.update { it.copy(revision = it.revision + 1) }
     }
 
+    private fun nodePreference(node: MeshNode) = "favorite:${repository.scope(view.value.origin, node.radio)}|${node.key}"
+    fun favorite(node: MeshNode) = preferences.getBoolean(nodePreference(node), false)
+    fun toggleFavorite(node: MeshNode) {
+        val key = nodePreference(node)
+        preferences.edit().putBoolean(key, !preferences.getBoolean(key, false)).apply()
+        view.update { it.copy(revision = it.revision + 1) }
+    }
+
     fun draft(ref: ThreadRef): String = preferences.getString(draftKey(ref), "") ?: ""
     fun draft(ref: ThreadRef, value: String) = preferences.edit().putString(draftKey(ref), value).apply()
     private fun draftKey(ref: ThreadRef) = "draft:${view.value.origin}|${ref.radio.label}|${ref.key}"
