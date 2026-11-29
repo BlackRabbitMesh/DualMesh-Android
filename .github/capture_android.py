@@ -119,12 +119,12 @@ def capture(name, size):
     back()
 
 
-def tap_scrolling(label):
+def tap_scrolling(label, click=True):
     geometry=adb("shell","wm","size",output=subprocess.PIPE).stdout.decode()
     width,height=map(int,re.findall(r"(\d+)x(\d+)",geometry)[-1])
     for attempt in range(4):
         try:
-            find(label,click=True,attempts=2)
+            find(label,click=click,attempts=2)
             return
         except RuntimeError:
             if attempt==3:
@@ -180,6 +180,55 @@ def verify_ssh():
     print("Verified Android JSch authentication, verified host fingerprint, shell command execution and xterm PTY output.")
 
 
+def capture_connected():
+    fixture=Path(os.environ["RUNNER_TEMP"])/"dualmesh-pi-fixture"
+    cert=fixture/"server.crt"
+    fingerprint=subprocess.check_output(["openssl","x509","-subject_hash_old","-noout","-in",str(cert)],text=True).strip()
+    # Trust this ephemeral CA exclusively in the disposable emulator's user store.
+    adb("root")
+    adb("wait-for-device")
+    adb("push",str(cert),"/data/local/tmp/dualmesh-fixture.crt")
+    target=f"/data/misc/user/0/cacerts-added/{fingerprint}.0"
+    adb("shell","mkdir","-p","/data/misc/user/0/cacerts-added")
+    adb("shell","cp","/data/local/tmp/dualmesh-fixture.crt",target)
+    adb("shell","chmod","644",target)
+    adb("shell","restorecon",target)
+    adb("reverse","tcp:8443","tcp:8443")
+    adb("shell","am","force-stop",PACKAGE)
+    prefs=b'<?xml version="1.0" encoding="utf-8"?><map><string name="url">https://127.0.0.1:8443</string></map>'
+    subprocess.run(["adb","shell","-T","run-as "+PACKAGE+" sh -c 'cat > shared_prefs/hub.xml'"],input=prefs,check=True,timeout=15)
+    try:
+        for theme,night in (("light","no"),("dark","yes")):
+            folder=Path("screenshots")/("connected-test-"+theme)
+            folder.mkdir(parents=True,exist_ok=True)
+            adb("shell","cmd","uimode","night",night)
+            adb("shell","wm","size","400x820")
+            launch_main()
+            tap("My Nodes")
+            find("TEST USA radio")
+            shot(folder,"my-nodes-usa")
+            tap_scrolling("TEST Philly radio",click=False)
+            shot(folder,"my-nodes-philly")
+            tap("Nodes")
+            find("TEST USA Repeater")
+            shot(folder,"nodes")
+            tap("TEST USA Repeater")
+            find("Copy public key")
+            shot(folder,"contact-details")
+            tap("Repeater administration")
+            find("Verify repeater login")
+            shot(folder,"repeater-network")
+            back()
+            back()
+            tap("Chats")
+            tap("Public")
+            find("Connected fixture message")
+            shot(folder,"conversation")
+    finally:
+        adb("shell","rm","-f",target,"/data/local/tmp/dualmesh-fixture.crt")
+        adb("reverse","--remove","tcp:8443")
+
+
 if __name__ == "__main__":
     adb("install","-r","emulator-app/emulator.apk")
     adb("shell","pm","grant",PACKAGE,"android.permission.POST_NOTIFICATIONS")
@@ -197,7 +246,8 @@ if __name__ == "__main__":
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")
     capture("wide-dark","720x960")
+    capture_connected()
     Path("screenshots/README.txt").write_text(
         "Actual Android API 35 emulator captures. No physical Pi/radios were attached.\n"
-        "Connection, statistics, nodes, map and bot content reflect the offline environment.\n"
+        "Standard captures use an offline Pi. Connected-test captures use synthetic, visibly TEST-labeled data from local HTTPS Pi API endpoints.\n"
         "The terminal capture connects to a local ephemeral OpenSSH fixture, not to the physical Pi.\n")

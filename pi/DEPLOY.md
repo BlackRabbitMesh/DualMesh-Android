@@ -80,3 +80,5 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 For current bot weather, configure `DUALMESH_WEATHER_STATION_USA` and/or `DUALMESH_WEATHER_STATION_PHILLY` with your chosen NWS station IDs in both service environments. The collector caches timestamped observations. `!forecast` continues to use the configured grid-point forecast, which `!weather` also uses when no station is configured for that network. [NWS observations documentation](https://www.weather.gov/documentation/services-web-api)
+
+For location arguments, set `DUALMESH_WEATHER_PLACES_USA` and `DUALMESH_WEATHER_PLACES_PHILLY` in both Pi service environments. Each value is a JSON object of local aliases and approved NWS sources. For example, `{"Airport":{"station":"KPHL"}}` allows `!weather Airport` on that network. Add a `forecast` field with the exact NWS grid-point forecast URL to enable `!forecast Airport`. Location lookups run from a bounded background cache. Mesh messages cannot supply URLs or trigger requests.
