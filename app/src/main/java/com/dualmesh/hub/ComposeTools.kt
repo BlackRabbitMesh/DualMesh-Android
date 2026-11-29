@@ -281,7 +281,7 @@ private fun StructuredResponse(value: Any?) {
 
 @Composable
 internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSONObject,
-    remoteSubmit: ((JSONObject) -> Unit)? = null, advanced: () -> Unit) {
+    remoteSubmit: ((JSONObject) -> Unit)? = null, selectedPreset: String? = null, advanced: () -> Unit) {
     val path = "/api/radio/${radio.label}"
     var presets by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var picker by remember { mutableStateOf(false) }
@@ -306,7 +306,13 @@ internal fun RadioSettingsPage(model: MeshViewModel, radio: Radio, reading: JSON
             delay(2_000)
         }
     }
-    val matched = presets.firstOrNull { MainActivity.matchesRadioPreset(reading, it) }
+    LaunchedEffect(presets, selectedPreset) {
+        if (selectedPreset != null && edited.isEmpty()) {
+            presets.firstOrNull { it.optString("id") == selectedPreset && it.optBoolean("applicable") }
+                ?.let { selected -> edited = fields.keys.associateWith { selected.optString(it) } }
+        }
+    }
+    val matched = presets.firstOrNull { matchesPreset(reading, it) }
     LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item { Group("${radio.label} · Current firmware readings") {
             SettingRow(matched?.optString("name") ?: "Active preset unavailable",

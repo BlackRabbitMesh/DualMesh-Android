@@ -115,10 +115,6 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
     LaunchedEffect(state.error) {
         state.error?.let { snackbar.showSnackbar(it); model.clearError() }
     }
-    fun legacy(destination: String, radio: String = state.network) {
-        context.startActivity(Intent(context, MainActivity::class.java)
-            .putExtra("destination", destination).putExtra("network", radio.takeIf { it != "Both" } ?: "USA"))
-    }
     Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (root && route != "map") {
@@ -140,6 +136,10 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 TopAppBar(title = { Text(when (route) {
                     "pair" -> "Pi connection"
                     "traffic" -> "Live Traffic"
+                    "presets" -> "Radio presets"
+                    "coverage" -> "Coverage and updates"
+                    "radio-controls/{radio}" -> "Radio controls"
+                    "radio/{radio}/{preset}" -> "Radio settings"
                     "discovery" -> "Discovered channels"
                     "device-settings" -> "GPS and notifications"
                     "channels/{radio}" -> "Channels"
@@ -195,16 +195,20 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                             SettingRow("${radio.label} channels", "Manage hardware slots") { controller.navigate("channels/${radio.label}") }
                         }
                         SettingRow("Discovered channels", "Passive hashtag discovery", { controller.navigate("discovery") })
-                        SettingRow("Radio presets", "Regional and custom profiles", { legacy("PRESETS") })
+                        SettingRow("Radio presets", "Regional and custom profiles", { controller.navigate("presets") })
                         Radio.entries.forEach { radio ->
                             SettingRow("${radio.label} bots", "Rules and activity") { controller.navigate("bots/${radio.label}") }
                         }
                         SettingRow("Live Traffic", "Packet history and signal", { controller.navigate("traffic") })
                         SettingRow("GPS and notifications", "Background messaging and phone tracking") { controller.navigate("device-settings") }
-                        SettingRow("Coverage and updates", "Coverage feeds and verified downloads", { legacy("MORE") })
+                        SettingRow("Coverage and updates", "Coverage feeds and verified downloads", { controller.navigate("coverage") })
                     } }
                 }
             }
+            composable("presets") { PresetsPage(state, model) { radio, preset ->
+                controller.navigate("radio/${radio.label}/${android.net.Uri.encode(preset)}")
+            } }
+            composable("coverage") { CoverageAndUpdatesPage(state, model) }
             composable("pair") { PairingPage(state, model) }
             composable("traffic") { TrafficPage(state, model) }
             composable("device-settings") { DeviceSettingsPage(state, model) }
@@ -216,10 +220,17 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
             composable("bots/{radio}", radioArgument) {
                 BotsPage(model, Radio.valueOf(it.arguments?.getString("radio") ?: "USA"))
             }
-            composable("radio/{radio}", radioArgument) {
-                val radio = Radio.valueOf(it.arguments?.getString("radio") ?: "USA")
-                RadioSettingsPage(model, radio, state.radios.optJSONObject(radio.label)?.optJSONObject("info") ?: JSONObject()) {
-                    legacy("RADIO", radio.label)
+            composable("radio-controls/{radio}", radioArgument) { entry ->
+                RadioControlsPage(Radio.valueOf(entry.arguments?.getString("radio") ?: "USA"), state.origin, model)
+            }
+            listOf("radio/{radio}", "radio/{radio}/{preset}").forEach { radioRoute ->
+                composable(radioRoute, if (radioRoute.endsWith("{preset}"))
+                    radioArgument + navArgument("preset") { type = NavType.StringType } else radioArgument) { entry ->
+                    val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
+                    val reading = state.radios.optJSONObject(radio.label)?.optJSONObject("info") ?: JSONObject()
+                    RadioSettingsPage(model, radio, reading, selectedPreset = entry.arguments?.getString("preset")) {
+                        controller.navigate("radio-controls/${radio.label}")
+                    }
                 }
             }
             val arguments = listOf(navArgument("radio") { type = NavType.StringType }, navArgument("key") { type = NavType.StringType })

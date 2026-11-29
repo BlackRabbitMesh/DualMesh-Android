@@ -1,3 +1,5 @@
+import base64
+import struct
 from pathlib import Path
 import tempfile
 import unittest
@@ -57,3 +59,30 @@ class DevicePairingTest(unittest.TestCase):
         second = self.client.post("/api/pairing/request", headers=proof, json={}).json["id"]
         self.assertNotEqual(first, second)
         self.assertEqual(403, self.client.get("/api/admin/session", headers=proof).status_code)
+
+    def test_ssh_registration_depends_on_local_approval_and_rejects_key_replacement(self):
+        path = "/api/device/ssh"
+        proof = {"Authorization": "Bearer dm-device-v1." + "d"*64}
+        device = self.client.post("/api/pairing/request", headers=proof, json={}).json["id"]
+        self.assertEqual(403, self.client.get(path, headers=proof).status_code)
+        with messaging.connect() as db:
+            db.execute("UPDATE paired_devices SET approved=1 WHERE id=?", (device,))
+        self.assertEqual("none", self.client.get(path, headers=proof).json["status"])
+
+        def key(last):
+            fields = (b"ssh-rsa", bytes((1, 0, 1)), bytes((0, 128)) + bytes(254) + bytes((last,)))
+            blob = b"".join(struct.pack(">I", len(field)) + field for field in fields)
+            return "ssh-rsa " + base64.b64encode(blob).decode("ascii")
+
+        self.assertEqual(400, self.client.post(path, headers=proof,
+                         json={"public_key": 'command="id" ' + key(1)}).status_code)
+        for _ in range(2):
+            self.assertEqual("pending", self.client.post(path, headers=proof, json={"public_key": key(1)}).json["status"])
+        self.assertEqual(409, self.client.post(path, headers=proof, json={"public_key": key(3)}).status_code)
+        self.assertEqual(403, self.client.get(path).status_code)
+        with messaging.connect() as db:
+            db.execute("UPDATE paired_ssh SET account='pi',fingerprint='SHA256:test' WHERE device=?", (device,))
+        state = self.client.get(path, headers=proof).json
+        self.assertEqual("authorized", state["status"])
+        self.assertEqual("pi", state["account"])
+        self.assertEqual(409, self.client.post("/api/device/revoke", headers=proof).status_code)

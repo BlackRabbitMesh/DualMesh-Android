@@ -154,6 +154,7 @@ public final class TerminalActivity extends Activity {
             }
         }));
         keys.addView(ui.pill("Tools",false,this::tools));
+        keys.addView(ui.pill("Authorize paired SSH",false,()->pairedSsh(true)));
         scroll.addView(keys);
         root.addView(scroll);
         setContentView(root);
@@ -201,6 +202,66 @@ public final class TerminalActivity extends Activity {
                 connectSaved(profile.optString("host"),port,profile.optString("user"));
             else savedConnections();
         }else if(matches.size()>1)savedConnections();
+        else pairedSsh(false);
+    }
+
+    private void pairedSsh(boolean register){
+        String origin=getIntent().getStringExtra("origin");
+        if(origin==null || HubClient.deviceCredential.apply(origin).isEmpty()){
+            if(register)toast("Pair this phone with the Pi first.");
+            return;
+        }
+        io.execute(()->{
+            try{
+                String host=URI.create(origin).getHost();
+                String scope="paired-ssh:"+origin;
+                android.content.SharedPreferences preferences=getPreferences(0);
+                String encrypted=preferences.getString(scope,"");
+                JSONObject key=encrypted.isEmpty()?null:new JSONObject(openCredential(encrypted,scope));
+                if(key==null && register){
+                    com.jcraft.jsch.KeyPair pair=com.jcraft.jsch.KeyPair.genKeyPair(new JSch(),com.jcraft.jsch.KeyPair.RSA,3072);
+                    try{
+                        java.io.ByteArrayOutputStream privateKey=new java.io.ByteArrayOutputStream();
+                        java.io.ByteArrayOutputStream publicKey=new java.io.ByteArrayOutputStream();
+                        pair.writePrivateKey(privateKey);
+                        pair.writePublicKey(publicKey,"");
+                        String[] fields=publicKey.toString(StandardCharsets.US_ASCII.name()).trim().split("\\s+");
+                        key=new JSONObject().put("pem",privateKey.toString(StandardCharsets.US_ASCII.name()))
+                                .put("public_key",fields[0]+" "+fields[1]);
+                        if(!preferences.edit().putString(scope,sealCredential(key.toString(),scope)).commit())
+                            throw new java.io.IOException("Could not save the device SSH key.");
+                    }finally{pair.dispose();}
+                }
+                if(key==null)return;
+                JSONObject response=HubClient.request(origin,"/api/device/ssh",register?"POST":"GET",
+                        register?new JSONObject().put("public_key",key.getString("public_key")):null);
+                String state=response.getString("status");
+                if(state.equals("authorized")){
+                    String account=response.getString("account"), fingerprint=response.getString("fingerprint");
+                    if(!fingerprint.matches("SHA256:[A-Za-z0-9+/]{43}"))
+                        throw new java.io.IOException("The Pi returned an invalid SSH host fingerprint.");
+                    String previous=preferences.getString(pinKey(host,22),"");
+                    if(!previous.isEmpty()&&!previous.equals(fingerprint))
+                        throw new java.io.IOException("The paired SSH fingerprint differs from your saved host key.");
+                    String pem=key.getString("pem");
+                    runOnUiThread(()->{
+                        if(!isDestroyed()&&selected==null)begin(host,22,account,fingerprint,"",pem,false,false,true);
+                    });
+                }else if(state.equals("pending")){
+                    String id=response.getString("device");
+                    if(!id.matches("[0-9a-f]{32}"))throw new java.io.IOException("Invalid pairing reference.");
+                    runOnUiThread(()->{
+                        if(isDestroyed())return;
+                        new AlertDialog.Builder(this).setTitle("Authorize this phone for SSH")
+                                .setMessage("Run this command from the DualMesh directory as your Pi SSH account:\n\n./.venv/bin/python pairing.py authorize-ssh "+id)
+                                .setPositiveButton("Check authorization",(dialog,which)->pairedSsh(false))
+                                .setNegativeButton("Later",null).show();
+                    });
+                }else if(register)runOnUiThread(()->toast("The Pi did not register the SSH key."));
+            }catch(Exception error){
+                if(register)runOnUiThread(()->{if(!isDestroyed())toast(error.getMessage()==null?"SSH authorization failed.":error.getMessage());});
+            }
+        });
     }
 
     private void savedConnections() {
@@ -423,6 +484,10 @@ public final class TerminalActivity extends Activity {
     }
 
     private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember,boolean requireAuth){
+        begin(host,port,user,fingerprint,password,pem,remember,requireAuth,false);
+    }
+
+    private void begin(String host,int port,String user,String fingerprint,String password,String pem,boolean remember,boolean requireAuth,boolean paired){
         if(connections.size()>=5){toast("Close a session before opening another.");return;}
         Connection connection=new Connection(user+"@"+host+":"+port);
         connections.put(java.util.UUID.randomUUID().toString(),connection);
@@ -437,6 +502,7 @@ public final class TerminalActivity extends Activity {
                 Session session=client.getSession(user,host,port);
                 connection.session=session;
                 session.setConfig("StrictHostKeyChecking","yes");
+                if(paired)session.setConfig("server_host_key","rsa-sha2-512,rsa-sha2-256");
                 // Prefer CTR with encrypt-then-MAC for interoperability with SSH servers.
                 String cipherPreference="aes256-ctr,aes128-ctr,aes256-gcm@openssh.com,aes128-gcm@openssh.com,chacha20-poly1305@openssh.com";
                 String macPreference="hmac-sha2-512-etm@openssh.com,hmac-sha2-256-etm@openssh.com";
