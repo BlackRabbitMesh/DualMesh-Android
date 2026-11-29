@@ -216,7 +216,7 @@ internal fun CoverageAndUpdatesPage(state: Dashboard, model: MeshViewModel) {
         item {
             SettingRow("Official releases", "APK downloads, checksums and Pi recovery instructions") {
                 val release = if (context.packageName.endsWith(".test")) {
-                    "${OfficialUpdates.RELEASES}/tag/dualmesh-hub-test-comparison-1"
+                    "${OfficialUpdates.RELEASES}/tag/dualmesh-hub-test-comparison-2"
                 } else OfficialUpdates.RELEASES
                 try {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release)))

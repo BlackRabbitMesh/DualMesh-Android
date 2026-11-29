@@ -3,6 +3,7 @@
 Install this APK over the blue TEST application. The production package is separate. This build keeps the same TEST signer and uses a newer version code. No Pi update is required for devices already using the consolidated Pi backend.
 
 - Added automated screenshots, UI hierarchy capture, route inventories, candidate regression assertions, and a baseline-to-candidate upgrade check.
+- Shortened the visible radio tab label after the 320-pixel capture showed that the previous label was clipped. The accessibility navigation name is retained.
 - Added clearer chat empty states and made the TEST release link open the TEST download, with an error message if the phone has no browser.
 - KiekR runs on its own in an emulator without Bluetooth hardware. DualMesh uses the existing two-network Pi fixture. Consult comparison.md and the workflow evidence for coverage and failures. A fixture is not a hardware test.
 

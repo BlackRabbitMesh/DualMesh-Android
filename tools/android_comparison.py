@@ -16,7 +16,7 @@ REFERENCE = {"chat", "chats", "messages", "contacts", "nodes", "map", "settings"
              "device", "devices", "help", "advanced", "general", "display", "privacy"}
 # A breadcrumb is replayed for each capture. A missing breadcrumb becomes an explicit coverage gap.
 DUALMESH = {
-    "chats": ([], "Chats"), "chat-public": (["Public"], "Message"),
+    "chats": ([], "Chats"), "compact-radio-label": ([], "Radios"), "chat-public": (["Public"], "Message"),
     "nodes": (["Nodes"], "Nodes"), "node-detail": (["Nodes", "TEST USA Repeater"], "Contact settings"),
     "repeater": (["Nodes", "TEST USA Repeater", "Repeater administration"], "Repeater"),
     "map": (["Map"], "Fit nodes"), "radios": (["My Nodes"], "My Nodes"),

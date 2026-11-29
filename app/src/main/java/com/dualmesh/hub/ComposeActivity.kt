@@ -163,7 +163,9 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                             launchSingleTop = true
                             restoreState = true
                         }
-                    }, icon = { Icon(tab.icon, null) }, label = { Text(tab.name, maxLines = 1, style = MaterialTheme.typography.labelSmall) })
+                    }, icon = { Icon(tab.icon, if (tab.route == "radios") tab.name else null) },
+                        label = { Text(if (tab.route == "radios") "Radios" else tab.name,
+                            maxLines = 1, style = MaterialTheme.typography.labelSmall) })
                 }
             }
         }

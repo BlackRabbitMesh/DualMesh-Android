@@ -89,7 +89,7 @@ jobs:
         run: |
           curl -fLsS --retry 3 https://kiekr.app/download/android/latest -o dist/kiekr.apk
           echo 'a69d3ea5f40a3e065d1efa311e3a78b69af4df29c3b9988a914207de1495be8c  dist/kiekr.apk' | sha256sum -c -
-          gh release download dualmesh-hub-side-by-side-test -p DualMesh-HUB-TEST.apk -O dist/baseline.apk
+          gh release download dualmesh-hub-test-comparison-1 -p DualMesh-HUB-TEST.apk -O dist/baseline.apk
       - name: Enable KVM for emulator testing
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -121,7 +121,7 @@ jobs:
             dist/comparison-evidence.zip
       - name: Publish the side-by-side prerelease
         run: |
-          tag=dualmesh-hub-test-comparison-1
+          tag=dualmesh-hub-test-comparison-2
           gh release create "$tag" dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md \
             --target "$GITHUB_SHA" --prerelease --latest=false --title 'DualMesh HUB TEST' \
             --notes-file COMPARISON.md

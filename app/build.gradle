@@ -47,7 +47,7 @@ android { namespace 'com.dualmesh.hub'; compileSdk 35
 }
 androidComponents {
     onVariants(selector().withBuildType('sideBySide')) { variant ->
-        variant.outputs.each { output -> output.versionCode.set(9) }
+        variant.outputs.each { output -> output.versionCode.set(10) }
     }
 }
 dependencies {
