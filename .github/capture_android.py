@@ -346,6 +346,7 @@ def capture_connected():
 
 if __name__ == "__main__":
     adb("install","-r","emulator-app/emulator.apk")
+    adb("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
     adb("shell","pm","grant",PACKAGE,"android.permission.POST_NOTIFICATIONS")
     set_fixture_endpoint(1)
     (Path("screenshots")/"standard-dark").mkdir(parents=True,exist_ok=True)
