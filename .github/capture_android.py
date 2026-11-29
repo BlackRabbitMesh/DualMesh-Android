@@ -127,14 +127,20 @@ def verify_ssh():
     if b"mInputShown=true" in ime or b"mIsInputViewShown=true" in ime:
         adb("shell","input","keyevent","4")
     tap("Connect")
-    find("dualmeshfixture@127.0.0.1:2222")
-    adb("shell","input","tap","140","215")
-    adb("shell","input","text","echo%sdualmesh-execution-check")
-    tap("Enter")
     try:
+        find("dualmeshfixture@127.0.0.1:2222")
+        adb("shell","input","tap","140","215")
+        adb("shell","input","text","echo%sdualmesh-execution-check")
+        tap("Enter")
         find("dualmesh-execution-check", attempts=5)
     except RuntimeError:
         shot(Path("screenshots")/"standard-dark","11-ssh-failure")
+        ui=adb("shell","cat","/sdcard/dualmesh-window.xml",output=subprocess.PIPE)
+        tree=ET.fromstring(ui.stdout)
+        for node in tree.iter("node"):
+            label=node.get("text","")
+            if label.startswith(("Disconnected","Connecting","SSH","Pi terminal","dualmeshfixture")):
+                print(label)
         subprocess.run(["sudo","cat",str(fixture/"sshd.log")],check=False)
         raise
     shot(Path("screenshots")/"standard-dark","11-ssh-fixture")

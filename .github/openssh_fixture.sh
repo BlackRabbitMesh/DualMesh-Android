@@ -2,7 +2,7 @@
 set -euo pipefail
 fixture="$RUNNER_TEMP/dualmesh-sshd"
 mkdir -p "$fixture"
-ssh-keygen -q -t ed25519 -N '' -f "$fixture/host"
+ssh-keygen -q -t rsa -b 3072 -N '' -f "$fixture/host"
 sudo install -d -m 0755 /run/sshd
 sudo useradd -m -s /bin/bash dualmeshfixture
 printf '%s\n' dualmeshfixture:fixturepass | sudo chpasswd
