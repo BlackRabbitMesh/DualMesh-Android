@@ -273,7 +273,16 @@ jobs:
             sha256sum --check SHA256SUMS
             sha256sum DualMesh-HUB.apk dualmesh-pi-update.tar.gz DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt COMPOSE-PREVIEW.md > SHA256SUMS
             sha256sum --check SHA256SUMS
-            gh release create dualmesh-hub-compose-preview DualMesh-HUB.apk dualmesh-pi-update.tar.gz SHA256SUMS DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt COMPOSE-PREVIEW.md --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "DualMesh HUB Compose preview" --notes "Compose migration and revocable device pairing. See the preview notes for feature coverage. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"
+            tag=dualmesh-hub-compose-preview
+            files=(DualMesh-HUB.apk dualmesh-pi-update.tar.gz SHA256SUMS DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt COMPOSE-PREVIEW.md)
+            notes="Compose migration and revocable device pairing. See the preview notes for feature coverage. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"
+            if gh release view "$tag" --json isDraft >/dev/null 2>&1; then
+              test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+              gh release upload "$tag" "${files[@]}" --clobber
+              gh release edit "$tag" --target "$GITHUB_SHA" --notes "$notes"
+            else
+              gh release create "$tag" "${files[@]}" --target "$GITHUB_SHA" --draft --prerelease --latest=false --title "DualMesh HUB Compose preview" --notes "$notes"
+            fi
             exit
           fi
           cd dist

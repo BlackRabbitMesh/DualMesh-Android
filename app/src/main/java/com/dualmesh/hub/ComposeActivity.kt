@@ -13,9 +13,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -65,10 +67,24 @@ class ComposeActivity : ComponentActivity() {
             }
             val dark = state.theme == "Dark" || state.theme == "System" && isSystemInDarkTheme()
             MaterialTheme(colorScheme = if (dark) darkColorScheme(
-                primary = Color(0xFF89E6A0), background = Color(0xFF101211), surface = Color(0xFF181B19),
-                secondaryContainer = Color(0xFF244631)
-            ) else lightColorScheme(primary = Color(0xFF236940), background = Color(0xFFF8FAF7),
-                surface = Color(0xFFF8FAF7), secondaryContainer = Color(0xFFD6EFDE))) {
+                primary = Color(0xFF81E69D), onPrimary = Color(0xFF10321C),
+                background = Color(0xFF101211), onBackground = Color(0xFFF0F2F0),
+                surface = Color(0xFF151715), onSurface = Color(0xFFF0F2F0),
+                surfaceVariant = Color(0xFF212522), onSurfaceVariant = Color(0xFFB9C5BC),
+                surfaceContainer = Color(0xFF1A1D1B), surfaceContainerLow = Color(0xFF141714),
+                surfaceContainerHigh = Color(0xFF222622), outline = Color(0xFF77837A),
+                outlineVariant = Color(0xFF333C35), secondaryContainer = Color(0xFF254A30),
+                onSecondaryContainer = Color(0xFFE0F8E5)
+            ) else lightColorScheme(
+                primary = Color(0xFF236940), onPrimary = Color.White,
+                background = Color(0xFFF9FAF8), onBackground = Color(0xFF1B221D),
+                surface = Color(0xFFF9FAF8), onSurface = Color(0xFF1B221D),
+                surfaceVariant = Color(0xFFEAF0EA), onSurfaceVariant = Color(0xFF425247),
+                surfaceContainer = Color(0xFFF0F4EF), surfaceContainerLow = Color(0xFFF2F5F1),
+                surfaceContainerHigh = Color(0xFFE7EEE7), outline = Color(0xFF66766A),
+                outlineVariant = Color(0xFFD3DCD4), secondaryContainer = Color(0xFFD5ECDD),
+                onSecondaryContainer = Color(0xFF123D22)
+            )) {
                 MeshApp(model, state, initial, dark)
             }
         }
@@ -145,7 +161,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                             launchSingleTop = true
                             restoreState = true
                         }
-                    }, icon = { Icon(tab.icon, null) }, label = { Text(tab.name) })
+                    }, icon = { Icon(tab.icon, null) }, label = { Text(tab.name, maxLines = 1, style = MaterialTheme.typography.labelSmall) })
                 }
             }
         }
@@ -255,11 +271,23 @@ private fun Modifier.clipCard(): Modifier = background(MaterialTheme.colorScheme
 
 @Composable
 internal fun Segments(options: List<String>, selected: String, choose: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp, vertical = 3.dp)
+        .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape).padding(horizontal = 2.dp)) {
         options.forEach { label ->
-            FilterChip(selected = selected == label, onClick = { choose(label) },
-                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+            val active = selected == label
+            Box(Modifier.weight(1f).height(48.dp)
+                .background(if (active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent, CircleShape)
+                .selectable(active, role = Role.Tab, onClick = { choose(label) }),
+                contentAlignment = Alignment.Center) {
+                val title = label.substringBeforeLast(' ')
+                val count = label.substringAfterLast(' ').toIntOrNull()
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (count == null) label else title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (count != null) Text(count.toString(), style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
     }
 }
@@ -340,6 +368,7 @@ private fun Avatar(text: String) {
 private fun SearchField(search: String, edit: (String) -> Unit, label: String) {
     OutlinedTextField(search, edit, singleLine = true, label = { Text(label) },
         leadingIcon = { Icon(Icons.Default.Search, null) },
+        shape = RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
 }
 
@@ -353,7 +382,7 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
         Text("${row.thread.title} · ${row.ref.radio.label}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             style = MaterialTheme.typography.titleMedium)
         LazyColumn(Modifier.weight(1f), reverseLayout = true,
-            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Bottom)) {
             items(messages, key = { "${it.outgoing}:${it.id}" }) { message ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
                     if (message.sender.isNotBlank() || message.bot.isNotBlank()) Text(
@@ -371,7 +400,7 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
         if (!row.writable) Text("This conversation is read-only", Modifier.padding(12.dp))
         else Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(text, { text = it; model.draft(row.ref, it) }, modifier = Modifier.weight(1f),
-                label = { Text("Message") }, maxLines = 4, supportingText = { Text("${text.toByteArray().size}/120 bytes") })
+                label = { Text("Message") }, shape = RoundedCornerShape(22.dp), maxLines = 4, supportingText = { Text("${text.toByteArray().size}/120 bytes") })
             IconButton(onClick = { model.send(row, text) { text = "" } }, enabled = !sending && text.isNotBlank() && text.trim().toByteArray().size <= 120) {
                 Icon(Icons.Default.Send, "Send message")
             }
