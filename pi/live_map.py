@@ -1,11 +1,67 @@
 import json
+import os
+import threading
+import time
+import urllib.error
+import urllib.request
 import sqlite3
 from pathlib import Path
 from flask import abort, jsonify, send_from_directory
+from monitoring import admin_token, authorize
 
 DB = Path(__file__).parent / "dualmesh.db"
 
+COVERAGE_ENDPOINT="https://meshmapper.net/coverage.php"
+COVERAGE_KEYS={"USA":"DUALMESH_MESHMAPPER_USA_KEY","Philly":"DUALMESH_MESHMAPPER_PHILLY_KEY"}
+
+
+def fetch_coverage(key):
+    request=urllib.request.Request(COVERAGE_ENDPOINT,headers={"X-API-Key":key,"Accept":"application/json"})
+    # Avoid forwarding the integration key if the server redirects.
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,req,fp,code,msg,headers,newurl):
+            return None
+
+    with urllib.request.build_opener(NoRedirect()).open(request,timeout=10) as response:
+        raw=response.read(16*1024*1024+1)
+    if len(raw)>16*1024*1024:
+        raise ValueError("Coverage response too large")
+    data=json.loads(raw)
+    if data.get("success") is not True:
+        raise ValueError("Coverage request rejected")
+    return {field:data.get(field) for field in ("region","region_name","generated_at","data_age_seconds",
+                                                 "total_squares","point_count","coverage_type_counts")}
+
+
 def install_map(app):
+    coverage_cache={}
+    coverage_lock=threading.Lock()
+
+    @app.get("/api/meshmapper/coverage/<radio>")
+    def mapper_coverage(radio):
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        if radio not in COVERAGE_KEYS:
+            abort(404)
+        key=os.environ.get(COVERAGE_KEYS[radio],"").strip()
+        if not key:
+            return jsonify(configured=False)
+        now=time.monotonic()
+        with coverage_lock:
+            cached=coverage_cache.get(radio)
+            if cached and cached[0]==key and now-cached[1]<900:
+                return jsonify(configured=True,**cached[2]),cached[3]
+            try:
+                coverage=fetch_coverage(key)
+                result,status=dict(coverage=coverage),200
+            except urllib.error.HTTPError as error:
+                reason={401:"Integration key rejected",403:"Integration key rejected",429:"MeshMapper rate limit reached"}
+                result,status=dict(error=reason.get(error.code,"MeshMapper request failed")),502
+            except (OSError,ValueError,AttributeError):
+                result,status=dict(error="MeshMapper returned no usable coverage"),502
+            coverage_cache[radio]=(key,now,result,status)
+            return jsonify(configured=True,**result),status
+
 
     @app.route("/api/map")
     def map_data():

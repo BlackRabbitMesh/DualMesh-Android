@@ -1388,6 +1388,8 @@ public final class MainActivity extends Activity {
         item(body,"tower","Packet monitor","Traffic from both networks","",()->selectTab(Tab.TRAFFIC));
         item(body,"channel","Discovered channels","Authenticated public hashtag traffic","",()->selectTab(Tab.DISCOVERY));
         item(body,"tower","Radio presets","Published and custom configurations","",()->selectTab(Tab.PRESETS));
+        section(body,"Maps and GPS");
+        item(body,"map","MeshMapper coverage","Check the configured USA and Philly regional feeds","",this::coveragePage);
         section(body,"About and updates");
         item(body,"refresh","Updates","Check official DualMesh releases","",this::checkUpdates);
     }
@@ -1611,26 +1613,44 @@ public final class MainActivity extends Activity {
     }
 
     private void radioEditor(String network,JSONObject info) {
+        radioForm("Configure "+network,info,settings->{
+            try {
+                confirmCommand(network,"Applying these settings may interrupt communication on "+network+".",
+                        settings.put("action","radio"));
+            } catch(org.json.JSONException invalid){toast("Could not prepare the radio change.");}
+        });
+    }
+
+    private void radioForm(String heading,JSONObject values,Consumer<JSONObject> review){
         LinearLayout fields=dialogFields();
-        EditText frequency=field("Frequency (MHz)",info.optString("radio_freq",""),true);
-        EditText bandwidth=field("Bandwidth (kHz)",info.optString("radio_bw",""),true);
-        EditText spreading=field("Spreading factor",info.optString("radio_sf",""),true);
-        EditText coding=field("Coding rate",info.optString("radio_cr",""),true);
-        for (EditText input : new EditText[]{frequency,bandwidth,spreading,coding}) {
-            input.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
-            fields.addView(input,margins(-1,-2,0,0,0,5));
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(fields);
+        String[] keys={"freq","bw","sf","cr"};
+        String[] labels={"Frequency (MHz)","Bandwidth (kHz)","Spreading factor","Coding rate"};
+        EditText[] inputs=new EditText[keys.length];
+        for(int i=0;i<keys.length;i++){
+            EditText input=field(labels[i],values.optString("radio_"+keys[i],""),true);
+            input.setInputType(InputType.TYPE_CLASS_NUMBER|(i<2?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));
+            fields.addView(ui.label(labels[i],13,ui.muted));
+            fields.addView(input,margins(-1,-2,0,0,0,8));
+            inputs[i]=input;
         }
-        new AlertDialog.Builder(this).setTitle("Configure "+network).setView(fields).setNegativeButton("Cancel",null)
-                .setPositiveButton("Review",(dialog,id) -> {
-                    try {
-                        double freq=Double.parseDouble(frequency.getText().toString()),bw=Double.parseDouble(bandwidth.getText().toString());
-                        int sf=Integer.parseInt(spreading.getText().toString()),cr=Integer.parseInt(coding.getText().toString());
-                        if (!Double.isFinite(freq)||freq<902||freq>928||!(bw==62.5||bw==125||bw==250||bw==500)||sf<7||sf>12||cr<5||cr>8)
-                            throw new IllegalArgumentException();
-                        confirmCommand(network,"Applying these settings may interrupt communication on "+network+".",
-                                new JSONObject().put("action","radio").put("freq",freq).put("bw",bw).put("sf",sf).put("cr",cr));
-                    } catch (Exception error) { toast("Use 902–928 MHz, bandwidth 62.5/125/250/500, SF 7–12 and CR 5–8."); }
-                }).show();
+        android.app.Dialog page=fullScreenPage(heading,scroll);
+        fields.addView(ui.pill("Review settings",true,()->{
+            try {
+                double freq=Double.parseDouble(inputs[0].getText().toString());
+                double bw=Double.parseDouble(inputs[1].getText().toString());
+                int sf=Integer.parseInt(inputs[2].getText().toString());
+                int cr=Integer.parseInt(inputs[3].getText().toString());
+                if(!Double.isFinite(freq)||freq<902||freq>928||!(bw==62.5||bw==125||bw==250||bw==500)
+                        ||sf<7||sf>12||cr<5||cr>8)throw new IllegalArgumentException();
+                JSONObject settings=new JSONObject().put("freq",freq).put("bw",bw).put("sf",sf).put("cr",cr);
+                page.dismiss();
+                review.accept(settings);
+            }catch(org.json.JSONException|IllegalArgumentException error){
+                toast("Use 902–928 MHz, bandwidth 62.5/125/250/500, SF 7–12 and CR 5–8.");
+            }
+        }));
     }
 
     private void channelList(String network) {
@@ -2458,6 +2478,11 @@ public final class MainActivity extends Activity {
                 repeaterChoice(area,command,run,"Read transmit power","get tx");
                 area.addView(command);
                 area.addView(ui.pill("Choose preset",false,()->repeaterPresetPicker(endpoint,command)));
+                area.addView(ui.pill("Enter radio settings",false,()->radioForm("Repeater radio settings",new JSONObject(),settings->{
+                    command.setText("set radio "+settings.optString("freq")+","+settings.optString("bw")+","+
+                            settings.optString("sf")+","+settings.optString("cr"));
+                    run.run();
+                })));
                 area.addView(ui.pill("Review radio command",true,run));
                 area.addView(ui.label("Record the current settings before changing frequencies. If contact is lost, restore those settings over serial.",13,ui.muted));
             }else{
@@ -2617,6 +2642,28 @@ public final class MainActivity extends Activity {
                         catch(org.json.JSONException ignored){}
                     }).show();
         }).setNegativeButton("Done",null).show();
+    }
+
+    private void coveragePage(){
+        LinearLayout body=ui.column();
+        ScrollView scroller=new ScrollView(this);scroller.addView(body);
+        fullScreenPage("MeshMapper coverage",scroller);
+        String endpoint=origin();
+        for(String network:new String[]{"USA","Philly"}){
+            section(body,network);
+            TextView result=ui.label("Load coverage to query this network’s regional feed.",14,ui.muted);
+            body.addView(result);
+            body.addView(ui.pill("Load "+network+" coverage",false,()->withAdmin(token->{
+                result.setText("Loading coverage…");
+                submit(()->HubClient.request(endpoint,"/api/meshmapper/coverage/"+network,"GET",null,token),data->{
+                    if(!data.optBoolean("configured")){result.setText("No integration key configured on the Pi.");return;}
+                    JSONObject summary=object(data,"coverage");
+                    result.setText(summary.optString("region_name",summary.optString("region"))+"\n"+
+                            value(summary,"total_squares"," coverage cells")+" · "+value(summary,"point_count"," observations")+
+                            "\nObservation age: "+value(summary,"data_age_seconds"," s"));
+                },()->result.setText("Coverage could not be loaded. Check the regional key and Pi connectivity."),true);
+            })));
+        }
     }
 
     private void mapDiagnostics(){

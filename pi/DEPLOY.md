@@ -48,3 +48,9 @@ The same `--check`, `--apply` and `--rollback` workflow applies. Build 5 also in
 Repeater commands require both the existing radio admin token and repeater credentials. Credentials are sealed while queued and discarded when a worker starts. A timeout or reboot submission is unconfirmed until independent radio verification. Changes are sent once. Unsupported commands remain unavailable.
 
 To enable use of the NWS weather template, set `DUALMESH_WEATHER_FORECAST_URL` for both collector and dashboard to a legitimate `https://api.weather.gov/gridpoints/OFFICE/X,Y/forecast` URL for your area and restart those services. Templates are initially disabled, including weather. Existing literal bot rules remain unchanged.
+
+## Build 7 candidate coverage and solar
+
+To enable on-demand MeshMapper coverage, supply regional read-only integration keys through the dashboard service environment as `DUALMESH_MESHMAPPER_USA_KEY` and `DUALMESH_MESHMAPPER_PHILLY_KEY`. Use a root-protected systemd environment file and restart the dashboard service. The Android coverage screen requires Pi administrator authentication. The Pi caches each network's response for fifteen minutes. External uploads require a separate supported submission contract. [MeshMapper Coverage API](https://wiki.meshmapper.net/coverage-api/)
+
+The solar bot reads the [NOAA SWPC 10.7 cm flux summary](https://services.swpc.noaa.gov/products/summary/10cm-flux.json) while the template is enabled. It rejects stale or future observations.

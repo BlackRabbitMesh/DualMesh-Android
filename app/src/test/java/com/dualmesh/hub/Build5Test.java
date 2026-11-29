@@ -13,6 +13,15 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public class Build5Test {
+    @Test public void presetMatchRequiresEveryReportedRadioSetting() throws Exception {
+        JSONObject info=new JSONObject().put("radio_freq",906.8751).put("radio_bw",250)
+                .put("radio_sf",10).put("radio_cr",5);
+        JSONObject preset=new JSONObject().put("freq",906.875).put("bw",250).put("sf",10).put("cr",5);
+        assertTrue(MainActivity.matchesRadioPreset(info,preset));
+        assertFalse(MainActivity.matchesRadioPreset(info,preset.put("cr",6)));
+        info.remove("radio_bw");
+        assertFalse(MainActivity.matchesRadioPreset(info,preset.put("cr",5)));
+    }
     @Test public void sshFingerprintIsPinnedAndRejectsChangedHost() throws Exception {
         byte[] expected={1,2,3};
         TerminalActivity.Fingerprint pins=new TerminalActivity.Fingerprint(TerminalActivity.Fingerprint.of(expected));

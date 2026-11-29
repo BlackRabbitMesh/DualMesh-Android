@@ -176,7 +176,7 @@ public final class TerminalActivity extends Activity {
                         JSONObject saved=new JSONObject(profile);
                         profiles.add(saved);
                         labels.add(saved.getString("user")+"@"+saved.getString("host")+":"+saved.getInt("port"));
-                    }catch(org.json.JSONException ignored){}
+                    }catch(org.json.JSONException invalidProfile){}
                 }
                 Runnable unlock=()->loadCredential(endpoint,port,user,password,pem);
                 if(profiles.isEmpty()){unlock.run();return;}

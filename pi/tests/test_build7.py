@@ -28,3 +28,22 @@ class Build7Bots(unittest.TestCase):
                 db.execute("INSERT INTO radio_state VALUES('Philly',0,?)", (now - 2,))
                 self.assertIn("USB offline", bot_library.render(db, "Philly", "!healthcheck", "", now))
                 self.assertIn("stale", bot_library.render(db, "Philly", "!healthcheck", "", now + 30))
+
+
+class Build7Coverage(unittest.TestCase):
+    def test_separate_authorized_keys_and_cached_reads(self):
+        import os
+        from flask import Flask
+        import live_map
+        app = Flask(__name__)
+        live_map.install_map(app)
+        client = app.test_client()
+        with patch.object(live_map, "authorize", return_value=False):
+            self.assertEqual(client.get("/api/meshmapper/coverage/USA").status_code, 403)
+        with patch.object(live_map, "authorize", return_value=True), patch.dict(os.environ, {
+            "DUALMESH_MESHMAPPER_USA_KEY": "usa-fixture", "DUALMESH_MESHMAPPER_PHILLY_KEY": "philly-fixture",
+        }), patch.object(live_map, "fetch_coverage", side_effect=lambda key: {"region": key}) as fetch:
+            self.assertEqual(client.get("/api/meshmapper/coverage/USA").json["coverage"]["region"], "usa-fixture")
+            self.assertEqual(client.get("/api/meshmapper/coverage/Philly").json["coverage"]["region"], "philly-fixture")
+            client.get("/api/meshmapper/coverage/USA")
+            self.assertEqual(fetch.call_count, 2)
