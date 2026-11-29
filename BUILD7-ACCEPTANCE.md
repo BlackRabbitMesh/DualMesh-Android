@@ -34,3 +34,7 @@ The candidate branch continues from Build 6 commit `84834b6`. This is a section-
 ## Candidate verification
 
 The [successful software baseline run](https://github.com/BlackRabbitMesh/DualMesh-Android/actions/runs/46230937359) passed 45 Pi tests, Android unit tests, map fallback, emulator checks in three display sizes, and an OpenSSH PTY command round-trip. CI captured connected synthetic dual-radio pages in both themes, including chats, node categories, map, traffic and packet details, channel editor, repeater tabs, radio configuration and bots. A manual visual comparison of every screenshot remains open. The release workflow reruns verification before publishing the hardware-testing prerelease.
+
+## Published candidate visual review
+
+The [candidate workflow](https://github.com/BlackRabbitMesh/DualMesh-Android/actions/runs/46232219369) produced 22 connected views in both themes, with additional compact, standard and wide captures. Review of the connected pairs against the available reference images confirms consistent list density, navigation, search, theme colors and labeled radio controls. The repeater pages still stack several actions vertically. The connected map capture shows the basemap but does not visibly demonstrate a framed route, so the geographic route release claim is limited to server fixture coverage. Neither the captures nor this review establish full operator acceptance of every nested state.
