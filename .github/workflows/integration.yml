@@ -13,11 +13,15 @@ on:
         description: Refresh checksummed documentation for the published Build 7 candidate
         type: boolean
         default: false
+      interface_review_run:
+        description: Successful native interface run ID to stage for visual review
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
   verify:
-    if: ${{ !inputs.repair_candidate_metadata }}
+    if: ${{ !inputs.repair_candidate_metadata && inputs.interface_review_run == '' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -215,3 +219,55 @@ jobs:
           gh release upload "$tag" candidate/BUILD7-ACCEPTANCE.md candidate/BUILD7-VERIFICATION.md candidate/SHA256SUMS --clobber
           gh release view "$tag" --json body --jq .body | sed "s|blob/$expected/BUILD7-|blob/dualmesh-build-7/BUILD7-|g" > candidate/release-notes.md
           gh release edit "$tag" --notes-file candidate/release-notes.md
+
+  stage-interface-review:
+    if: >-
+      github.repository == 'BlackRabbitMesh/DualMesh-Android' &&
+      github.ref == 'refs/heads/dualmesh-native-interface' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.interface_review_run != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REVIEW_RUN: ${{ inputs.interface_review_run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the source workflow and commit
+        run: |
+          [[ "$REVIEW_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN" > "$RUNNER_TEMP/interface-run.json"
+          jq -e --arg sha "$GITHUB_SHA" '
+            .head_branch == "dualmesh-native-interface" and .head_sha == $sha and
+            .path == ".github/workflows/integration.yml" and .conclusion == "success"
+          ' "$RUNNER_TEMP/interface-run.json" >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.interface_review_run }}
+          name: DualMesh-integration
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.interface_review_run }}
+          name: DualMesh-screenshots
+          path: screenshots
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.interface_review_run }}
+          name: Android-test-results
+          path: android-test-results
+      - name: Stage a draft for review
+        run: |
+          zip -q -r dist/DualMesh-screenshots.zip screenshots
+          zip -q -r dist/Android-test-results.zip android-test-results
+          cp INTERFACE-REVIEW.md dist/
+          cd dist
+          sha256sum --check SHA256SUMS
+          sha256sum DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md > SHA256SUMS
+          sha256sum --check SHA256SUMS
+          gh release create dualmesh-hub-native-interface-preview             DualMesh-HUB.apk DualMesh-screenshots.zip Android-test-results.zip PI-TEST-RESULTS.txt INTERFACE-REVIEW.md SHA256SUMS             --target "$GITHUB_SHA" --draft --prerelease --latest=false             --title "DualMesh HUB native interface testing"             --notes "Visual review of the Android interface. Build 7 Pi services remain compatible. [Verification run](https://github.com/$GITHUB_REPOSITORY/actions/runs/$REVIEW_RUN). $(cat signing.txt)"

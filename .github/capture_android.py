@@ -278,6 +278,8 @@ def capture_connected():
             tap("Map")
             find("Center phone GPS")
             time.sleep(2)
+            tap("Fit all markers")
+            time.sleep(1)
             shot(folder,"map")
             tap("Settings")
             shot(folder,"settings")

@@ -124,9 +124,10 @@ public class MainActivityUiTest {
             search.setText("ridge");
             assertTrue(withDescription(root,"Favorite Ridge Relay").performClick());
             assertTrue(prefs.getBoolean("favorite:" + USA + "|" + KEY,false));
-            assertTrue(withDescription(root,"Philly, offline").performClick());
+            assertTrue(withDescription(root,"My Nodes").performClick());
+            assertTrue(withText(root,"Philly").performClick());
             assertEquals("Philly",prefs.getString("radio",""));
-            assertNotNull(withDescription(root,"Philly selected, offline"));
+            assertNotNull(withDescription(root,"Philly network · switch radio"));
         }
     }
 
@@ -145,9 +146,10 @@ public class MainActivityUiTest {
             layers.dismiss();
             assertTrue(withDescription(root,"Settings").performClick());
             assertNotNull(withText(root,"Radio configuration"));
-            assertTrue(withDescription(root,"Appearance and connection, Theme, Pi address, notifications and GPS").performClick());
-            assertNotNull(withText(root,"Background messaging"));
+            assertTrue(withDescription(root,"Appearance, Light, dark and system theme").performClick());
             assertNotNull(withText(root,"Light"));
+            controller.get().onBackPressed();
+            assertTrue(withDescription(root,"Map and GPS, Location tracking and diagnostics").performClick());
             assertNotNull(withText(root,"Start GPS"));
             assertNotNull(withText(root,"Pi dashboard"));
         }

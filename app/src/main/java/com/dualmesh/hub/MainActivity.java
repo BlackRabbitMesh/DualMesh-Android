@@ -69,6 +69,7 @@ public final class MainActivity extends Activity {
     private HubUi ui;
     private HubPresentation presentation;
     private boolean inboxSearch;
+    private String settingsScope="All";
     private LinearLayout root, screen, top, nav, rows;
     private FrameLayout content;
     private TextView usaDot, phillyDot, status, gpsStatus, counter;
@@ -135,6 +136,8 @@ public final class MainActivity extends Activity {
             showAllChannels = state.getBoolean("allChannels");
             dashboard = state.getBoolean("dashboard");
             query = state.getString("query", "");
+            settingsScope = state.getString("settingsScope", "All");
+            inboxSearch = state.getBoolean("inboxSearch");
             historyLimit = state.getInt("history", 100);
             moreHistory = state.getBoolean("more", true);
             favoritesOnly = state.getBoolean("favorites");
@@ -201,6 +204,8 @@ public final class MainActivity extends Activity {
         state.putString("threadReturn", threadReturn.name());
         state.putBoolean("allChannels", showAllChannels);
         state.putString("query", query);
+        state.putString("settingsScope", settingsScope);
+        state.putBoolean("inboxSearch", inboxSearch);
         state.putBoolean("dashboard", dashboard);
         state.putBoolean("favorites", favoritesOnly);
         state.putInt("history", historyLimit);
@@ -248,6 +253,7 @@ public final class MainActivity extends Activity {
         hideKeyboard();
         dashboard = false;
         tab = next;
+        if(next!=Tab.SETTINGS)settingsScope="All";
         query = "";
         thread = null;
         show(true);
@@ -321,7 +327,7 @@ public final class MainActivity extends Activity {
         top.removeAllViews();
         top.setVisibility(tab == Tab.MAP && !dashboard ? View.GONE : View.VISIBLE);
         top.setBackgroundColor(ui.background);
-        if (top.getVisibility() == View.GONE) return;
+        if (top.getVisibility() == View.GONE) {receptionIndicators.clear();return;}
         LinearLayout bar = ui.row();
         bar.setPadding(dp(12), 0, dp(12), 0);
         if (thread != null || dashboard) {
@@ -339,14 +345,19 @@ public final class MainActivity extends Activity {
             logo.setContentDescription("Reception · open packet monitor");
             ui.action(logo,Color.TRANSPARENT,12,Color.TRANSPARENT,()->selectTab(Tab.TRAFFIC));
             bar.addView(logo, lp(40,48));
-            TextView wordmark = ui.strong("DualMesh", 14);
-            wordmark.setPadding(dp(8), 0, dp(4), 0);
-            ui.single(wordmark);
-            bar.addView(wordmark, new LinearLayout.LayoutParams(0, -2, 1));
-            bar.addView(radios());
+            receptionBar(bar);
+            View switcher=ui.iconButton("switch",radio+" network · switch radio",Color.TRANSPARENT,ui.accent,()->{});
+            switcher.setOnClickListener(anchor->{
+                android.widget.PopupMenu networks=new android.widget.PopupMenu(this,anchor);
+                for(String option:HubClient.NETWORKS)networks.getMenu().add(option).setOnMenuItemClickListener(item->{
+                    chooseRadio(option);return true;
+                });
+                networks.show();
+            });
+            bar.addView(switcher,lp(48,48));
         }
         top.addView(bar);
-        if(thread==null&&!dashboard)receptionBar();else receptionIndicators.clear();
+        if(thread!=null||dashboard)receptionIndicators.clear();
     }
 
     private LinearLayout radios() {
@@ -1144,20 +1155,25 @@ public final class MainActivity extends Activity {
     }
 
     private void settings() {
-        title("Settings",null,"",null);
+        title(settingsScope.equals("All")?"Settings":settingsScope,null,"",null);
         LinearLayout body = pageScroll();
+        if(settingsScope.equals("All")||settingsScope.equals("Appearance")) {
         section(body,"Appearance");
         LinearLayout look = card(body);
         String theme = prefs.getString("theme","System");
-        item(look,"settings","Theme",theme,"",() -> new AlertDialog.Builder(this).setTitle("Theme")
-                .setSingleChoiceItems(new String[]{"System","Light","Dark"},
-                        theme.equals("Light") ? 1 : theme.equals("Dark") ? 2 : 0,(dialog,index) -> {
-                            prefs.edit().putString("theme",new String[]{"System","Light","Dark"}[index]).apply();
-                            dialog.dismiss();
-                            recreate();
-                        }).setNegativeButton("Cancel",null).show());
-        section(body,"Raspberry Pi");
+        for(String choice:new String[]{"System","Light","Dark"}){
+            item(look,theme.equals(choice)?"check":"settings",choice,
+                    theme.equals(choice)?"Selected":"", "",()->{
+                        if(theme.equals(choice))return;
+                        prefs.edit().putString("theme",choice).apply();
+                        recreate();
+                    });
+        }
+        }
+        if(settingsScope.equals("All")||settingsScope.equals("Pi connection")||settingsScope.equals("Notifications")) {
+        section(body,settingsScope.equals("Notifications")?"Delivery":"Raspberry Pi");
         LinearLayout pi = card(body);
+        if(!settingsScope.equals("Notifications")) {
         status = ui.label("",13,ui.muted);
         pi.addView(status,margins(-1,-2,0,0,0,9));
         EditText address = field("Pi HTTPS address",origin(),true);
@@ -1179,6 +1195,8 @@ public final class MainActivity extends Activity {
                 refresh(true);
             } catch (IllegalArgumentException error) { address.setError("Enter the Pi HTTPS address."); }
         }),margins(-2,-2,0,9,0,4));
+        }
+        if(!settingsScope.equals("Pi connection")) {
         Switch background = toggle("Background messaging",prefs.getBoolean("mesh_enabled",true));
         background.setOnCheckedChangeListener((view,checked) -> {
             prefs.edit().putBoolean("mesh_enabled",checked).apply();
@@ -1187,6 +1205,9 @@ public final class MainActivity extends Activity {
         });
         pi.addView(background);
         pi.addView(ui.pill("Notification permissions",false,this::notificationSettings),margins(-2,-2,0,4,0,0));
+        }
+        }
+        if(settingsScope.equals("All")||settingsScope.equals("Map and GPS")) {
         section(body,"Location");
         LinearLayout gps = card(body);
         gpsStatus = ui.label("",13,ui.muted);
@@ -1203,6 +1224,7 @@ public final class MainActivity extends Activity {
             dashboard = true;
             show(true);
         });
+        }
     }
 
     private void buildMap() {
@@ -1227,7 +1249,6 @@ public final class MainActivity extends Activity {
         FrameLayout.LayoutParams placement = new FrameLayout.LayoutParams(-2,-2,Gravity.END | Gravity.BOTTOM);
         placement.setMargins(0,0,dp(12),dp(43));
         map.addView(actions,placement);
-
     }
 
     private void floating(LinearLayout actions,String icon,String description,Runnable action) {
@@ -1466,17 +1487,23 @@ public final class MainActivity extends Activity {
         card.addView(row,margins(-1,-2,0,7,0,0));
     }
 
+    private void openSettings(String group){
+        settingsScope=group;
+        selectTab(Tab.SETTINGS);
+    }
+
     private void more() {
         title("Settings",null,"",null);
         LinearLayout body=pageScroll();
         section(body,"Connection & device");
         LinearLayout device=card(body);
         item(device,"tower","Radio configuration","USB companions and firmware settings","",()->selectTab(Tab.RADIO));
+        item(device,"settings","Pi connection","HTTPS server address and connection status","",()->openSettings("Pi connection"));
         item(device,"settings","Pi credentials","Manage the saved administrator credential","",this::credentialSettings);
         section(body,"App preferences");
         LinearLayout app=card(body);
-        item(app,"settings","Appearance and connection","Theme, Pi address, notifications and GPS","",()->selectTab(Tab.SETTINGS));
-        item(app,"warning","Notifications","Android permission and delivery settings","",this::notificationSettings);
+        item(app,"settings","Appearance","Light, dark and system theme","",()->openSettings("Appearance"));
+        item(app,"warning","Notifications","Background delivery and Android permissions","",()->openSettings("Notifications"));
         item(app,"channel","Channels","Manage "+radio+" channel slots","",()->channelList(radio));
         section(body,"Mesh tools");
         LinearLayout mesh=card(body);
@@ -1486,7 +1513,7 @@ public final class MainActivity extends Activity {
         item(mesh,"sensor","Packet monitor","Live traffic from both networks","",()->selectTab(Tab.TRAFFIC));
         section(body,"Maps & coverage");
         LinearLayout maps=card(body);
-        item(maps,"pin","Map and GPS","Location tracking and diagnostics","",()->selectTab(Tab.SETTINGS));
+        item(maps,"pin","Map and GPS","Location tracking and diagnostics","",()->openSettings("Map and GPS"));
         item(maps,"map","MeshMapper coverage","USA and Philly coverage feeds","",this::coveragePage);
         section(body,"Raspberry Pi");
         LinearLayout admin=card(body);
@@ -2019,6 +2046,7 @@ public final class MainActivity extends Activity {
     private boolean uniquePackets, loadingTraffic, pausedTraffic;
     private long trafficUpdated;
     private int trafficLimit=120;
+    private long trafficDisplaySince;
     private JSONObject pendingExport;
     private String importKind="";
     private static final int EXPORT_JSON=913, IMPORT_JSON=914;
@@ -2028,6 +2056,15 @@ public final class MainActivity extends Activity {
         bar.addView(ui.iconButton("share","Export observations",Color.TRANSPARENT,ui.text,this::exportTraffic),lp(48,48));
         bar.addView(ui.iconButton(pausedTraffic?"play":"pause",pausedTraffic?"Resume live traffic":"Pause live traffic",
                 Color.TRANSPARENT,ui.text,()->{pausedTraffic=!pausedTraffic;show(false);}),lp(48,48));
+        bar.addView(ui.iconButton("clear","Clear traffic display",Color.TRANSPARENT,ui.text,()->{
+            LinearLayout warning=dialogFields();
+            warning.addView(ui.label("Hide earlier packets on this screen. Export and Pi history remain available.",14,ui.text));
+            ui.filterSheet("Clear traffic display",warning,"Show all again",()->{
+                trafficDisplaySince=0;updateTraffic(true);
+            },()->{
+                trafficDisplaySince=System.currentTimeMillis()/1000;updateTraffic(true);
+            });
+        }),lp(48,48));
         bar.addView(ui.iconButton("settings","Packet monitor filters",Color.TRANSPARENT,ui.text,this::trafficFilters),lp(48,48));
         screen.addView(bar);
         screen.addView(presentation.segments(new String[]{"All","USA","Philly"},trafficNet,network->{
@@ -2059,17 +2096,22 @@ public final class MainActivity extends Activity {
                 metricRow(summary,"Duplicates",Integer.toString(group.optInt("duplicates")),"Collection",pausedTraffic?"Display paused":"Live");
             }
             if(packets==null||packets.length()==0){empty(content,"No observations","Wait for RF traffic or adjust your filters.");return;}
+            int shown=0;
             for(int i=0;i<packets.length();i++){
                 JSONObject packet=packets.optJSONObject(i);
-                if(packet==null)continue;
+                if(packet==null||packet.optLong("at")<trafficDisplaySince)continue;
+                shown++;
                 String scope=packet.optString("radio")+" · "+packet.optString("kind");
-                String detail=prettySignal(packet,"rssi"," dBm")+" · "+prettySignal(packet,"snr"," dB")
+                String detail=packet.optString("route","Unavailable")+" · "+prettySignal(packet,"rssi"," dBm")+" · "+prettySignal(packet,"snr"," dB")
                         +" · "+value(packet,"hops"," hops")+(packet.optInt("duplicate")!=0?" · Duplicate":"");
                 LinearLayout packetCard=card(content);
+                packetCard.setBackground(ui.shape(packet.optInt("duplicate")!=0?ui.raised:
+                        packet.optString("route").equals("DIRECT")?ui.tint:ui.surface,14,Color.TRANSPARENT));
                 item(packetCard,"tower",scope,detail,shortTime(packet.optLong("at")*1000),()->packetDetails(packet));
                 String decoded=packet.optString("decoded","");
                 if(!decoded.isEmpty()&&!"null".equals(decoded))packetCard.addView(ui.label(decoded,12,ui.muted));
             }
+            if(shown==0)empty(content,"No packets since clearing the display","Use Clear traffic display → Show all again to show history.");
             if(packets.length()>=trafficLimit&&trafficLimit<500){
                 content.addView(ui.pill("Load older observations",false,()->{trafficLimit=Math.min(500,trafficLimit+120);updateTraffic(true);}));
             }
@@ -2504,12 +2546,11 @@ public final class MainActivity extends Activity {
     private boolean loadingReception;
     private long receptionUpdated;
     private String receptionOrigin="";
-    private void receptionBar(){
+    private void receptionBar(LinearLayout header){
         LinearLayout bar=ui.row();
-        bar.setPadding(dp(12),0,dp(12),dp(3));
         receptionIndicators.clear();
         for(String network:HubClient.NETWORKS){
-            TextView label=ui.label("",12,ui.muted);
+            TextView label=ui.label("",11,ui.muted);
             label.setMinHeight(dp(48));
             label.setGravity(Gravity.CENTER_VERTICAL);
             label.setMaxLines(2);
@@ -2521,7 +2562,7 @@ public final class MainActivity extends Activity {
             bar.addView(label,placement);
             receptionIndicators.put(network,label);
         }
-        top.addView(bar);
+        header.addView(bar,new LinearLayout.LayoutParams(0,-2,1));
         paintReception();
         updateReception();
     }

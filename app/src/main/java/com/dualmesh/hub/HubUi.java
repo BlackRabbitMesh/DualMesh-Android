@@ -219,6 +219,8 @@ final class HubUi {
                 case "bot": c.drawRoundRect(4,7,20,19,4,4,paint); path(c,12,7,12,3); path(c,8,12,8,13); path(c,16,12,16,13); break;
                 case "settings": path(c,3,6,21,6); path(c,3,12,21,12); path(c,3,18,21,18); path(c,8,3,8,9); path(c,16,9,16,15); path(c,10,15,10,21); break;
                 case "channel": path(c,10,3,7,21); path(c,17,3,14,21); path(c,4,9,20,9); path(c,3,15,19,15); break;
+                case "clear": path(c,5,6,19,6); path(c,9,6,9,3,15,3,15,6); path(c,7,6,8,20,16,20,17,6); break;
+                case "switch": path(c,4,8,20,8,16,4); path(c,20,16,4,16,8,20); break;
                 case "share": path(c,6,12,17,5); path(c,6,12,17,19); c.drawCircle(5,12,2,paint); c.drawCircle(18,4,2,paint); c.drawCircle(18,20,2,paint); break;
                 case "play": path(c,8,5,19,12,8,19,8,5); break;
                 case "pause": path(c,9,5,9,19); path(c,15,5,15,19); break;
