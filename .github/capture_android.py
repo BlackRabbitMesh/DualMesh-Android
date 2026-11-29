@@ -55,7 +55,7 @@ def back():
 
 def capture(name, size):
     folder=Path("screenshots") / name
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True,exist_ok=True)
     adb("shell","wm","density","160")
     adb("shell","wm","size",size)
     adb("shell","am","force-stop",PACKAGE)
