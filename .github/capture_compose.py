@@ -5,7 +5,7 @@ import sqlite3
 import subprocess
 import time
 
-from capture_android import PACKAGE, adb, back, find, set_fixture_endpoint, shot, tap, verify_keyboard, verify_ssh
+from capture_android import PACKAGE, adb, back, find, set_fixture_endpoint, shot, tap, tap_scrolling, verify_keyboard, verify_ssh
 
 
 def launch():
@@ -110,7 +110,9 @@ def run():
         find("Pi connection")
         shot(folder, "settings")
         tap("Live Traffic")
-        find("USA · GRP_TXT")
+        find("Pause")
+        shot(folder, "traffic-dashboard")
+        tap_scrolling("USA · GRP_TXT", click=False)
         shot(folder, "traffic")
         back()
     adb("shell", "am", "force-stop", PACKAGE)
