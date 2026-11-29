@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import javax.net.ssl.HttpsURLConnection;
 
 final class HubClient {
+    static volatile java.util.function.Function<String,String> deviceCredential = origin -> "";
     static final String DEFAULT_ORIGIN = "https://10.109.146.5:8080";
     static final String[] NETWORKS = {"USA", "Philly"};
 
@@ -27,7 +28,7 @@ final class HubClient {
     }
 
     static JSONObject request(String origin, String path, String method, JSONObject body) throws Exception {
-        return request(origin,path,method,body,"");
+        return request(origin,path,method,body,deviceCredential.apply(origin));
     }
 
     static JSONObject request(String origin, String path, String method, JSONObject body,String token) throws Exception {

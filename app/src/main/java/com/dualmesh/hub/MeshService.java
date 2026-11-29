@@ -35,7 +35,7 @@ public final class MeshService extends Service {
     }
 
     private Notification.Builder notification(String channel, String title, String text) {
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, ComposeActivity.class),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, channel).setSmallIcon(android.R.drawable.stat_notify_chat)
                 .setContentTitle(title).setContentText(text).setContentIntent(open);

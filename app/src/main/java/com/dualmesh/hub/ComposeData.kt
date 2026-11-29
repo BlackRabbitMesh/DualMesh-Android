@@ -1,0 +1,213 @@
+package com.dualmesh.hub
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+internal enum class Radio(val label: String) { USA("USA"), Philly("Philly") }
+internal data class ThreadRef(val radio: Radio, val key: String)
+internal data class ChatRow(val ref: ThreadRef, val thread: Conversations.Thread, val room: Boolean, val writable: Boolean)
+internal data class MeshNode(val radio: Radio, val data: JSONObject) {
+    val key get() = data.optString("key")
+    val name get() = Conversations.contactName(data)
+}
+internal data class Dashboard(
+    val origin: String,
+    val network: String,
+    val chats: List<ChatRow> = emptyList(),
+    val nodes: List<MeshNode> = emptyList(),
+    val radios: JSONObject = JSONObject(),
+    val reception: JSONObject = JSONObject(),
+    val map: JSONObject = JSONObject(),
+    val paired: Boolean = false,
+    val pairing: PairingStatus? = null,
+    val error: String? = null,
+    val theme: String = "System"
+)
+
+internal fun JSONArray?.objects(): List<JSONObject> =
+    if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
+
+internal class MeshRepository(app: Application) {
+    val preferences = app.getSharedPreferences("hub", 0)
+    val pairing = DevicePairing(app)
+    private val store = HubStore.get(app)
+
+    fun scope(origin: String, radio: Radio) = "$origin|${radio.label}"
+    fun read(origin: String, radio: Radio): Pair<List<ChatRow>, List<MeshNode>> {
+        val key = scope(origin, radio)
+        val book = Conversations(store.contacts(key), store.messages(key, "in", 0, 200),
+            store.messages(key, "out", 0, 200), store.unread(key), store.channels(key))
+        val rows = book.threads.values.filter {
+            !it.channel || it.address == "0" || book.configured(it.address) || it.messages.isNotEmpty()
+        }.map {
+            ChatRow(ThreadRef(radio, it.key()), it, !it.channel && book.isRoom(it.address),
+                if (it.channel) book.canSend(it.address) else it.address.matches(Regex("[0-9a-f]{64}")))
+        }
+        return rows to book.contacts.objects().map { MeshNode(radio, it) }
+    }
+
+    fun markRead(origin: String, row: ChatRow) = store.markRead(scope(origin, row.ref.radio), row.thread.unread)
+    fun sync(origin: String, radio: Radio) {
+        val key = scope(origin, radio)
+        val sync = get(origin, "/api/sync/${radio.label}?watch=" + store.pendingIds(key))
+        store.applyPreview(key, sync)
+    }
+
+    fun get(origin: String, path: String): JSONObject = HubClient.request(origin, path, "GET", null)
+
+    fun send(origin: String, ref: ThreadRef, body: String, requestId: String): JSONObject {
+        val channel = ref.key.startsWith("channel:")
+        val address = ref.key.substringAfter(':')
+        val payload = JSONObject().put("kind", if (channel) "channel" else "direct")
+            .put("target", if (channel) Conversations.slot(address) else address)
+            .put("body", body.trim()).put("request_id", requestId)
+        if (channel) payload.put("channel_generation", Conversations.generation(address))
+        return HubClient.request(origin, "/api/messages/${ref.radio.label}", "POST", payload)
+    }
+}
+
+internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
+    private val repository = MeshRepository(app)
+    private val preferences = repository.preferences
+    private val initialOrigin = preferences.getString("url", HubClient.DEFAULT_ORIGIN) ?: HubClient.DEFAULT_ORIGIN
+    private val view = MutableStateFlow(Dashboard(initialOrigin,
+        if (preferences.getBoolean("combined_inbox", false)) "Both"
+        else preferences.getString("radio", "USA") ?: "USA",
+        theme = preferences.getString("theme", "System") ?: "System"))
+    val state = view.asStateFlow()
+    private val packetState = MutableStateFlow(JSONObject())
+    val packets = packetState.asStateFlow()
+    private val sendingState = MutableStateFlow(false)
+    val sending = sendingState.asStateFlow()
+
+    fun network(value: String) {
+        preferences.edit().putBoolean("combined_inbox", value == "Both").apply()
+        if (value != "Both") preferences.edit().putString("radio", value).apply()
+        view.update { it.copy(network = value) }
+    }
+
+    fun theme(value: String) {
+        preferences.edit().putString("theme", value).apply()
+        view.update { it.copy(theme = value) }
+    }
+
+    fun connect(address: String): Boolean {
+        val origin = runCatching { HubClient.origin(if ("://" in address) address else "https://$address") }
+            .getOrElse { fail("Enter a valid Pi hostname or HTTPS address."); return false }
+        preferences.edit().putString("url", origin).apply()
+        view.update { Dashboard(origin, it.network, theme = it.theme) }
+        refresh()
+        return true
+    }
+
+    fun poll() = viewModelScope.launch {
+        while (true) {
+            refreshNow()
+            delay(6_000)
+        }
+    }
+
+    fun refresh() = viewModelScope.launch { refreshNow() }
+    private suspend fun refreshNow() {
+        val origin = view.value.origin
+        val result = withContext(Dispatchers.IO) {
+            coroutineScope {
+                val radios = async { runCatching { repository.get(origin, "/api/monitor").optJSONObject("radios") }.getOrNull() }
+                val reception = async { runCatching { repository.get(origin, "/api/reception").optJSONObject("radios") }.getOrNull() }
+                val catalog = Radio.entries.map { radio ->
+                    async {
+                        runCatching { repository.sync(origin, radio) }
+                        runCatching { repository.read(origin, radio) }.getOrDefault(emptyList<ChatRow>() to emptyList())
+                    }
+                }.awaitAll()
+                Triple(catalog, radios.await(), reception.await())
+            }
+        }
+        val paired = withContext(Dispatchers.IO) { repository.pairing.credential(origin).isNotEmpty() }
+        view.update {
+            if (it.origin != origin) it else it.copy(chats = result.first.flatMap { result -> result.first },
+                nodes = result.first.flatMap { result -> result.second }, radios = result.second ?: JSONObject(),
+                reception = result.third ?: JSONObject(), paired = paired)
+        }
+    }
+
+    fun pair() {
+        val origin = view.value.origin
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { repository.pairing.request(origin) } }
+                .onSuccess { result ->
+                    view.update { if (it.origin != origin) it else it.copy(pairing = result, paired = result.status == "approved", error = null) }
+                }.onFailure { fail(it.message ?: "Could not reach the Pi over HTTPS.") }
+        }
+    }
+
+    fun forget() {
+        repository.pairing.forget(view.value.origin)
+        view.update { it.copy(paired = false, pairing = null) }
+    }
+
+    fun markRead(row: ChatRow) {
+        val origin = view.value.origin
+        viewModelScope.launch(Dispatchers.IO) { repository.markRead(origin, row) }
+    }
+
+    fun draft(ref: ThreadRef): String = preferences.getString(draftKey(ref), "") ?: ""
+    fun draft(ref: ThreadRef, value: String) = preferences.edit().putString(draftKey(ref), value).apply()
+    private fun draftKey(ref: ThreadRef) = "draft:${view.value.origin}|${ref.radio.label}|${ref.key}"
+
+    fun send(row: ChatRow, value: String, done: () -> Unit) {
+        if (sendingState.value || !row.writable || value.isBlank() || value.trim().toByteArray().size > 120) return
+        val origin = view.value.origin
+        val requestKey = "request:${draftKey(row.ref)}"
+        val messageKey = "$requestKey:body"
+        val id = preferences.getString(requestKey, null)?.takeIf { preferences.getString(messageKey, null) == value }
+            ?: UUID.randomUUID().toString().also {
+                preferences.edit().putString(requestKey, it).putString(messageKey, value).apply()
+            }
+        sendingState.value = true
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { repository.send(origin, row.ref, value, id) } }
+                .onSuccess {
+                    preferences.edit().remove(messageKey).remove(requestKey).apply()
+                    if (view.value.origin == origin) {
+                        draft(row.ref, "")
+                        done()
+                    }
+                    refresh()
+                }.onFailure { fail(it.message ?: "Message could not be queued.") }
+            sendingState.value = false
+        }
+    }
+
+    fun loadMap() = viewModelScope.launch {
+        val origin = view.value.origin
+        runCatching { withContext(Dispatchers.IO) { repository.get(origin, "/api/map") } }
+            .onSuccess { data -> view.update { if (it.origin == origin) it.copy(map = data) else it } }
+            .onFailure { fail(it.message ?: "Map observations are unavailable.") }
+    }
+
+    fun traffic(network: String, query: String) = viewModelScope.launch {
+        val origin = view.value.origin
+        val encoded = java.net.URLEncoder.encode(query, "UTF-8")
+        runCatching { withContext(Dispatchers.IO) { repository.get(origin, "/api/traffic?radio=${if (network == "Both") "All" else network}&limit=120&q=$encoded") } }
+            .onSuccess { if (view.value.origin == origin) packetState.value = it }
+            .onFailure { fail(it.message ?: "Packet history is unavailable.") }
+    }
+
+    fun fail(message: String) = view.update { it.copy(error = message) }
+    fun clearError() = view.update { it.copy(error = null) }
+}

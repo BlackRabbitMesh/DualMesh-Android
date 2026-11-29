@@ -2,6 +2,7 @@ import sqlite3, json, time, re
 from pathlib import Path
 from contextlib import contextmanager
 import monitoring
+import pairing
 import traffic
 import presets
 import repeater
@@ -29,7 +30,7 @@ def initialize():
         CREATE TABLE IF NOT EXISTS channel_generation(radio TEXT,slot INTEGER,generation INTEGER,fingerprint TEXT,PRIMARY KEY(radio,slot));
         CREATE INDEX IF NOT EXISTS radio_event ON events(radio,event_type,id);
         CREATE INDEX IF NOT EXISTS radio_outbox ON outbox(radio,status,id);
-        """ + monitoring.SCHEMA + traffic.SCHEMA + presets.SCHEMA + repeater.SCHEMA + bot_library.SCHEMA)
+        """ + monitoring.SCHEMA + traffic.SCHEMA + presets.SCHEMA + repeater.SCHEMA + bot_library.SCHEMA + pairing.SCHEMA)
         if "source" not in {row["name"] for row in db.execute("PRAGMA table_info(bot_weather_places)")}:
             db.execute("ALTER TABLE bot_weather_places ADD COLUMN source TEXT")
         columns = {row["name"] for row in db.execute("PRAGMA table_info(outbox)")}
@@ -72,6 +73,7 @@ MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "chan
 
 def install(app):
     initialize()
+    pairing.install(app, connect)
     monitoring.install(app, connect, RADIOS)
     traffic.install(app, connect, RADIOS)
     presets.install(app, connect)

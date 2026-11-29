@@ -1,0 +1,162 @@
+package com.dualmesh.hub
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import org.json.JSONArray
+import org.json.JSONObject
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
+import org.maplibre.android.style.expressions.Expression.*
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.PropertyFactory.*
+import org.maplibre.android.style.sources.GeoJsonOptions
+import org.maplibre.android.style.sources.GeoJsonSource
+import org.maplibre.geojson.FeatureCollection
+
+@Composable
+internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val view = remember {
+        MapLibre.getInstance(context.applicationContext)
+        MapView(context).apply { onCreate(null) }
+    }
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    var style by remember { mutableStateOf<Style?>(null) }
+    var query by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(0) }
+    val features = remember(state.map, state.network, query, type) { mapFeatures(state.map, state.network, query, type) }
+    DisposableEffect(lifecycle, view) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> view.onStart()
+                Lifecycle.Event.ON_RESUME -> view.onResume()
+                Lifecycle.Event.ON_PAUSE -> view.onPause()
+                Lifecycle.Event.ON_STOP -> view.onStop()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        view.getMapAsync { map = it }
+        onDispose {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) view.onPause()
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) view.onStop()
+            lifecycle.removeObserver(observer)
+            view.onDestroy()
+        }
+    }
+    LaunchedEffect(map, dark) {
+        style = null
+        map?.setStyle(if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty") { loaded ->
+            loaded.addSource(GeoJsonSource("mesh-points", GeoJsonOptions().withCluster(true).withClusterRadius(42)))
+            loaded.addSource(GeoJsonSource("mesh-routes"))
+            loaded.addLayer(LineLayer("mesh-paths", "mesh-routes").withProperties(
+                lineWidth(3f), lineColor(match(get("radio"), literal("#3C9CF5"),
+                    stop("Philly", "#E5904B")))))
+            loaded.addLayer(CircleLayer("mesh-clusters", "mesh-points").withFilter(has("point_count")).withProperties(
+                circleRadius(15f), circleColor("#257E53"), circleStrokeColor("#FFFFFF"), circleStrokeWidth(2f)))
+            loaded.addLayer(CircleLayer("mesh-nodes", "mesh-points").withFilter(not(has("point_count"))).withProperties(
+                circleRadius(7f), circleColor(match(get("radio"), literal("#3C9CF5"),
+                    stop("Philly", "#E5904B"), stop("GPS", "#39AB72"))),
+                circleStrokeWidth(2f), circleStrokeColor("#FFFFFF")))
+            style = loaded
+        }
+    }
+    LaunchedEffect(style, features) {
+        style?.getSourceAs<GeoJsonSource>("mesh-points")?.setGeoJson(features.points)
+        style?.getSourceAs<GeoJsonSource>("mesh-routes")?.setGeoJson(features.routes)
+    }
+    Column {
+        Segments(listOf("Both", "USA", "Philly"), state.network, choose)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(query, { query = it }, label = { Text("Find map node") }, singleLine = true, modifier = Modifier.weight(1f))
+            var expanded by remember { mutableStateOf(false) }
+            val roles = listOf("All types", "Companions", "Repeaters", "Rooms", "Sensors")
+            Box {
+                TextButton(onClick = { expanded = true }) { Text(roles[type]) }
+                DropdownMenu(expanded, { expanded = false }) {
+                    roles.forEachIndexed { index, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { type = index; expanded = false })
+                    }
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
+            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            Column(Modifier.align(Alignment.BottomEnd).padding(12.dp)) {
+                Button(onClick = {
+                    val points = features.positions
+                    if (points.size == 1) map?.animateCamera(CameraUpdateFactory.newLatLngZoom(points.first(), 12.0))
+                    if (points.size > 1) map?.animateCamera(CameraUpdateFactory.newLatLngBounds(LatLngBounds.Builder().includes(points).build(), 60))
+                }, enabled = features.positions.isNotEmpty()) { Text("Fit nodes") }
+                Button(onClick = { features.gps?.let { map?.animateCamera(CameraUpdateFactory.newLatLngZoom(it, 15.0)) } },
+                    enabled = features.gps != null) { Text("My location") }
+            }
+        }
+    }
+}
+
+private data class MapFeatures(val points: FeatureCollection, val routes: FeatureCollection,
+    val positions: List<LatLng>, val gps: LatLng?)
+
+private fun mapFeatures(data: JSONObject, network: String, query: String, type: Int): MapFeatures {
+    val points = JSONArray()
+    val routes = JSONArray()
+    val positions = mutableListOf<LatLng>()
+    fun coordinate(value: JSONObject): LatLng? {
+        val lat = value.optDouble("latitude")
+        val lon = value.optDouble("longitude")
+        return if (lat in -90.0..90.0 && lon in -180.0..180.0) LatLng(lat, lon) else null
+    }
+    fun member(radio: String) = radio in listOf("USA", "Philly") && (network == "Both" || network == radio)
+    fun feature(geometry: String, coordinates: Any, radio: String, name: String = "") = JSONObject()
+        .put("type", "Feature")
+        .put("properties", JSONObject().put("radio", radio).put("name", name))
+        .put("geometry", JSONObject().put("type", geometry).put("coordinates", coordinates))
+    fun point(location: LatLng) = JSONArray().put(location.longitude).put(location.latitude)
+    data.optJSONArray("nodes").objects().forEach { node ->
+        val radio = node.optString("radio")
+        if (member(radio) && (type == 0 || node.optInt("type") == type) &&
+            (node.optString("name").contains(query, true) || node.optString("key").contains(query, true))) {
+            coordinate(node)?.let {
+                positions += it
+                points.put(feature("Point", point(it), radio, node.optString("name")))
+            }
+        }
+    }
+    data.optJSONArray("routes").objects().forEach { route ->
+        val radio = route.optString("radio")
+        val segments = route.optJSONArray("segments")
+        if (member(radio) && segments != null) for (index in 0 until segments.length()) {
+            val hops = segments.optJSONArray(index).objects()
+            val known = hops.map(::coordinate)
+            if (known.size >= 2 && known.all { it != null }) {
+                val coordinates = JSONArray()
+                known.filterNotNull().forEach { coordinates.put(point(it)) }
+                routes.put(feature("LineString", coordinates, radio))
+            }
+        }
+    }
+    val fix = data.optJSONObject("gps")
+    val age = System.currentTimeMillis() / 1000.0 - (fix?.optDouble("timestamp") ?: 0.0)
+    val gps = fix?.takeIf { age in 0.0..30.0 }?.let(::coordinate)
+    if (gps != null) points.put(feature("Point", point(gps), "GPS"))
+    fun collection(array: JSONArray) = FeatureCollection.fromJson(JSONObject()
+        .put("type", "FeatureCollection").put("features", array).toString())
+    return MapFeatures(collection(points), collection(routes), positions, gps)
+}

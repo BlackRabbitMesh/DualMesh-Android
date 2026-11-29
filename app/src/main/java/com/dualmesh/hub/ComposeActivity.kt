@@ -1,0 +1,469 @@
+package com.dualmesh.hub
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.*
+import androidx.navigation.navArgument
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.text.DateFormat
+import java.util.Date
+
+class ComposeActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val initial = if (intent.getBooleanExtra("openPairing", false)) "pair" else "chats"
+        setContent {
+            val model: MeshViewModel = viewModel()
+            val state by model.state.collectAsStateWithLifecycle()
+            LaunchedEffect(model) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    val task = model.poll()
+                    try { task.join() } finally { task.cancel() }
+                }
+            }
+            LaunchedEffect(state.paired) {
+                val preferences = getSharedPreferences("hub", MODE_PRIVATE)
+                if (state.paired && preferences.getBoolean("mesh_enabled", true)) {
+                    startForegroundService(Intent(this@ComposeActivity, MeshService::class.java))
+                }
+            }
+            val dark = state.theme == "Dark" || state.theme == "System" && isSystemInDarkTheme()
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(
+                primary = Color(0xFF89E6A0), background = Color(0xFF101211), surface = Color(0xFF181B19),
+                secondaryContainer = Color(0xFF244631)
+            ) else lightColorScheme(primary = Color(0xFF236940), background = Color(0xFFF8FAF7),
+                surface = Color(0xFFF8FAF7), secondaryContainer = Color(0xFFD6EFDE))) {
+                MeshApp(model, state, initial, dark)
+            }
+        }
+    }
+}
+
+private data class Destination(val route: String, val name: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+private val destinations = listOf(
+    Destination("chats", "Chats", Icons.Default.Email), Destination("nodes", "Nodes", Icons.Default.Person),
+    Destination("map", "Map", Icons.Default.LocationOn), Destination("radios", "My Nodes", Icons.Default.Info),
+    Destination("settings", "Settings", Icons.Default.Settings)
+)
+private val networks = listOf("Both", "USA", "Philly")
+private fun Dashboard.visible(radio: Radio) = network == "Both" || network == radio.label
+private fun shortTime(value: Long) = if (value > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) else ""
+private fun JSONObject.field(key: String, unit: String = "") = if (isNull(key)) "Unavailable" else optString(key) + unit
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dark: Boolean) {
+    val context = LocalContext.current
+    val controller = rememberNavController()
+    val current by controller.currentBackStackEntryAsState()
+    val route = current?.destination?.route
+    val root = destinations.any { it.route == route }
+    val snackbar = remember { SnackbarHostState() }
+    var reception by remember { mutableStateOf<Radio?>(null) }
+    LaunchedEffect(state.error) {
+        state.error?.let { snackbar.showSnackbar(it); model.clearError() }
+    }
+    fun legacy(destination: String, radio: String = state.network) {
+        context.startActivity(Intent(context, MainActivity::class.java)
+            .putExtra("destination", destination).putExtra("network", radio.takeIf { it != "Both" } ?: "USA"))
+    }
+    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            if (root && route != "map") {
+                Row(Modifier.statusBarsPadding().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Radio.entries.forEach { radio ->
+                        val sample = state.reception.optJSONObject(radio.label)?.optJSONObject("latest")
+                        val name = sample?.optJSONObject("transmitter")?.field("name") ?: "No last hop"
+                        Column(Modifier.weight(1f).heightIn(min = 48.dp).clipCard()
+                            .clickable { reception = radio }.padding(horizontal = 10.dp, vertical = 5.dp)) {
+                            Text(radio.label + "  " + (sample?.field("snr", " dB") ?: "—"), style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary)
+                            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    IconButton(onClick = { controller.navigate("traffic") }) { Icon(Icons.Default.List, "Live Traffic") }
+                }
+            } else if (!root) {
+                TopAppBar(title = { Text(when (route) {
+                    "pair" -> "Pi connection"
+                    "traffic" -> "Live Traffic"
+                    "node/{radio}/{key}" -> "Node details"
+                    else -> "Conversation"
+                }, style = MaterialTheme.typography.titleMedium) },
+                    navigationIcon = { IconButton(onClick = { if (!controller.popBackStack()) controller.navigate("chats") }) {
+                        Icon(Icons.Default.ArrowBack, "Back")
+                    } })
+            }
+        },
+        bottomBar = {
+            if (root) NavigationBar {
+                destinations.forEach { tab ->
+                    NavigationBarItem(selected = route == tab.route, onClick = {
+                        controller.navigate(tab.route) {
+                            popUpTo(controller.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    }, icon = { Icon(tab.icon, null) }, label = { Text(tab.name) })
+                }
+            }
+        }
+    ) { insets ->
+        NavHost(controller, initial, modifier = Modifier.padding(insets)) {
+            composable("chats") { ChatDirectory(state, model::network, { controller.navigate("pair") }) {
+                controller.navigate("chat/${it.radio.label}/${android.net.Uri.encode(it.key)}")
+            } }
+            composable("nodes") { NodeDirectory(state, model::network) {
+                controller.navigate("node/${it.radio.label}/${android.net.Uri.encode(it.key)}")
+            } }
+            composable("map") {
+                LaunchedEffect(state.origin) { while (true) { model.loadMap().join(); delay(12_000) } }
+                NativeMeshMap(state, dark, model::network)
+            }
+            composable("radios") { LocalRadios(state, model::network) { legacy("RADIO", it) } }
+            composable("settings") {
+                LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item { Group("Connection and security") {
+                        SettingRow("Pi connection", if (state.paired) "Paired to ${state.origin}" else "Pair a phone", { controller.navigate("pair") })
+                        SettingRow("Pi Terminal", "Saved SSH profiles and interactive sessions", {
+                            context.startActivity(Intent(context, TerminalActivity::class.java)
+                                .putExtra("origin", state.origin).putExtra("dark", dark))
+                        })
+                    } }
+                    item { Group("Appearance") { Segments(listOf("System", "Light", "Dark"), state.theme, model::theme) } }
+                    item { Group("Mesh tools") {
+                        SettingRow("Channels and radio", "Manage hardware slots", { legacy("RADIO") })
+                        SettingRow("Discovered channels", "Passive hashtag discovery", { legacy("DISCOVERY") })
+                        SettingRow("Radio presets", "Regional and custom profiles", { legacy("PRESETS") })
+                        SettingRow("Bots", "Rules and activity", { legacy("BOTS") })
+                        SettingRow("Live Traffic", "Packet history and signal", { controller.navigate("traffic") })
+                        SettingRow("GPS, notifications and diagnostics", "Pi status and phone tracking", { legacy("SETTINGS") })
+                        SettingRow("Coverage and updates", "Coverage feeds and verified downloads", { legacy("MORE") })
+                    } }
+                }
+            }
+            composable("pair") { PairingPage(state, model) }
+            composable("traffic") { TrafficPage(state, model) }
+            val arguments = listOf(navArgument("radio") { type = NavType.StringType }, navArgument("key") { type = NavType.StringType })
+            composable("chat/{radio}/{key}", arguments) { entry ->
+                val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
+                val key = entry.arguments?.getString("key").orEmpty()
+                val ref = ThreadRef(radio, key)
+                val row = state.chats.firstOrNull { it.ref == ref } ?: key.takeIf { it.startsWith("direct:") }?.let {
+                    val address = key.substringAfter(':')
+                    val name = state.nodes.firstOrNull { it.radio == radio && it.key == address }?.name ?: Conversations.shortKey(address)
+                    ChatRow(ref, Conversations.Thread(false, address, name), false, address.matches(Regex("[0-9a-f]{64}")))
+                }
+                if (row != null) ChatPage(row, model, state.origin) else Text("Conversation unavailable", Modifier.padding(16.dp))
+            }
+            composable("node/{radio}/{key}", arguments) { entry ->
+                val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
+                val key = entry.arguments?.getString("key").orEmpty()
+                val node = state.nodes.firstOrNull { it.radio == radio && it.key == key }
+                if (node != null) NodeDetail(node, { controller.navigate("chat/${radio.label}/direct%3A${node.key}") }, {
+                    context.startActivity(Intent(context, MainActivity::class.java).putExtra("destination", "CONTACTS")
+                        .putExtra("network", radio.label).putExtra("contactKey", node.key))
+                })
+            }
+        }
+    }
+    reception?.let { radio ->
+        val stations = state.reception.optJSONObject(radio.label)?.optJSONArray("stations").objects()
+        ModalBottomSheet(onDismissRequest = { reception = null }) {
+            Text("${radio.label} · Direct Reception", Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(stations) { entry ->
+                    val latest = entry.optJSONObject("latest") ?: JSONObject()
+                    val identity = entry.optJSONObject("identity") ?: JSONObject()
+                    SettingRow(identity.field("name").takeUnless { it == "Unavailable" } ?: identity.field("identifier"),
+                        "${latest.field("rssi", " dBm")} · ${latest.field("snr", " dB")} · ${entry.optInt("count")} packets")
+                }
+            }
+            TextButton(onClick = { reception = null; model.network(radio.label); controller.navigate("traffic") }) { Text("See full live traffic") }
+        }
+    }
+}
+
+@Composable
+private fun Modifier.clipCard(): Modifier = background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
+
+@Composable
+internal fun Segments(options: List<String>, selected: String, choose: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { label ->
+            FilterChip(selected = selected == label, onClick = { choose(label) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp))
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column {
+        Text(title, Modifier.padding(8.dp).semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+        Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(16.dp)) {
+            Column(Modifier.fillMaxWidth().padding(4.dp), content = content)
+        }
+    }
+}
+
+@Composable
+private fun SettingRow(title: String, caption: String, action: (() -> Unit)? = null) {
+    ListItem(headlineContent = { Text(title, maxLines = 2) }, supportingContent = { Text(caption) },
+        modifier = if (action == null) Modifier else Modifier.clickable(onClick = action),
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent))
+}
+
+@Composable
+private fun ChatDirectory(state: Dashboard, network: (String) -> Unit, pair: () -> Unit, open: (ThreadRef) -> Unit) {
+    var filter by remember { mutableStateOf("All") }
+    var search by remember { mutableStateOf("") }
+    val rows = state.chats.filter { row ->
+        state.visible(row.ref.radio) && when (filter) {
+            "Channels" -> row.thread.channel
+            "Direct" -> !row.thread.channel && !row.room
+            "Rooms" -> row.room
+            else -> true
+        } && (row.thread.title.contains(search, true) || (row.thread.latest()?.body ?: "").contains(search, true))
+    }.sortedByDescending { it.thread.latest()?.time ?: 0 }
+    Column {
+        Segments(networks, state.network, network)
+        Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it }
+        SearchField(search, { search = it }, "Search conversations")
+        if (!state.paired) TextButton(pair, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Pair with the Pi to send") }
+        LazyColumn {
+            items(rows, key = { it.ref.radio.label + it.ref.key }) { row ->
+                val last = row.thread.latest()
+                ListItem(headlineContent = { Text(row.thread.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Avatar(if (row.thread.channel) "#" else row.thread.title.take(1)) },
+                    supportingContent = { Text(last?.body ?: "No messages", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    trailingContent = {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(shortTime(last?.time ?: 0), style = MaterialTheme.typography.labelSmall)
+                            Text(row.ref.radio.label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                            if (row.thread.unread.isNotEmpty()) Badge { Text(row.thread.unread.size.toString()) }
+                        }
+                    }, modifier = Modifier.clickable { open(row.ref) })
+                HorizontalDivider(Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Avatar(text: String) {
+    Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        Text(text, color = MaterialTheme.colorScheme.onSecondaryContainer, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun SearchField(search: String, edit: (String) -> Unit, label: String) {
+    OutlinedTextField(search, edit, singleLine = true, label = { Text(label) },
+        leadingIcon = { Icon(Icons.Default.Search, null) },
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
+}
+
+@Composable
+private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
+    var text by remember(origin, row.ref) { mutableStateOf(model.draft(row.ref)) }
+    val sending by model.sending.collectAsStateWithLifecycle()
+    val messages = row.thread.messages.asReversed()
+    LaunchedEffect(row.ref, row.thread.unread.size) { if (row.thread.unread.isNotEmpty()) model.markRead(row) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Text("${row.thread.title} · ${row.ref.radio.label}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleMedium)
+        LazyColumn(Modifier.weight(1f), reverseLayout = true,
+            contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            items(messages, key = { "${it.outgoing}:${it.id}" }) { message ->
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
+                    if (message.sender.isNotBlank() || message.bot.isNotBlank()) Text(
+                        if (message.bot.isBlank()) message.sender else "Bot · ${message.bot}",
+                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    Surface(shape = RoundedCornerShape(15.dp),
+                        color = if (message.outgoing) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant) {
+                        Text(message.body, Modifier.widthIn(max = 320.dp).padding(horizontal = 11.dp, vertical = 6.dp))
+                    }
+                    Text(listOf(shortTime(message.time), message.status).filter(String::isNotBlank).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+        if (!row.writable) Text("This conversation is read-only", Modifier.padding(12.dp))
+        else Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(text, { text = it; model.draft(row.ref, it) }, modifier = Modifier.weight(1f),
+                label = { Text("Message") }, maxLines = 4, supportingText = { Text("${text.toByteArray().size}/120 bytes") })
+            IconButton(onClick = { model.send(row, text) { text = "" } }, enabled = !sending && text.isNotBlank() && text.trim().toByteArray().size <= 120) {
+                Icon(Icons.Default.Send, "Send message")
+            }
+        }
+    }
+}
+
+@Composable
+private fun NodeDirectory(state: Dashboard, network: (String) -> Unit, open: (MeshNode) -> Unit) {
+    val types = listOf("All", "Chats", "Repeaters", "Rooms", "Sensors")
+    var type by remember { mutableStateOf("All") }
+    var query by remember { mutableStateOf("") }
+    val list = state.nodes.filter { state.visible(it.radio) &&
+        (type == "All" || it.data.optInt("type") == types.indexOf(type)) &&
+        (it.name.contains(query, true) || it.key.contains(query, true))
+    }.sortedByDescending { it.data.optLong("last_advert") }
+    Column {
+        Segments(networks, state.network, network)
+        SearchField(query, { query = it }, "Find by name or public key")
+        Segments(types, type) { type = it }
+        LazyColumn {
+            items(list, key = { it.radio.label + it.key }) { node ->
+                val observed = node.data.optInt("observed_hops", -1)
+                val route = if (observed < 0) "Path unavailable" else if (observed == 0) "Direct" else "$observed hops"
+                ListItem(headlineContent = { Text(node.name) }, leadingContent = { Avatar(node.name.take(1)) },
+                    supportingContent = { Text("${node.radio.label} · $route · ${node.data.field("observed_snr", " dB")}") },
+                    trailingContent = { Text(shortTime(node.data.optLong("last_advert") * 1000), style = MaterialTheme.typography.labelSmall) },
+                    modifier = Modifier.clickable { open(node) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun NodeDetail(node: MeshNode, message: () -> Unit, manage: () -> Unit) {
+    LazyColumn(contentPadding = PaddingValues(12.dp)) {
+        item { Group("${node.radio.label} · ${node.name}") {
+            SettingRow("Public key", node.key)
+            SettingRow("Last heard", shortTime(node.data.optLong("last_advert") * 1000).ifBlank { "Unavailable" })
+            SettingRow("Observed signal", node.data.field("observed_snr", " dB"))
+            SettingRow("Advertisement", "${node.data.field("adv_lat")} / ${node.data.field("adv_lon")}")
+            SettingRow("Message", "Open a private conversation", message)
+            SettingRow("Manage node", "Contact options and repeater administration", manage)
+        } }
+    }
+}
+
+@Composable
+private fun LocalRadios(state: Dashboard, network: (String) -> Unit, configure: (String) -> Unit) {
+    Column {
+        Segments(networks, state.network, network)
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(Radio.entries.filter(state::visible)) { radio ->
+                val status = state.radios.optJSONObject(radio.label) ?: JSONObject()
+                val info = status.optJSONObject("info") ?: JSONObject()
+                val device = status.optJSONObject("device") ?: JSONObject()
+                val core = status.optJSONObject("core") ?: JSONObject()
+                Group("${radio.label} · ${if (status.optBoolean("online")) "Online" else "Offline"}") {
+                    SettingRow(info.optString("name", radio.label), info.optString("public_key", "Public key unavailable"))
+                    SettingRow("Firmware", device.optString("ver", device.optString("fw ver", "Unavailable")))
+                    SettingRow("Battery and uptime", "${core.field("battery_mv", " mV")} · ${core.field("uptime_secs", " s")}")
+                    SettingRow("LoRa radio", "${info.field("radio_freq", " MHz")} · ${info.field("radio_bw", " kHz")}") { configure(radio.label) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairingPage(state: Dashboard, model: MeshViewModel) {
+    var address by remember(state.origin) { mutableStateOf(state.origin) }
+    var confirmForget by remember { mutableStateOf(false) }
+    LaunchedEffect(state.pairing?.id, state.pairing?.status, state.origin) {
+        if (state.pairing?.status == "pending") while (true) { delay(3_000); model.pair() }
+    }
+    LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item {
+            OutlinedTextField(address, { address = it }, label = { Text("Pi IP address or hostname") },
+                modifier = Modifier.fillMaxWidth(), singleLine = true)
+            TextButton(onClick = { model.connect(address) }) { Text("Save address") }
+        }
+        item { Group("Device pairing") {
+            Text(if (state.paired) "Paired. Administrative requests use the saved device credential."
+                else "Connect over trusted HTTPS and approve this phone on your Raspberry Pi.",
+                Modifier.padding(12.dp))
+            if (state.pairing?.status == "pending") {
+                Text("On the Pi, run this command from the DualMesh installation directory.", Modifier.padding(horizontal = 12.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text("./.venv/bin/python pairing.py approve ${state.pairing.id}", Modifier.padding(12.dp))
+                }
+            }
+            if (state.pairing?.status == "revoked") Text("Device revoked. You can request a new pairing.", Modifier.padding(12.dp))
+            if (!state.paired) Button(onClick = { if (model.connect(address)) model.pair() }, modifier = Modifier.padding(12.dp)) {
+                Text("Request pairing")
+            } else TextButton(onClick = { confirmForget = true }) { Text("Forget pairing on this phone") }
+        } }
+    }
+    if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text("Forget this pairing?") },
+        text = { Text("Revoke the device on your Pi to invalidate its credential server-side.") },
+        confirmButton = { TextButton(onClick = { confirmForget = false; model.forget() }) { Text("Forget") } },
+        dismissButton = { TextButton(onClick = { confirmForget = false }) { Text("Cancel") } })
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
+    val data by model.packets.collectAsStateWithLifecycle()
+    var query by remember { mutableStateOf("") }
+    var paused by remember { mutableStateOf(false) }
+    var detail by remember { mutableStateOf<JSONObject?>(null) }
+    LaunchedEffect(state.origin, state.network, query, paused) {
+        if (!paused) while (true) { model.traffic(state.network, query).join(); delay(4_000) }
+    }
+    Column {
+        Segments(networks, state.network, model::network)
+        SearchField(query, { query = it }, "Search packets")
+        TextButton(onClick = { paused = !paused }) { Text(if (paused) "Resume" else "Pause") }
+        LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp)) {
+            items(data.optJSONArray("stats").objects().filter { state.network == "Both" || it.optString("radio") == state.network }) { stats ->
+                SettingRow("${stats.optString("radio")} · ${stats.optInt("count")} retained",
+                    "${stats.field("avg_rssi", " dBm")} · ${stats.field("avg_snr", " dB")} · ${stats.optInt("duplicates")} duplicate")
+            }
+            items(data.optJSONArray("packets").objects(), key = { it.optLong("id") }) { packet ->
+                SettingRow("${packet.field("radio")} · ${packet.field("kind")}",
+                    "${packet.field("route")} · ${packet.field("rssi", " dBm")} · ${packet.field("snr", " dB")}") { detail = packet }
+            }
+        }
+    }
+    detail?.let { packet ->
+        ModalBottomSheet(onDismissRequest = { detail = null }) {
+            LazyColumn(contentPadding = PaddingValues(12.dp)) {
+                item { SettingRow("Packet ${packet.optLong("id")}", packet.field("kind")) }
+                item { SettingRow("Decoded", packet.field("decoded")) }
+                item { SettingRow("Last hop", packet.optJSONObject("transmitter")?.field("name") ?: "Unavailable") }
+                item { SettingRow("Observed path", packet.field("path")) }
+                item { androidx.compose.foundation.text.selection.SelectionContainer { Text(packet.field("raw"), Modifier.padding(12.dp)) } }
+            }
+        }
+    }
+}

@@ -13,7 +13,7 @@ import subprocess
 import time
 
 BUNDLE = Path(__file__).resolve().parent
-FILES = ("collector.py", "messaging.py", "monitoring.py", "traffic.py", "presets.py", "radio-presets.json", "repeater.py", "bot_library.py", "release_update.py", "messages.html", "dashboard.py", "live_map.py", "leaflet.js", "leaflet.css", "LEAFLET-LICENSE", "radios.json")
+FILES = ("collector.py", "messaging.py", "pairing.py", "monitoring.py", "traffic.py", "presets.py", "radio-presets.json", "repeater.py", "bot_library.py", "release_update.py", "messages.html", "dashboard.py", "live_map.py", "leaflet.js", "leaflet.css", "LEAFLET-LICENSE", "radios.json")
 UNITS = {"dualmesh.service": "collector.py", "dualmesh-dashboard.service": "dashboard.py"}
 
 

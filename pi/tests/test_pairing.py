@@ -1,0 +1,47 @@
+from pathlib import Path
+import tempfile
+import unittest
+
+from flask import Flask
+import messaging
+from unittest.mock import patch
+
+
+class DevicePairingTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        mock = patch.object(messaging, "DB", Path(scratch.name) / "dualmesh.db")
+        mock.start()
+        self.addCleanup(mock.stop)
+        app = Flask(__name__)
+        app.config["DUALMESH_REQUIRE_PAIRING"] = True
+        messaging.install(app)
+        self.client = app.test_client()
+
+    def test_pending_approval_restart_and_revocation(self):
+        proof = {"Authorization": "Bearer dm-device-v1." + "a"*64}
+        response = self.client.post("/api/pairing/request", headers=proof, json={"label": "Phone"})
+        self.assertEqual(201, response.status_code)
+        device_id = response.json["id"]
+        self.assertEqual(403, self.client.get("/api/admin/session", headers=proof).status_code)
+        self.assertEqual(403, self.client.post("/api/messages/USA", json={}).status_code)
+        with messaging.connect() as db:
+            row = db.execute("SELECT * FROM paired_devices").fetchone()
+            self.assertNotEqual(row["proof"], "a"*64)
+            db.execute("UPDATE paired_devices SET approved=1 WHERE id=?", (device_id,))
+        restarted = Flask("restarted")
+        restarted.config["DUALMESH_REQUIRE_PAIRING"] = True
+        messaging.install(restarted)
+        client = restarted.test_client()
+        self.assertEqual(200, client.get("/api/admin/session", headers=proof).status_code)
+        for network in messaging.RADIOS:
+            self.assertEqual(200, client.post("/api/messages/" + network, headers=proof,
+                             json={"kind": "channel", "target": "0", "body": "test"}).status_code)
+        wrong = {"Authorization": "Bearer dm-device-v1." + "b"*64}
+        self.assertEqual(403, client.get("/api/admin/session", headers=wrong).status_code)
+        with messaging.connect() as db:
+            self.assertEqual(messaging.RADIOS, tuple(row[0] for row in db.execute("SELECT radio FROM outbox ORDER BY id")))
+            db.execute("UPDATE paired_devices SET revoked=1 WHERE id=?", (device_id,))
+        self.assertEqual(403, client.get("/api/admin/session", headers=proof).status_code)
+        self.assertEqual("revoked", client.post("/api/pairing/request", headers=proof).json["status"])

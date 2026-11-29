@@ -5,6 +5,7 @@ from pathlib import Path
 from flask import Flask, jsonify, request
 
 app = Flask(__name__)
+app.config["DUALMESH_REQUIRE_PAIRING"] = True
 DB = Path(__file__).parent / "dualmesh.db"
 
 @app.route("/api/status")

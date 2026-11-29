@@ -18,7 +18,7 @@ REPO="BlackRabbitMesh/DualMesh-Android"
 API="https://api.github.com/repos/"+REPO
 TAG=re.compile(r"dualmesh-hub-build-[1-9][0-9]{0,5}\Z")
 PACKAGE="dualmesh-pi-update.tar.gz"
-ALLOWED={"collector.py","messaging.py","monitoring.py","traffic.py","presets.py","radio-presets.json",
+ALLOWED={"collector.py","messaging.py","pairing.py","monitoring.py","traffic.py","presets.py","radio-presets.json",
          "repeater.py","bot_library.py","release_update.py","dashboard.py","messages.html","live_map.py",
          "requirements.txt","update.py","DEPLOY.md","leaflet.js","leaflet.css","LEAFLET-LICENSE"}
 REQUIRED={"collector.py","messaging.py","dashboard.py","live_map.py","update.py","requirements.txt"}

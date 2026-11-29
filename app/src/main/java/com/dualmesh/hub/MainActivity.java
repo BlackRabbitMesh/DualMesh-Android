@@ -144,6 +144,12 @@ public final class MainActivity extends Activity {
             mapUsa = state.getBoolean("mapUsa", true);
             mapPhilly = state.getBoolean("mapPhilly", true);
         }
+        if(state==null){
+            String destination=getIntent().getStringExtra("destination");
+            if(destination!=null)try{tab=Tab.valueOf(destination);}catch(IllegalArgumentException ignored){}
+            String network=getIntent().getStringExtra("network");
+            if("USA".equals(network)||"Philly".equals(network))radio=network;
+        }
         root = ui.column();
         root.setBackgroundColor(ui.background);
         root.setFocusableInTouchMode(true);
@@ -174,6 +180,16 @@ public final class MainActivity extends Activity {
         root.addView(nav, new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
         show(false);
+        String selectedContact=getIntent().getStringExtra("contactKey");
+        if(selectedContact!=null&&catalog!=null){
+            for(int i=0;i<catalog.contacts.length();i++){
+                JSONObject contact=catalog.contacts.optJSONObject(i);
+                if(contact!=null&&selectedContact.equals(contact.optString("key"))){
+                    contactDialog(contact);
+                    break;
+                }
+            }
+        }
         startMesh();
         if (!prefs.getBoolean("asked_notifications", false) && prefs.getBoolean("mesh_enabled", true)) {
             prefs.edit().putBoolean("asked_notifications", true).apply();
@@ -2494,67 +2510,16 @@ public final class MainActivity extends Activity {
     }
 
     private void credentialSettings(){
-        String endpoint=origin();
-        LinearLayout form=dialogFields();
-        form.addView(ui.label(piCredentials.has(endpoint)?"A credential is saved for this Pi.":"No Pi credential saved.",14,ui.muted));
-        Switch biometric=toggle("Require device unlock",piCredentials.requiresDeviceAuth(endpoint));
-        biometric.setVisibility(Build.VERSION.SDK_INT>=30?View.VISIBLE:View.GONE);
-        form.addView(biometric);
-        biometric.setOnCheckedChangeListener((view,checked)->{
-            piCredentials.requireDeviceAuth(endpoint,checked);
-            unlockedPiToken="";
-        });
-        new AlertDialog.Builder(this).setTitle("Pi credentials").setView(form)
-                .setNegativeButton("Done",null).setNeutralButton("Forget",(dialog,id)->{
-                    piCredentials.forget(endpoint);unlockedPiToken="";toast("Pi credential removed");
-                }).setPositiveButton("Set or replace",(dialog,id)->enterPiToken(endpoint,access->toast("Pi credential verified"))).show();
-    }
-
-    private void enterPiToken(String endpoint,Consumer<String> action){
-        LinearLayout form=dialogFields();
-        EditText token=field("Pi radio admin token","",true);
-        token.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        form.addView(token);
-        new AlertDialog.Builder(this).setTitle("Sign in to the Pi").setView(form).setNegativeButton("Cancel",null)
-                .setPositiveButton("Verify and save",(dialog,id)->{
-                    String access=token.getText().toString().trim();
-                    if(access.length()<32){toast("Enter the authorized Pi token.");return;}
-                    submit(()->{
-                        JSONObject response=HubClient.request(endpoint,"/api/admin/session","GET",null,access);
-                        piCredentials.save(endpoint,access);
-                        return response;
-                    },response->{if(origin().equals(endpoint)){
-                        unlockedPiOrigin=endpoint;unlockedPiToken=access;action.accept(access);
-                    }},null,true);
-                }).show();
+        startActivity(new Intent(this,ComposeActivity.class).putExtra("openPairing",true));
     }
 
     private void withAdmin(String endpoint,Consumer<String> action){
         if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the page.");return;}
-        if(endpoint.equals(unlockedPiOrigin)&&!unlockedPiToken.isEmpty()){action.accept(unlockedPiToken);return;}
-        if(!piCredentials.has(endpoint)){enterPiToken(endpoint,action);return;}
-        Runnable open=()->{
-            try{
-                unlockedPiToken=piCredentials.load(endpoint);unlockedPiOrigin=endpoint;
-                if(!unlockedPiToken.isEmpty())action.accept(unlockedPiToken);
-                else enterPiToken(endpoint,action);
-            }catch(Exception error){toast("Unable to unlock the credential. Replace it in Settings.");}
-        };
-        if(!piCredentials.requiresDeviceAuth(endpoint)){open.run();return;}
-        if(Build.VERSION.SDK_INT<30){toast("Device authentication is unavailable.");return;}
-        int methods=android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG |
-                android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL;
-        android.hardware.biometrics.BiometricManager manager=getSystemService(android.hardware.biometrics.BiometricManager.class);
-        if(manager==null||manager.canAuthenticate(methods)!=android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS){
-            toast("Set up device authentication in Android settings first.");return;
-        }
-        new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle("Unlock Pi administration")
-                .setAllowedAuthenticators(methods).build().authenticate(new android.os.CancellationSignal(),getMainExecutor(),
-                new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
-                    @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult result){
-                        if(!isDestroyed()&&origin().equals(endpoint))open.run();
-                    }
-                });
+        String credential=HubClient.deviceCredential.apply(endpoint);
+        if(credential.isEmpty()){
+            toast("Pair this device in Connection settings.");
+            credentialSettings();
+        }else action.accept(credential);
     }
 
     private final java.util.Map<String,TextView> receptionIndicators=new java.util.LinkedHashMap<>();
