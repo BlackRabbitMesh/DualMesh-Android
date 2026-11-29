@@ -203,6 +203,18 @@ def set_fixture_endpoint(port):
                    input=prefs,check=True,timeout=15)
 
 
+def verify_keyboard():
+    for attempt in range(5):
+        try:
+            state = adb("shell", "dumpsys", "input_method", output=subprocess.PIPE).stdout
+            if b"mInputShown=true" in state or b"mIsInputViewShown=true" in state:
+                return
+        except subprocess.CalledProcessError:
+            adb("wait-for-device")
+        time.sleep(.5)
+    raise RuntimeError("Android did not display the message composer keyboard")
+
+
 def capture_connected():
     fixture=Path(os.environ["RUNNER_TEMP"])/"dualmesh-pi-fixture"
     cert=fixture/"server.crt"
@@ -281,8 +293,8 @@ def capture_connected():
             find("Connected fixture message")
             shot(folder,"conversation")
             tap("Message composer")
-            adb("shell","input","text","Fixture%sdraft")
-            find("Fixture draft")
+            verify_keyboard()
+            find("Send message")
             shot(folder,"conversation-keyboard")
             back()
             tap("Back")
