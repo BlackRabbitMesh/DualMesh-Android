@@ -78,3 +78,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+For current bot weather, configure `DUALMESH_WEATHER_STATION_USA` and/or `DUALMESH_WEATHER_STATION_PHILLY` with your chosen NWS station IDs in both service environments. The collector caches timestamped observations. `!forecast` continues to use the configured grid-point forecast, which `!weather` also uses when no station is configured for that network. [NWS observations documentation](https://www.weather.gov/documentation/services-web-api)

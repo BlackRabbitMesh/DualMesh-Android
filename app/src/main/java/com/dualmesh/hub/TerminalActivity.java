@@ -192,6 +192,20 @@ public final class TerminalActivity extends Activity {
         Switch biometric=new Switch(this);biometric.setText("Require device authentication for saved credentials");
         biometric.setVisibility(android.os.Build.VERSION.SDK_INT>=30?View.VISIBLE:View.GONE);
         content.addView(biometric);
+        content.addView(ui.pill("Forget trusted host key",false,()->{
+            String hostname=endpoint.getText().toString().trim();
+            try{
+                int number=Integer.parseInt(port.getText().toString().trim());
+                if(hostname.isEmpty()||number<1||number>65535){toast("Enter a host and valid port.");return;}
+                new AlertDialog.Builder(this).setTitle("Forget "+hostname+":"+number+"?")
+                        .setMessage("The next SSH connection will require a new fingerprint check.")
+                        .setNegativeButton("Cancel",null).setPositiveButton("Forget",(prompt,which)->{
+                            forgetHostKey(hostname,number);
+                            fingerprint.setText("");
+                            toast("Trusted host key removed.");
+                        }).show();
+            }catch(NumberFormatException invalid){toast("Enter a valid port.");}
+        }));
         content.addView(ui.label("Verify the host fingerprint on the Pi before connecting.",13,ui.muted));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("SSH connection").setView(scroll)
                 .setNegativeButton("Cancel",null).setNeutralButton("Load saved",null).setPositiveButton("Connect",null).create();
@@ -378,6 +392,24 @@ public final class TerminalActivity extends Activity {
                 runOnUiThread(()->{if(!isDestroyed()&&selected==connection)status.setText("Disconnected · "+connection.name);});
             }
         });
+    }
+
+    private synchronized void forgetHostKey(String host,int port){
+        android.content.SharedPreferences preferences=getPreferences(0);
+        java.util.Set<String> updated=new java.util.HashSet<>();
+        for(String stored:preferences.getStringSet("ssh_profiles",java.util.Collections.emptySet())){
+            try{
+                JSONObject profile=new JSONObject(stored);
+                if(host.equalsIgnoreCase(profile.optString("host"))&&port==profile.optInt("port")){
+                    profile.remove("fingerprint");
+                    stored=profile.toString();
+                }
+            }catch(org.json.JSONException ignored){ /* Keep any user profile we cannot parse. */ }
+            updated.add(stored);
+        }
+        android.content.SharedPreferences.Editor editor=preferences.edit().remove(pinKey(host,port)).putStringSet("ssh_profiles",updated);
+        if(port==22)editor.remove("host:"+host);
+        editor.apply();
     }
 
     private synchronized void saveProfile(String host,int port,String user,String fingerprint,String key,String sealed,

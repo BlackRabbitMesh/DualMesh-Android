@@ -217,3 +217,17 @@ class Build7ChannelSafety(unittest.TestCase):
         for raw in ("","non-hex","15"):
             packet={"kind":"ADVERT","route":"FLOOD","hops":0,"raw":raw}
             self.assertIsNone(traffic.verified_advert(packet,{}))
+
+
+class Build7Weather(unittest.TestCase):
+    def test_current_observations_are_network_scoped_and_expire(self):
+        import os
+        now=1_800_000_000
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging,"DB",Path(folder)/"dualmesh.db"):
+            messaging.initialize()
+            with patch.dict(os.environ,{"DUALMESH_WEATHER_STATION_USA":"KPHL","DUALMESH_WEATHER_STATION_PHILLY":"KTTN"}), messaging.connect() as db:
+                db.executemany("INSERT INTO bot_templates VALUES(?,'!weather','weather')",[("USA",),("Philly",)])
+                db.execute("INSERT INTO bot_observations VALUES('USA','KPHL',?,'NWS KPHL: 12°C')",(now-60,))
+                self.assertEqual(bot_library.render(db,"USA","!weather","",now),"NWS KPHL: 12°C")
+                self.assertIn("unavailable",bot_library.render(db,"Philly","!weather","",now))
+                self.assertIn("unavailable",bot_library.render(db,"USA","!weather","",now+7200))
