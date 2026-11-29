@@ -533,7 +533,12 @@ public final class TerminalActivity extends Activity {
                 }).show();
     }
     private void select(Connection connection){
+        if(selected!=connection){
+            control=false;
+            selection="";
+        }
         selected=connection;
+        resizeSession(connection,cols,rows);
         status.setText(connection==null?"Disconnected":connection.name+(connection.closed?" · Disconnected":""));
         if(ready) {
             web.evaluateJavascript("terminal.reset()",null);
@@ -543,10 +548,11 @@ public final class TerminalActivity extends Activity {
     private void output(Connection connection,byte[] bytes){
         if(isDestroyed())return;
         byte[] history=connection.history;
-        int keep=Math.min(history.length,65536-bytes.length);
-        byte[] joined=new byte[keep+bytes.length];
+        int added=Math.min(bytes.length,65536);
+        int keep=Math.min(history.length,65536-added);
+        byte[] joined=new byte[keep+added];
         System.arraycopy(history,history.length-keep,joined,0,keep);
-        System.arraycopy(bytes,0,joined,keep,bytes.length);
+        System.arraycopy(bytes,bytes.length-added,joined,keep,added);
         connection.history=joined;
         if(selected==connection)deliver(bytes);
     }
@@ -619,14 +625,18 @@ public final class TerminalActivity extends Activity {
             int columns=Math.max(20,Math.min(300,width)), lines=Math.max(5,Math.min(150,height));
             if(cols==columns&&rows==lines)return;
             cols=columns;rows=lines;
-            Connection connection=selected;
-            if(connection!=null&&connection.input!=null&&!connection.closed){
-                writes.execute(()->{
-                    if(!connection.closed)connection.shell.setPtySize(columns,lines,0,0);
-                });
-            }
+            resizeSession(selected,columns,lines);
         });}
     }
+
+    private void resizeSession(Connection connection,int columns,int lines){
+        if(connection!=null&&connection.input!=null&&!connection.closed){
+            writes.execute(()->{
+                if(!connection.closed)connection.shell.setPtySize(columns,lines,0,0);
+            });
+        }
+    }
+
     static final class Fingerprint implements HostKeyRepository{
         private final String expected;
         volatile String seen;
