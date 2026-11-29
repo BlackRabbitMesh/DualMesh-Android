@@ -171,6 +171,7 @@ jobs:
         run: |
           tool="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$tool" verify --print-certs dist/DualMesh-HUB.apk > dist/APK-SIGNING.txt
+          grep '^Signer #[0-9]* certificate SHA-256 digest:' dist/APK-SIGNING.txt > candidate.sha256
           mkdir reference
           if gh release download dualmesh-hub-build-7 -D reference -p DualMesh-HUB.apk &&
               "$tool" verify --print-certs reference/DualMesh-HUB.apk > reference/signer; then
@@ -187,11 +188,22 @@ jobs:
             result='Published Build 7 signer comparison unavailable. Use a separate test installation unless you verify the signer.'
           fi
           printf '\n%s\n' "$result" >> dist/APK-SIGNING.txt
+          supplied=6f7d98ebe43eee7a0876e9e116a2da00e6ae3fa5b6eadec663de51bdbeed1cb4
+          if grep -qx "Signer #1 certificate SHA-256 digest: $supplied" candidate.sha256; then
+            echo "Candidate matches the supplied HUB APK signer." >> dist/APK-SIGNING.txt
+          else
+            echo "Candidate signer differs from the supplied HUB APK. Use a separate test installation." >> dist/APK-SIGNING.txt
+          fi
       - name: Publish checksummed consolidated test release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=dualmesh-hub-consolidated-test
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dualmesh-consolidated-repair" --jq .object.sha)
+          if [[ "$latest" != "$GITHUB_SHA" ]]; then
+            echo "A newer candidate superseded this verified revision."
+            exit 0
+          fi
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "The consolidated test release already exists."
             exit 0

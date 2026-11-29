@@ -71,6 +71,8 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
     var library by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var editing by remember(radio) { mutableStateOf<JSONObject?>(null) }
     var busy by remember(radio) { mutableStateOf(false) }
+    var policy by remember(radio) { mutableStateOf<JSONObject?>(null) }
+    var remove by remember(radio) { mutableStateOf(false) }
     fun load() {
         model.load(path) { rules = it.optJSONArray("rules").objects() }
         model.load("/api/bot-activity/${radio.label}") { activity = it }
@@ -89,7 +91,12 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
         model.write(path, JSONObject().put("rules", array)) { editing = null; load() }.invokeOnCompletion { busy = false }
     }
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
-        item { Text("${radio.label} automation", style = MaterialTheme.typography.titleMedium) }
+        item {
+            Text("${radio.label} automation", style = MaterialTheme.typography.titleMedium)
+            SettingRow("Response limits", "Cooldown, reply limit and private replies") {
+                model.load("/api/bot-policy/${radio.label}") { policy = it }
+            }
+        }
         items(rules, key = { it.optString("trigger") }) { rule ->
             ListItem(headlineContent = { Text(rule.optString("trigger")) }, supportingContent = {
                 Text(rule.optInt("channel", -1).let { slot ->
@@ -113,6 +120,30 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
         items(activity?.optJSONArray("recent").objects()) { event ->
             SettingRow(event.optString("trigger"), event.optString("status"))
         }
+    }
+    policy?.let { snapshot ->
+        var cooldown by remember(snapshot) { mutableStateOf(snapshot.optInt("cooldown").toString()) }
+        var burst by remember(snapshot) { mutableStateOf(snapshot.optInt("burst").toString()) }
+        var direct by remember(snapshot) { mutableStateOf(snapshot.optBoolean("direct")) }
+        AlertDialog(onDismissRequest = { policy = null }, title = { Text("${radio.label} bot response limits") }, text = {
+            Column {
+                OutlinedTextField(cooldown, { cooldown = it }, label = { Text("Cooldown (30–600 seconds)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                OutlinedTextField(burst, { burst = it }, label = { Text("Replies per 10 minutes (1–8)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Allow direct replies", Modifier.weight(1f))
+                    Switch(direct, { direct = it })
+                }
+            }
+        }, confirmButton = { TextButton(onClick = {
+            val seconds = cooldown.trim().toIntOrNull()
+            val count = burst.trim().toIntOrNull()
+            if (seconds == null || seconds !in 30..600 || count == null || count !in 1..8)
+                model.fail("Enter 30–600 seconds and 1–8 replies.")
+            else model.write("/api/bot-policy/${radio.label}", JSONObject().put("cooldown", seconds)
+                .put("burst", count).put("direct", direct)) { policy = null }
+        }) { Text("Save") } }, dismissButton = { TextButton(onClick = { policy = null }) { Text("Cancel") } })
     }
     editing?.let { original ->
         var trigger by remember(original) { mutableStateOf(original.optString("trigger")) }
@@ -139,7 +170,15 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
             val edited = JSONObject().put("trigger", trigger).put("reply", reply).put("enabled", original.optInt("enabled") == 1)
                 .put("channel", if (slot < 0) JSONObject.NULL else slot)
             save(rules.filter { it !== original } + edited)
-        }) { Text("Save") } }, dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })
+        }) { Text("Save") } }, dismissButton = {
+            Row {
+                if (original.has("trigger")) TextButton(enabled = !busy, onClick = { remove = true }) { Text("Delete rule") }
+                TextButton(onClick = { editing = null }) { Text("Cancel") }
+            }
+        })
+        if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("Delete ${original.optString("trigger")}?") },
+            confirmButton = { TextButton(onClick = { remove = false; save(rules.filter { it !== original }) }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } })
     }
 }
 

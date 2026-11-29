@@ -20,6 +20,7 @@ On the Pi, use the candidate's extracted updater and run `sudo python3 update.py
 - Per-radio controls for identity, advertisements, power, path hash mode, location policy and restart with Pi command readback.
 - SSH enrollment added to HTTPS device pairing, local approval for the OS account, encrypted phone key storage and pinned SSH host verification.
 - SSH session switching clears prior shortcut and clipboard-selection state, resizes the active shell and caps retained output.
+- Added bot rule deletion and per-network response limits and direct reply controls. Added preset import and export, preserved drafts edited during a send, and stopped canceled traffic queries from replacing a newer view.
 - Repair-branch CI builds and verifies Android, runs Pi and Android regression suites, captures emulator evidence and packages release checksums.
 
 ## Acceptance on your hardware
