@@ -53,6 +53,11 @@ class Build6(unittest.TestCase):
         signature=eddsa.new(key,"rfc8032").sign(tag+data)
         packet=dict(raw=(b"\x11\x00"+tag+signature+data).hex(),kind="ADVERT",route="FLOOD",hops=0,path="")
         self.assertEqual(traffic.enrich(packet,{public.hex():"Known repeater"})["transmitter"]["name"],"Known repeater")
+        self.assertEqual(traffic.enrich(packet,{})["transmitter"]["name"],"Fixture")
+        relayed=dict(packet,hops=1,path="ab",raw=(b"\x11\x01\xab"+tag+signature+data).hex())
+        enriched=traffic.enrich(relayed,{"ab"+"11"*31:"Relay"})
+        self.assertEqual(enriched["sender"],"Fixture")
+        self.assertEqual(enriched["transmitter"]["name"],"Relay")
         tampered=dict(packet,raw=packet["raw"][:-2]+"00")
         self.assertIsNone(traffic.enrich(tampered,{})["transmitter"])
 

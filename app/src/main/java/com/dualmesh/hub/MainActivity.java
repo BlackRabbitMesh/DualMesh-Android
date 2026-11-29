@@ -2079,6 +2079,13 @@ public final class MainActivity extends Activity {
         if(!packetId.isEmpty()){
             TextView id=ui.label("Packet ID · "+packetId,12,ui.muted);id.setTextIsSelectable(true);summary.addView(id);
         }
+        JSONObject advertiser=packet.optJSONObject("advertiser");
+        if(advertiser!=null){
+            section(body,"Signed advertisement");
+            body.addView(ui.strong(observedName(advertiser),15));
+            TextView key=ui.label(advertiser.optString("identifier"),12,ui.muted);
+            key.setTextIsSelectable(true);body.addView(key);
+        }
         section(body,"Observed route");
         JSONArray hops=packet.optJSONArray("observed_path");
         if(hops!=null&&hops.length()>0){

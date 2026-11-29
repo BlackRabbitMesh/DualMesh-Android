@@ -141,7 +141,7 @@ def observed_hops(packet,known):
 
 
 def verified_advert(packet,known):
-    if packet.get("kind")!="ADVERT" or packet.get("hops")!=0 or packet.get("route") not in ("FLOOD","DIRECT","TC_FLOOD","TC_DIRECT"):
+    if packet.get("kind")!="ADVERT" or packet.get("hops") is None or packet.get("route") not in ("FLOOD","DIRECT","TC_FLOOD","TC_DIRECT"):
         return None
     try:
         raw=bytes.fromhex(packet["raw"])
@@ -150,7 +150,13 @@ def verified_advert(packet,known):
     if len(raw)<2:
         return None
     offset=6 if (raw[0] & 3) in (0,3) else 2
-    payload=raw[offset:]
+    path=packet.get("path") or ""
+    hops=packet["hops"]
+    if len(path) not in (2*hops,4*hops,6*hops):
+        return None
+    if path and raw[offset:offset+len(path)//2].hex()!=path.lower():
+        return None
+    payload=raw[offset+len(path)//2:]
     if not 101<=len(payload)<=132:
         return None
     try:
@@ -159,16 +165,32 @@ def verified_advert(packet,known):
     except ValueError:
         return None
     key=payload[:32].hex()
-    return dict(identifier=key,state="signed advert",name=known.get(key))
+    flags=payload[100]
+    name_at=101+(8 if flags&0x10 else 0)+(2 if flags&0x20 else 0)+(2 if flags&0x40 else 0)
+    name=None
+    if flags&0x80 and name_at<len(payload):
+        try:
+            value=payload[name_at:].decode("utf-8")
+            name=value if value.isprintable() else None
+        except UnicodeDecodeError:
+            pass
+    return dict(identifier=key,state="signed advert",name=known.get(key) or name)
 
 
 def enrich(packet,known):
     packet["bytes"]=len(packet["raw"])//2
     packet["observed_path"]=observed_hops(packet,known)
-    packet["transmitter"]=packet["observed_path"][-1] if packet["observed_path"] else verified_advert(packet,known)
+    if packet["observed_path"]:
+        packet["transmitter"]=packet["observed_path"][-1]
+    else:
+        packet["transmitter"]=None
+    advertiser=verified_advert(packet,known)
+    if advertiser and packet.get("hops")==0:
+        packet["transmitter"]=advertiser
+    packet["advertiser"]=advertiser
     decoded=packet.get("decoded") or ""
     sender,split,_=decoded.partition(": ")
-    packet["sender"]=sender if split and len(sender)<=31 else None
+    packet["sender"]=(advertiser["name"] or advertiser["identifier"]) if advertiser else sender if split and len(sender)<=31 else None
     packet["destination"]=packet.get("channel")
     return packet
 
@@ -223,7 +245,7 @@ def install(app,connect,radios):
                 keys={net:[key for key,name in names.items() if name and query in name.casefold()]
                       for net,names in known.items()}
                 terms.append("""(instr(lower(raw||' '||kind||' '||signature||' '||coalesce(path,'')||' '||
-                                   coalesce(channel,'')||' '||coalesce(decoded,'')),?)>0 OR CAST(id AS TEXT)=?
+                                   coalesce(channel,'')||' '||coalesce(decoded,'')),?)>0 OR CAST(id AS TEXT)=? OR kind='ADVERT'
                                    OR EXISTS(SELECT 1 FROM json_each(?) WHERE
                                        instr(coalesce(rx_packets.path,''),substr(value,1,2))>0 OR
                                        (kind='ADVERT' AND instr(raw,value)>0)))""")
@@ -234,7 +256,7 @@ def install(app,connect,radios):
             for row in rows:
                 packet=enrich(dict(row),known[row["radio"]])
                 if query:
-                    identities_found=packet["observed_path"]+([packet["transmitter"]] if packet["transmitter"] else [])
+                    identities_found=packet["observed_path"]+[station for station in (packet["transmitter"],packet["advertiser"]) if station]
                     searchable=" ".join(str(packet.get(field) or "") for field in
                                         ("raw","kind","signature","path","channel","decoded")).casefold()
                     if query!=str(packet["id"]) and query not in searchable and not any(
