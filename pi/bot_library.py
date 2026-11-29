@@ -26,7 +26,7 @@ LIBRARY=(
 )
 TEMPLATES={
     "ping": "Reception details", "health": "DualMesh collector is responding", "signal":"Radio signal",
-    "stats":"Radio statistics", "uptime":"Radio uptime", "nodes":"Known nodes",
+    "stats":"Radio statistics", "uptime":"Pi system uptime", "neighbors":"Recently observed radio neighbors", "nodes":"Known nodes",
     "time":"UTC time", "help":"Available commands", "about":"DualMesh HUB auto-responder",
     "weather":"Weather forecast", "forecast":"Weather forecast", "wx":"Weather forecast", "custom":"Enter a custom response",
     "version":"DualMesh HUB Build 7", "info":"DualMesh HUB Pi companion",
@@ -72,6 +72,32 @@ def install(app,connect,radios):
         return jsonify(ok=True,enabled=False)
 
 
+    @app.post("/api/bot-preview/<radio>")
+    def preview_bot(radio):
+        if not authorize(admin_token()):
+            return jsonify(error="Valid Pi radio admin token required"),403
+        data=request.get_json(silent=True)
+        if radio not in radios or not isinstance(data,dict):
+            return jsonify(error="Invalid network or request"),400
+        trigger,reply=data.get("trigger"),data.get("reply")
+        if not isinstance(trigger,str) or not re.fullmatch(r"![\w-]{1,40}",trigger):
+            return jsonify(error="Invalid bot command"),400
+        if not isinstance(reply,str) or not reply.strip() or reply.startswith("!") or len(reply.encode())>120:
+            return jsonify(error="Invalid reply text"),400
+        with connect() as db:
+            result=render(db,radio,trigger,reply,time.time())
+        return jsonify(reply=mesh_reply(result))
+
+
+def mesh_reply(reply):
+    return reply.encode("utf-8")[:120].decode("utf-8","ignore")
+
+
+def pi_uptime():
+    with open("/proc/uptime",encoding="ascii") as uptime:
+        return int(float(uptime.read(128).split()[0]))
+
+
 def render(db,radio,trigger,reply,now,packet=None):
     template=db.execute("SELECT id FROM bot_templates WHERE radio=? AND trigger=?",(radio,trigger)).fetchone()
     packet=packet or {}
@@ -82,6 +108,25 @@ def render(db,radio,trigger,reply,now,packet=None):
     kind=template[0]
     if kind=="time":
         return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    if kind=="uptime":
+        try:
+            seconds=pi_uptime()
+        except (OSError,ValueError,IndexError,OverflowError):
+            return "Pi uptime unavailable"
+        days,remaining=divmod(seconds,86400)
+        hours,remaining=divmod(remaining,3600)
+        return f"Pi uptime: {days}d {hours}h {remaining//60}m"
+    if kind=="neighbors":
+        from traffic import enrich, identities
+        known=identities(db,(radio,))[radio]
+        rows=db.execute("SELECT * FROM rx_packets WHERE radio=? AND at BETWEEN ? AND ? ORDER BY id DESC LIMIT 200",
+                        (radio, now-900, now))
+        heard={}
+        for row in rows:
+            station=enrich(dict(row),known)["transmitter"]
+            if station and station.get("name"):
+                heard.setdefault(station["identifier"],station["name"])
+        return f"{radio} heard: "+", ".join(heard.values()) if heard else f"{radio}: no identified neighbors in 15 min"
     if kind=="nodes":
         count=db.execute("SELECT COUNT(*) FROM contacts WHERE radio=?",(radio,)).fetchone()[0]
         return f"{radio}: {count} known nodes"
@@ -127,7 +172,6 @@ def render(db,radio,trigger,reply,now,packet=None):
     fields={
         "signal":("stats_radio",("last_rssi","last_snr","noise_floor")),
         "stats":("stats_packets",("recv","sent","recv_errors")),
-        "uptime":("stats_core",("uptime_secs",)),
         "battery":("stats_core",("battery_mv",)),
     }
     if kind not in fields:

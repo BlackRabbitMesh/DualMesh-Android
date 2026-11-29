@@ -174,6 +174,7 @@ if __name__ == "__main__":
     verify_ssh()
     adb("shell","cmd","uimode","night","no")
     capture("compact-light","320x640")
+    capture("standard-light","400x820")
     adb("shell","cmd","uimode","night","yes")
     capture("standard-dark","400x820")
     capture("wide-dark","720x960")

@@ -24,3 +24,12 @@ This candidate starts at Build 6 commit `84834b6`. The acceptance record follows
 - Repeater radio readback format. [MeshCore CommonRadioPrefs](https://github.com/meshcore-dev/MeshCore/blob/main/src/helpers/CommonRadioPrefs.cpp)
 - MeshMapper Coverage credentials authorize read queries. Upload authorization requires a supported external submission contract and approved credentials. [Coverage API](https://wiki.meshmapper.net/coverage-api/) · [Third-party forwarding API](https://wiki.meshmapper.net/app_third_party_api/)
 - Repository Actions secrets public-key access returned HTTP 403. A repository administrator must configure the release signing secrets using the existing signing procedure. [Signing setup](README.md#signing)
+
+## Candidate continuation
+
+- **Implemented and tested** · Pi uptime uses the kernel uptime, and authenticated preview exercises the same reply renderer and byte limit without adding an outbox entry.
+- **Implemented but awaiting physical verification** · The radio editor has named choices and preset search. Bot rule editing uses cached channel names where available. Neighbor responses report attributable recent observations.
+- **Blocked by an external dependency** · Live MeshMapper submission requires an approved ingest contract and credentials. Persistent signing requires a repository administrator and a backed-up signing key.
+- **Incomplete** · The full redesign, comprehensive per-item acceptance, all remaining repeater/bot workflows, and capture for every nested page remain open. The table above identifies gaps by master section.
+
+[Signing steps and physical procedure](BUILD7-VERIFICATION.md)

@@ -70,7 +70,7 @@ def run_bot(db, radio, payload, now):
     if db.execute("SELECT COUNT(*) FROM bot_activity WHERE radio=? AND at>?", (radio,now-600)).fetchone()[0] >= 8:
         return
     reply = bot_library.render(db,radio,command,rule["reply"],now,payload)
-    reply = reply.encode("utf-8")[:120].decode("utf-8","ignore")
+    reply = bot_library.mesh_reply(reply)
     ident = enqueue(db, radio, "channel", str(channel), reply)
     db.execute("INSERT INTO bot_activity VALUES(?,?,?,?,?)",(ident,radio,command,channel,now))
     db.execute("INSERT OR REPLACE INTO bot_last VALUES(?,?)", (radio, now))

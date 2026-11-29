@@ -72,3 +72,22 @@ class Build7Presets(unittest.TestCase):
                 by_id = {row["id"]: row for row in catalog}
                 self.assertEqual(by_id["offband-usa-queencitycon"]["freq"], 919.5)
                 self.assertIn("offband-usa-arizona", by_id)
+
+
+class Build7Preview(unittest.TestCase):
+    def test_live_uptime_preview_requires_admin_and_does_not_transmit(self):
+        from flask import Flask
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging, "DB", Path(folder) / "dualmesh.db"):
+            messaging.initialize()
+            with messaging.connect() as db:
+                db.execute("INSERT INTO bot_templates VALUES('USA','!uptime','uptime')")
+            app = Flask(__name__)
+            bot_library.install(app, messaging.connect, ("USA", "Philly"))
+            client = app.test_client()
+            request = dict(trigger="!uptime", reply="System uptime")
+            with patch.object(bot_library, "admin_token", return_value="a"*32), patch.object(bot_library, "pi_uptime", return_value=90120):
+                self.assertEqual(client.post("/api/bot-preview/USA", json=request).status_code, 403)
+                response=client.post("/api/bot-preview/USA", json=request, headers={"Authorization":"Bearer "+"a"*32})
+                self.assertEqual(response.json, {"reply":"Pi uptime: 1d 1h 2m"})
+            with messaging.connect() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0], 0)

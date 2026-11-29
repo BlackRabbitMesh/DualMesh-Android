@@ -1036,31 +1036,64 @@ public final class MainActivity extends Activity {
         if (index<0&&rules.length()>=30) { toast("Up to 30 rules per network."); return; }
         JSONObject rule=index<0?new JSONObject():rules.optJSONObject(index);
         LinearLayout form=dialogFields();
-        Switch enabled=toggle("Rule enabled",index<0||rule.optInt("enabled")!=0);
+        ScrollView scroll=new ScrollView(this);scroll.addView(form);
+        Switch enabled=toggle("Rule enabled",index>=0&&rule.optInt("enabled")!=0);
         EditText trigger=field("!command",rule.optString("trigger"),true);
         EditText reply=field("Reply message",rule.optString("reply"),false);
-        EditText channel=field("Optional channel 0–7",rule.isNull("channel")?"":rule.optString("channel"),true);
-        channel.setInputType(InputType.TYPE_CLASS_NUMBER);
         form.addView(enabled);
-        for(EditText input:new EditText[]{trigger,reply,channel}) form.addView(input,margins(-1,-2,0,4,0,5));
-        AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(index<0?"New "+network+" rule":"Edit "+network+" rule")
-                .setView(form).setNegativeButton("Cancel",null).setPositiveButton("Save",null);
-        if(index>=0) builder.setNeutralButton("Remove",(dialog,id) -> {rules.remove(index);persistBots(endpoint,network,rules);});
-        AlertDialog editor=builder.create();
-        editor.setOnShowListener(ignored -> editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
-            String command=trigger.getText().toString().trim(),text=reply.getText().toString().trim(),slot=channel.getText().toString();
+        form.addView(trigger,margins(-1,-2,0,4,0,8));
+        form.addView(reply,margins(-1,-2,0,4,0,8));
+        TextView scopeLabel=ui.label("Channel",13,ui.muted);
+        form.addView(scopeLabel);
+        String[] channelNames=new String[9];channelNames[0]="Any channel";
+        for(int i=1;i<channelNames.length;i++)channelNames[i]="Channel "+(i-1);
+        try{
+            JSONArray cached=store.channels(endpoint+"|"+network);
+            for(int i=0;cached!=null&&i<cached.length();i++){
+                JSONObject row=cached.optJSONObject(i);if(row==null)continue;
+                int slot=row.optInt("slot",-1);String name=row.optString("name");
+                if(slot>=0&&slot<8&&!name.isEmpty())channelNames[slot+1]=name+" · "+slot;
+            }
+        }catch(Exception unavailable){ /* Uncached channels retain their slot labels. */ }
+        android.widget.Spinner channel=new android.widget.Spinner(this);
+        android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_item,channelNames);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        channel.setAdapter(adapter);channel.setSelection(Math.max(0,Math.min(8,rule.optInt("channel",-1)+1)));
+        channel.setContentDescription("Bot channel");
+        form.addView(channel,margins(-1,48,0,0,0,8));
+        TextView result=ui.label("",14,ui.muted);
+        android.app.Dialog editor=fullScreenPage(index<0?"New "+network+" rule":"Edit "+network+" rule",scroll);
+        Consumer<Boolean> submitRule=preview->{
+            if(!endpoint.equals(origin())){toast("The Pi address changed. Reopen the editor.");return;}
+            String command=trigger.getText().toString().trim(),text=reply.getText().toString().trim();
+            int slot=channel.getSelectedItemPosition()-1;
             if (!command.matches("![\\p{L}\\p{N}_-]{1,40}")||text.isEmpty()||text.startsWith("!")||
-                    text.getBytes(StandardCharsets.UTF_8).length>120||(!slot.isEmpty()&&!slot.matches("[0-7]"))) {
-                toast("Enter a !command, a non-command reply of up to 120 bytes, and an optional channel 0–7.");
+                    text.getBytes(StandardCharsets.UTF_8).length>120) {
+                result.setText("Enter a !command and a reply of up to 120 bytes. Replies cannot begin with !.");
                 return;
             }
             try {
-                rules.put(index<0?rules.length():index,new JSONObject().put("trigger",command).put("reply",text)
-                        .put("enabled",enabled.isChecked()?1:0).put("channel",slot.isEmpty()?JSONObject.NULL:Integer.valueOf(slot)));
-                editor.dismiss(); persistBots(endpoint,network,rules);
-            } catch (org.json.JSONException error) { toast("Invalid rule"); }
-        }));
-        editor.show();
+                JSONObject payload=new JSONObject().put("trigger",command).put("reply",text)
+                        .put("enabled",enabled.isChecked()?1:0).put("channel",slot<0?JSONObject.NULL:slot);
+                if(preview){
+                    result.setText("Generating preview without transmitting…");
+                    withAdmin(access->submit(()->HubClient.request(endpoint,"/api/bot-preview/"+network,"POST",payload,access),
+                            data->result.setText(data.optString("reply")),()->result.setText("Preview unavailable."),false));
+                    return;
+                }
+                rules.put(index<0?rules.length():index,payload);
+                editor.dismiss();persistBots(endpoint,network,rules);
+            } catch(org.json.JSONException invalid){result.setText("Invalid rule.");}
+        };
+        LinearLayout actions=ui.row();
+        actions.addView(ui.pill("Preview",false,()->submitRule.accept(true)));
+        actions.addView(ui.pill("Save",true,()->submitRule.accept(false)));
+        form.addView(actions);
+        form.addView(result,margins(-1,-2,0,8,0,4));
+        if(index>=0)form.addView(ui.pill("Remove rule",false,()->new AlertDialog.Builder(this).setTitle("Remove this rule?")
+                .setNegativeButton("Cancel",null).setPositiveButton("Remove",(dialog,id)->{
+                    rules.remove(index);editor.dismiss();persistBots(endpoint,network,rules);
+                }).show()));
     }
 
     private void persistBots(String endpoint,String network,JSONArray rules) {
@@ -1629,23 +1662,63 @@ public final class MainActivity extends Activity {
         LinearLayout fields=dialogFields();
         ScrollView scroll=new ScrollView(this);
         scroll.addView(fields);
-        String[] keys={"freq","bw","sf","cr"};
-        String[] labels={"Frequency (MHz)","Bandwidth (kHz)","Spreading factor","Coding rate"};
-        EditText[] inputs=new EditText[keys.length];
+        fields.addView(ui.label("Current · "+value(values,"radio_freq"," MHz")+" · "+value(values,"radio_bw"," kHz")
+                +" · SF "+value(values,"radio_sf","")+" · CR "+value(values,"radio_cr",""),13,ui.muted));
+        section(fields,"Proposed settings");
+        EditText frequency=field("Frequency (MHz)",values.optString("radio_freq",""),true);
+        frequency.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        fields.addView(frequency,margins(-1,-2,0,0,0,8));
+        String[][] choices={{"62.5","125","250","500"},{"7","8","9","10","11","12"},{"5","6","7","8"}};
+        String[] keys={"bw","sf","cr"}, labels={"Bandwidth (kHz)","Spreading factor","Coding rate (4/x)"};
+        android.widget.Spinner[] options=new android.widget.Spinner[keys.length];
         for(int i=0;i<keys.length;i++){
-            EditText input=field(labels[i],values.optString("radio_"+keys[i],""),true);
-            input.setInputType(InputType.TYPE_CLASS_NUMBER|(i<2?InputType.TYPE_NUMBER_FLAG_DECIMAL:0));
+            android.widget.Spinner input=new android.widget.Spinner(this);
+            android.widget.ArrayAdapter<String> adapter=new android.widget.ArrayAdapter<>(this,android.R.layout.simple_spinner_item,choices[i]);
+            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            input.setAdapter(adapter);
+            input.setContentDescription(labels[i]);
             fields.addView(ui.label(labels[i],13,ui.muted));
-            fields.addView(input,margins(-1,-2,0,0,0,8));
-            inputs[i]=input;
+            fields.addView(input,margins(-1,48,0,0,0,8));
+            options[i]=input;
         }
+        Consumer<JSONObject> select=reading->{
+            for(int i=0;i<keys.length;i++)for(int j=0;j<choices[i].length;j++){
+                if(Double.parseDouble(choices[i][j])==reading.optDouble(keys[i]))options[i].setSelection(j);
+            }
+        };
+        JSONObject initial=new JSONObject();
+        try{for(String key:keys)initial.put(key,values.opt("radio_"+key));}catch(org.json.JSONException ignored){}
+        select.accept(initial);
         android.app.Dialog page=fullScreenPage(heading,scroll);
+        String endpoint=origin();
+        fields.addView(ui.pill("Choose preset",false,()->submit(()->HubClient.request(endpoint,"/api/presets","GET",null),data->{
+            if(!page.isShowing())return;
+            LinearLayout list=dialogFields();ScrollView pickerScroll=new ScrollView(this);pickerScroll.addView(list);
+            EditText search=field("Search usable presets","",true);list.addView(search);
+            LinearLayout results=ui.column();list.addView(results);
+            android.app.Dialog picker=fullScreenPage("Radio presets",pickerScroll);
+            Consumer<String> render=query->{
+                results.removeAllViews();
+                JSONArray presets=data.optJSONArray("presets");
+                if(presets!=null)for(int i=0;i<presets.length();i++){
+                    JSONObject preset=presets.optJSONObject(i);
+                    if(preset==null||!preset.optBoolean("applicable"))continue;
+                    String name=preset.optString("name");
+                    if(!Conversations.matches(query.toLowerCase(java.util.Locale.ROOT),name,presetLine(preset)))continue;
+                    item(results,"tower",name,presetLine(preset),"",()->{
+                        frequency.setText(preset.optString("freq"));select.accept(preset);picker.dismiss();
+                    });
+                }
+                if(results.getChildCount()==0)empty(results,"No usable presets","Try another search.");
+            };
+            watch(search,render);render.accept("");
+        },null,true)));
         fields.addView(ui.pill("Review settings",true,()->{
             try {
-                double freq=Double.parseDouble(inputs[0].getText().toString());
-                double bw=Double.parseDouble(inputs[1].getText().toString());
-                int sf=Integer.parseInt(inputs[2].getText().toString());
-                int cr=Integer.parseInt(inputs[3].getText().toString());
+                double freq=Double.parseDouble(frequency.getText().toString());
+                double bw=Double.parseDouble(options[0].getSelectedItem().toString());
+                int sf=Integer.parseInt(options[1].getSelectedItem().toString());
+                int cr=Integer.parseInt(options[2].getSelectedItem().toString());
                 if(!Double.isFinite(freq)||freq<902||freq>928||!(bw==62.5||bw==125||bw==250||bw==500)
                         ||sf<7||sf>12||cr<5||cr>8)throw new IllegalArgumentException();
                 JSONObject settings=new JSONObject().put("freq",freq).put("bw",bw).put("sf",sf).put("cr",cr);
