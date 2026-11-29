@@ -359,7 +359,7 @@ def recover():
 async def main(paths):
     initialize()
     recover()
-    await asyncio.gather(bot_library.weather_worker(connect), *(monitor(radio, port, paths) for radio, port in paths.items()))
+    await asyncio.gather(bot_library.weather_worker(connect), bot_library.solar_worker(connect), *(monitor(radio, port, paths) for radio, port in paths.items()))
 
 
 if __name__ == "__main__":

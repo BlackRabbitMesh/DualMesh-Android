@@ -169,17 +169,28 @@ public final class TerminalActivity extends Activity {
                 .setNegativeButton("Cancel",null).setNeutralButton("Load saved",null).setPositiveButton("Connect",null).create();
         dialog.setOnShowListener(ignored->{
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view->{
-                String key=credentialKey(endpoint.getText().toString().trim(),port.getText().toString().trim(),user.getText().toString().trim());
-                Runnable unlock=()->{
+                ArrayList<JSONObject> profiles=new ArrayList<>();
+                ArrayList<String> labels=new ArrayList<>();
+                for(String profile:getPreferences(0).getStringSet("ssh_profiles",java.util.Collections.emptySet())){
                     try {
-                        String value=getPreferences(0).getString(key,"");
-                        if(value.isEmpty()){toast("No saved credential for this account.");return;}
-                        JSONObject data=new JSONObject(openCredential(value,key));
-                        password.setText(data.optString("password"));pem.setText(data.optString("pem"));
-                    }catch(Exception error){toast("Could not unlock saved credentials.");}
-                };
-                if(getPreferences(0).getBoolean(key+":auth",false))authenticate(unlock);
-                else unlock.run();
+                        JSONObject saved=new JSONObject(profile);
+                        profiles.add(saved);
+                        labels.add(saved.getString("user")+"@"+saved.getString("host")+":"+saved.getInt("port"));
+                    }catch(org.json.JSONException ignored){}
+                }
+                Runnable unlock=()->loadCredential(endpoint,port,user,password,pem);
+                if(profiles.isEmpty()){unlock.run();return;}
+                new AlertDialog.Builder(this).setTitle("Saved SSH profiles")
+                    .setItems(labels.toArray(new String[0]),(picker,index)->{
+                        JSONObject saved=profiles.get(index);
+                        endpoint.setText(saved.optString("host"));port.setText(saved.optString("port"));
+                        user.setText(saved.optString("user"));fingerprint.setText(saved.optString("fingerprint"));
+                        remember.setChecked(true);
+                        String key=credentialKey(saved.optString("host"),saved.optString("port"),saved.optString("user"));
+                        biometric.setChecked(getPreferences(0).getBoolean(key+":auth",false));
+                        unlock.run();
+                    }).setNeutralButton("Current account", (picker,index)->unlock.run())
+                    .setNegativeButton("Cancel",null).show();
             });
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setContentDescription("Connect");
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view->{
@@ -197,6 +208,21 @@ public final class TerminalActivity extends Activity {
             });
         });
         dialog.show();
+    }
+
+    private void loadCredential(EditText endpoint,EditText port,EditText user,EditText password,EditText pem){
+        String key=credentialKey(endpoint.getText().toString().trim(),port.getText().toString().trim(),user.getText().toString().trim());
+        password.setText("");pem.setText("");
+        Runnable unlock=()->{
+            try {
+                String value=getPreferences(0).getString(key,"");
+                if(value.isEmpty()){toast("No saved credential for this account.");return;}
+                JSONObject data=new JSONObject(openCredential(value,key));
+                password.setText(data.optString("password"));pem.setText(data.optString("pem"));
+            }catch(Exception error){toast("Could not unlock saved credentials.");}
+        };
+        if(getPreferences(0).getBoolean(key+":auth",false))authenticate(unlock);
+        else unlock.run();
     }
 
     private void authenticate(Runnable action){
@@ -284,7 +310,7 @@ public final class TerminalActivity extends Activity {
                     try{
                         String key=credentialKey(host,Integer.toString(port),user);
                         String data=new JSONObject().put("password",password).put("pem",pem).toString();
-                        getPreferences(0).edit().putString(key,sealCredential(data,key)).putBoolean(key+":auth",requireAuth).apply();
+                        saveProfile(host,port,user,fingerprint,key,sealCredential(data,key),requireAuth);
                     }catch(Exception ignored){runOnUiThread(()->toast("Connection opened. Credential could not be saved."));}
                 }
                 getPreferences(0).edit().putString("host:"+host,fingerprint).apply();
@@ -302,6 +328,20 @@ public final class TerminalActivity extends Activity {
                 runOnUiThread(()->{if(!isDestroyed()&&selected==connection)status.setText("Disconnected · "+connection.name);});
             }
         });
+    }
+
+    private synchronized void saveProfile(String host,int port,String user,String fingerprint,String key,String sealed,
+                                          boolean requireAuth) throws org.json.JSONException{
+        android.content.SharedPreferences preferences=getPreferences(0);
+        java.util.Set<String> profiles=new java.util.HashSet<>(preferences.getStringSet("ssh_profiles",java.util.Collections.emptySet()));
+        profiles.removeIf(entry->{
+            try {
+                JSONObject prior=new JSONObject(entry);
+                return key.equals(credentialKey(prior.optString("host"),prior.optString("port"),prior.optString("user")));
+            }catch(org.json.JSONException ignored){return true;}
+        });
+        profiles.add(new JSONObject().put("host",host).put("port",port).put("user",user).put("fingerprint",fingerprint).toString());
+        preferences.edit().putStringSet("ssh_profiles",profiles).putString(key,sealed).putBoolean(key+":auth",requireAuth).apply();
     }
 
     private void sessions(){

@@ -1,6 +1,7 @@
 """Built-in templates and documented remote command reference."""
 import asyncio
 import json
+import math
 import os
 import re
 import time
@@ -12,6 +13,7 @@ from monitoring import admin_token, authorize
 
 SCHEMA="""
 CREATE TABLE IF NOT EXISTS bot_templates(radio TEXT,trigger TEXT,id TEXT, PRIMARY KEY(radio,trigger));
+CREATE TABLE IF NOT EXISTS bot_solar(id INTEGER PRIMARY KEY,observed REAL,flux REAL);
 CREATE TABLE IF NOT EXISTS bot_weather(id INTEGER PRIMARY KEY,at REAL,forecast TEXT);
 """
 SOURCE="https://github.com/agessaman/meshcore-bot/blob/main/docs/command-reference.md"
@@ -27,9 +29,11 @@ TEMPLATES={
     "stats":"Radio statistics", "uptime":"Radio uptime", "nodes":"Known nodes",
     "time":"UTC time", "help":"Available commands", "about":"DualMesh HUB auto-responder",
     "weather":"Weather forecast", "wx":"Weather forecast", "custom":"Enter a custom response",
-    "version":"DualMesh HUB Build 6", "info":"DualMesh HUB Pi companion",
+    "version":"DualMesh HUB Build 7", "info":"DualMesh HUB Pi companion",
+    "healthcheck":"Live USB and collector health", "solar":"Observed NOAA 10.7 cm solar flux",
     "status":"Live collector status", "path":"Observed incoming hop count", "trace":"Observed incoming route",
 }
+SOLAR_URL="https://services.swpc.noaa.gov/products/summary/10cm-flux.json"
 WEATHER_URL=os.environ.get("DUALMESH_WEATHER_FORECAST_URL","")
 WEATHER_PATTERN=r"https://api\.weather\.gov/gridpoints/[A-Z]{3}/[0-9]{1,4},[0-9]{1,4}/forecast"
 
@@ -84,9 +88,18 @@ def render(db,radio,trigger,reply,now,packet=None):
     if kind=="help":
         names=[row[0] for row in db.execute("SELECT trigger FROM bot_rules WHERE radio=? AND enabled=1 ORDER BY trigger",(radio,))]
         return "Commands: "+", ".join(names)
-    if kind=="status":
+    if kind in ("status","health","healthcheck"):
         row=db.execute("SELECT online,updated FROM radio_state WHERE radio=?",(radio,)).fetchone()
-        return f"{radio}: "+("USB companion online" if row and row[0] and now-row[1]<30 else "USB state unavailable")
+        if not row or row[1] is None or not 0<=now-row[1]<30:
+            return f"{radio}: USB state unavailable or stale"
+        state="online" if row[0] else "offline"
+        return f"{radio}: USB {state}; collector updated {int(now-row[1])}s ago"
+    if kind=="solar":
+        row=db.execute("SELECT observed,flux FROM bot_solar WHERE id=1").fetchone()
+        if not row or not 0<=now-row[0]<48*3600:
+            return "NOAA solar flux unavailable"
+        observed=datetime.fromtimestamp(row[0],timezone.utc).strftime("%d %b %H:%M UTC")
+        return f"NOAA F10.7: {row[1]:g} sfu · {observed}"
     if kind in ("path","trace"):
         hops=packet.get("path_len")
         if hops==255:return f"{radio}: direct reception reported"
@@ -137,3 +150,31 @@ async def weather_worker(connect):
         except (OSError,ValueError,KeyError,IndexError):
             pass
         await asyncio.sleep(900)
+
+
+def fetch_solar():
+    request=urllib.request.Request(SOLAR_URL,headers={"User-Agent":"DualMesh HUB","Accept":"application/json"})
+    with urllib.request.urlopen(request,timeout=8) as response:
+        report=json.loads(response.read(16_384))[0]
+    observed=datetime.fromisoformat(report["time_tag"]).replace(tzinfo=timezone.utc).timestamp()
+    flux=report["flux"]
+    if type(flux) not in (int,float) or not math.isfinite(flux) or flux<=0:
+        raise ValueError("Invalid reported solar flux")
+    return observed,flux
+
+
+async def solar_worker(connect):
+    while True:
+        with connect() as db:
+            in_use=db.execute("""SELECT 1 FROM bot_templates t JOIN bot_rules r USING (radio,trigger)
+                                 WHERE t.id='solar' AND r.enabled=1 LIMIT 1""").fetchone()
+        if in_use:
+            try:
+                observation=await asyncio.to_thread(fetch_solar)
+                with connect() as db:
+                    db.execute("""INSERT INTO bot_solar VALUES(1,?,?) ON CONFLICT(id) DO UPDATE
+                                  SET observed=excluded.observed,flux=excluded.flux WHERE excluded.observed>=bot_solar.observed""",
+                               observation)
+            except (OSError,ValueError,KeyError,TypeError,IndexError):
+                pass
+        await asyncio.sleep(300)

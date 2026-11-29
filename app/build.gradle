@@ -11,7 +11,7 @@ android { namespace 'com.dualmesh.hub'; compileSdk 35
          }
      }
  }
- defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 6; versionName '1.4' }
+ defaultConfig { applicationId 'com.dualmesh.hub'; minSdk 26; targetSdk 35; versionCode 7; versionName '1.5' }
  def signingStore = System.getenv('DUALMESH_STORE_PATH')
  def signingPassword = System.getenv('DUALMESH_SIGNING_PASSWORD')
  if (signingStore && signingPassword) {

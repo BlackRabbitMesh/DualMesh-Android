@@ -1559,11 +1559,55 @@ public final class MainActivity extends Activity {
         String endpoint=origin();
         submit(() -> HubClient.request(endpoint,"/api/monitor","GET",null),data -> {
             JSONObject info=object(object(object(data,"radios"),network),"info");
-            new AlertDialog.Builder(this).setTitle(network+" · "+info.optString("name","Radio"))
-                    .setMessage("Frequency: "+value(info,"radio_freq"," MHz")+"\nBandwidth: "+value(info,"radio_bw"," kHz")
-                            +"\nSpreading factor: "+value(info,"radio_sf","")+"\nCoding rate: "+value(info,"radio_cr",""))
-                    .setPositiveButton("Done",null).setNeutralButton("Configure",(dialog,id) -> radioEditor(network,info)).show();
+            LinearLayout body=ui.column();
+            ScrollView scroller=new ScrollView(this);
+            scroller.addView(body);
+            body.addView(ui.label("Frequency: "+value(info,"radio_freq"," MHz")+"\nBandwidth: "+value(info,"radio_bw"," kHz")
+                    +"\nSpreading factor: "+value(info,"radio_sf","")+"\nCoding rate: "+value(info,"radio_cr",""),15,ui.text));
+            TextView match=ui.label("Checking presets…",13,ui.muted);
+            body.addView(match,margins(-1,-2,0,8,0,8));
+            android.app.Dialog page=fullScreenPage(network+" · "+info.optString("name","Radio"),scroller);
+            body.addView(ui.pill("Configure radio",true,()->{page.dismiss();radioEditor(network,info);}));
+            submit(()->HubClient.request(endpoint,"/api/presets","GET",null),catalog->{
+                JSONArray presets=catalog.optJSONArray("presets");
+                ArrayList<String> names=new ArrayList<>();
+                if(presets!=null)for(int i=0;i<presets.length();i++){
+                    JSONObject preset=presets.optJSONObject(i);
+                    if(preset!=null&&matchesRadioPreset(info,preset))names.add(preset.optString("name"));
+                }
+                match.setText(names.isEmpty()?"No saved preset matches these readings.":"Matching presets · "+String.join(", ",names));
+            },()->match.setText("Preset catalog unavailable"),false);
         },null,true);
+    }
+
+    static boolean matchesRadioPreset(JSONObject radio,JSONObject preset){
+        String[] fields={"freq","bw","sf","cr"};
+        for(String key:fields){
+            double current=radio.optDouble("radio_"+key),expected=preset.optDouble(key);
+            if(!Double.isFinite(current)||!Double.isFinite(expected))return false;
+            double tolerance=key.equals("freq")||key.equals("bw")?0.0005:0;
+            if(Math.abs(current-expected)>tolerance)return false;
+        }
+        return true;
+    }
+
+    private android.app.Dialog fullScreenPage(String title,View body){
+        android.app.Dialog page=new android.app.Dialog(this);
+        page.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout root=ui.column();
+        root.setBackgroundColor(ui.background);
+        root.setPadding(dp(12),dp(8),dp(12),dp(8));
+        LinearLayout bar=ui.row();
+        bar.addView(ui.iconButton("back","Back",Color.TRANSPARENT,ui.text,page::dismiss),lp(44,48));
+        bar.addView(ui.strong(title,20),new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(bar);
+        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        page.setContentView(root);
+        page.show();
+        page.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        page.getWindow().setLayout(-1,-1);
+        page.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        return page;
     }
 
     private void radioEditor(String network,JSONObject info) {
@@ -2348,7 +2392,7 @@ public final class MainActivity extends Activity {
         outer.addView(credential);
         LinearLayout tabs=ui.row();outer.addView(tabs,margins(-1,-2,0,7,0,5));
         ScrollView scroller=new ScrollView(this);
-        LinearLayout area=ui.column(); scroller.addView(area);outer.addView(scroller,lp(-1,290));
+        LinearLayout area=ui.column(); scroller.addView(area);outer.addView(scroller,new LinearLayout.LayoutParams(-1,0,1));
         EditText command=field("Repeater command","status",true);
         TextView output=ui.label("Ready",13,ui.muted);output.setTextIsSelectable(true);
         ArrayList<String> history=new ArrayList<>();
@@ -2371,6 +2415,7 @@ public final class MainActivity extends Activity {
             else execute.run();
         };
         Consumer<String> page=selected->{
+            if(command.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)command.getParent()).removeView(command);
             area.removeAllViews();
             if("Network".equals(selected)){
                 area.addView(ui.label(key,11,ui.muted));
@@ -2408,6 +2453,13 @@ public final class MainActivity extends Activity {
                         }
                         output.setText(historyText.length()==0?"No sampled readings":historyText.toString());
                     },null,true))));
+            }else if("Radio".equals(selected)){
+                repeaterChoice(area,command,run,"Read radio settings","get radio");
+                repeaterChoice(area,command,run,"Read transmit power","get tx");
+                area.addView(command);
+                area.addView(ui.pill("Choose preset",false,()->repeaterPresetPicker(endpoint,command)));
+                area.addView(ui.pill("Review radio command",true,run));
+                area.addView(ui.label("Record the current settings before changing frequencies. If contact is lost, restore those settings over serial.",13,ui.muted));
             }else{
                 area.addView(command);
                 area.addView(ui.pill("Run",true,run));
@@ -2422,11 +2474,10 @@ public final class MainActivity extends Activity {
             if(output.getParent() instanceof android.view.ViewGroup)((android.view.ViewGroup)output.getParent()).removeView(output);
             area.addView(output,margins(-1,-2,0,8,0,4));
         };
-        for(String name:new String[]{"Network","State","Console"})
+        for(String name:new String[]{"Network","State","Console","Radio"})
             tabs.addView(ui.pill(name,false,()->page.accept(name)),new LinearLayout.LayoutParams(0,-2,1));
         page.accept("Network");
-        new AlertDialog.Builder(this).setTitle(network+" · "+Conversations.contactName(contact))
-                .setView(outer).setNegativeButton("Close",null).show();
+        fullScreenPage(network+" · "+Conversations.contactName(contact),outer);
     }
     private void repeaterChoice(LinearLayout area,EditText command,Runnable run,String title,String value){
         area.addView(ui.pill(title,false,()->{command.setText(value);run.run();}),margins(-2,-2,0,2,0,2));
