@@ -9,7 +9,7 @@ Install this APK over the blue TEST application. The production package is separ
 
 ## Capture radio-gated screens with Windows
 
-Install Android SDK Platform Tools and Python 3 on Windows, with `adb` in PATH. Connect the Samsung over USB, enable USB debugging, and accept the phone's authorization prompt. Open KiekR and pair the radio normally. Pair the blue DualMesh app with its Pi in the usual way. Close permission prompts before running the captures. In PowerShell from the repository root:
+Install Android SDK Platform Tools and Python 3 on Windows, with `adb` in PATH. Connect the Samsung over USB, enable USB debugging, and accept the phone's authorization prompt. Open KiekR, review and respond to its Community rules if prompted, then pair the radio normally. Pair the blue DualMesh app with its Pi in the usual way. Close permission prompts before running the captures. In PowerShell from the repository root:
 
 ```powershell
 adb devices

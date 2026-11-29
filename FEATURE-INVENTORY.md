@@ -14,4 +14,11 @@ KiekR's [public documentation](https://kiekr.app/docs/) describes behavior that 
 | Widgets and MQTT | Home-screen widgets and optional MQTT observer | No corresponding Android widget or MQTT observer UI in this source revision | These are distinct product gaps for future work. |
 | Automation and administration | KiekR operator tooling centers on its connected companion and repeaters | Pi bot policies, preset management and interactive Pi SSH | These should remain in DualMesh even without equivalent KiekR screens. |
 
+The first emulator run opened the supplied KiekR APK at its Community rules agreement. The crawler recorded that screen and did not agree on the operator's behalf. The resulting comparison has no verified evidence for KiekR's interior screens. For a connected-device pass, open KiekR, review the agreement yourself if prompted, pair the radio, and run the Windows capture.
+
+DualMesh's broad emulator pass recorded the existing TEST APK and its signed in-place upgrade. It confirmed 24 of 25 route markers on the first pass. The focused audit verified that the remaining marker, Restart radio, appears after scrolling the radio-controls page. The upgrade's pairing hierarchy still showed the saved pairing.
+
+- [Broad before-and-after comparison](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/download/dualmesh-hub-test-comparison-1/comparison.md)
+- [Focused radio-controls and KiekR launch audit](https://github.com/BlackRabbitMesh/DualMesh-Android/actions/runs/46316937511)
+
 Use the comparison report's captured screen inventories, bounding boxes and palette samples to review UI groupings and find navigation gaps. Font family and size need a visual review. A missing control can also be a permission prompt, connection state, localization difference or a selector gap.
