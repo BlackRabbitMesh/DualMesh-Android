@@ -560,9 +560,14 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
                 val radio = stats.optString("radio")
                 val kinds = data.optJSONArray("kinds").objects().filter { it.optString("radio") == radio }
                 Group("$radio · ${stats.optInt("count")} retained") {
-                    SettingRow("Signals and traffic", "${stats.field("avg_rssi", " dBm")} · ${stats.field("avg_snr", " dB")} · ${stats.field("recent", "/min")}")
-                    SettingRow("Routing", "${stats.field("direct")} direct · ${stats.field("flood")} flood · ${stats.optInt("duplicates")} duplicates")
-                    if (kinds.isNotEmpty()) SettingRow("Packet types", kinds.joinToString(" · ") { "${it.optString("kind")} ${it.optInt("count")}" })
+                    Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("${stats.field("avg_rssi", " dBm")} RSSI · ${stats.field("avg_snr", " dB")} SNR · ${stats.field("recent", "/min")}",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("${stats.field("direct")} direct · ${stats.field("flood")} flood · ${stats.optInt("duplicates")} duplicates",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (kinds.isNotEmpty()) Text(kinds.joinToString(" · ") { "${it.optString("kind")} ${it.optInt("count")}" },
+                            style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
             items(data.optJSONArray("packets").objects(), key = { it.optLong("id") }) { packet ->
