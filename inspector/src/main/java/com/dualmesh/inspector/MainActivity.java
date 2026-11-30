@@ -6,6 +6,7 @@ public class MainActivity extends Activity {
  public void onCreate(Bundle b){super.onCreate(b);LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(32,48,32,32);setContentView(l);status=new TextView(this);status.setText("DualMesh Inspector — local capture only. Screenshots may contain private messages and locations. Review before sharing. No network upload.");l.addView(status);
  button(l,"Enable Inspector accessibility",()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
  button(l,"Start comparison",()->{if(Inspector.instance==null){status.setText("Enable Inspector accessibility first.");return;}Inspector.instance.begin();});
+ button(l,"Start guided deep capture",()->{if(Inspector.instance==null){status.setText("Enable Inspector accessibility first.");return;}Inspector.instance.beginGuided();status.setText("Guided capture active. Open KiekR or DualMesh TEST and browse screens. Return here to stop and export. Up to 100 changed screens.");});
  button(l,"Stop capture",()->{if(Inspector.instance!=null)Inspector.instance.stop();status.setText("Stopped. Export captured files below.");});
  button(l,"Export ZIP",()->{if(Inspector.instance!=null)Inspector.instance.stop();Intent i=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").putExtra(Intent.EXTRA_TITLE,"DualMesh-Inspector.zip");startActivityForResult(i,7);});
  }
