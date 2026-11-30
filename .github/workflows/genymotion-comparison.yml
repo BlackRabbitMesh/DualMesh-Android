@@ -1,0 +1,61 @@
+name: Genymotion existing-device comparison
+on:
+  workflow_dispatch:
+    inputs:
+      instance_uuid:
+        description: UUID of already-running isolated test device
+        required: true
+        type: string
+      stop_after:
+        description: Stop device after capture (unsaved changes may be lost)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: genymotion-reference
+  cancel-in-progress: false
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      INSTANCE_UUID: ${{ inputs.instance_uuid }}
+      GENYMOTION_API_TOKEN: ${{ secrets.GENYMOTION_API_TOKEN }}
+      STOP_AFTER: ${{ inputs.stop_after }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Connect existing device only
+        run: |
+          set -euo pipefail
+          [[ "$INSTANCE_UUID" =~ ^[0-9a-fA-F-]{36}$ ]]
+          test -n "$GENYMOTION_API_TOKEN"
+          pip install gmsaas
+          gmsaas config set android-sdk-path "$ANDROID_HOME"
+          gmsaas instances adbconnect --adb-serial-port 5557 "$INSTANCE_UUID"
+          adb -s localhost:5557 get-state
+          adb -s localhost:5557 shell pm path app.kiekr
+          adb -s localhost:5557 shell pm path com.dualmesh.hub.test
+      - name: Capture KiekR
+        run: |
+          timeout 420 python tools/android_comparison.py --serial localhost:5557 --app kiekr --run-label emulator-no-radio --reference-limit 24 --output evidence/kiekr
+      - name: Capture DualMesh
+        if: ${{ !cancelled() }}
+        run: |
+          timeout 420 python tools/android_comparison.py --serial localhost:5557 --app dualmesh --run-label emulator-no-radio --output evidence/dualmesh
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genymotion-comparison
+          path: evidence/
+          retention-days: 3
+      - name: Disconnect and optionally stop
+        if: always()
+        run: |
+          if command -v gmsaas >/dev/null && [[ "$INSTANCE_UUID" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+            gmsaas instances adbdisconnect "$INSTANCE_UUID" || true
+            if [[ "$STOP_AFTER" == true ]]; then
+              gmsaas instances stop "$INSTANCE_UUID"
+            fi
+          fi
