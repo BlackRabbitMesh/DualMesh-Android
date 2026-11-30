@@ -10,6 +10,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -23,38 +25,51 @@ internal fun ChannelsPage(model: MeshViewModel, radio: Radio) {
     var data by remember(radio) { mutableStateOf(JSONObject()) }
     var edit by remember(radio) { mutableStateOf<JSONObject?>(null) }
     var queued by remember(radio) { mutableStateOf(0L) }
+    var requesting by remember(radio) { mutableStateOf(false) }
     LaunchedEffect(radio) { while (true) { model.load(path) { data = it }.join(); delay(4_000) } }
     val status = data.optJSONArray("commands").objects().firstOrNull { it.optLong("id") == queued }
+    val slots = data.optJSONArray("channels").objects()
+    val commandState = status?.optString("state")
+    val waiting = requesting || (queued > 0 && commandState in listOf(null, "", "queued", "applying"))
     LazyColumn(contentPadding = PaddingValues(12.dp)) {
-        item { Text("${radio.label} channel slots", style = MaterialTheme.typography.titleMedium) }
-        if (queued > 0) item { SettingRow("Changes", status?.optString("state") ?: "Queued") }
-        items(data.optJSONArray("channels").objects(), key = { it.optInt("slot") }) { slot ->
+        item {
+            Text("${radio.label} channel slots", style = MaterialTheme.typography.titleMedium)
+            Text("Only slots reported by this radio appear here.", style = MaterialTheme.typography.bodySmall)
+        }
+        if (queued > 0) item { SettingRow("Changes", commandState?.replace('_', ' ') ?: "Awaiting radio status") }
+        if (slots.isEmpty()) item { SettingRow("No channel slots reported", "Confirm this radio is online and wait for readback.") }
+        items(slots, key = { it.optInt("slot") }) { slot ->
             val index = slot.optInt("slot")
             val name = slot.optString("name")
             SettingRow(if (name.isBlank()) "Empty slot $index" else name, "Slot $index",
-                if (index == 0) null else ({ edit = slot }))
+                if (index == 0 || waiting) null else ({ edit = slot }))
         }
     }
     edit?.let { slot ->
         var name by remember(slot) { mutableStateOf(slot.optString("name")) }
         var key by remember(slot) { mutableStateOf("") }
         val index = slot.optInt("slot")
+        val cleanName = name.trim()
+        val cleanKey = if (cleanName.startsWith("#")) "" else key.trim()
         AlertDialog(onDismissRequest = { edit = null }, title = { Text("${radio.label} · Slot $index") },
             text = { Column {
                 Text("Changes apply to this radio only.")
                 OutlinedTextField(name, { name = it }, label = { Text("Channel name or #hashtag") }, singleLine = true)
                 if (!name.startsWith("#")) OutlinedTextField(key, { key = it }, label = { Text("32 hexadecimal digits") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation())
-            } }, confirmButton = { TextButton(onClick = {
+            } }, confirmButton = { TextButton(enabled = !waiting && validChannelFields(cleanName, cleanKey), onClick = {
+                requesting = true
                 model.write(path, JSONObject().put("action", "channel").put("confirm", true)
-                    .put("slot", index).put("name", name.trim()).put("secret", if (name.startsWith("#")) "" else key.trim())
+                    .put("slot", index).put("name", cleanName).put("secret", cleanKey)
                     .put("require_empty", slot.optString("name").isEmpty())) { queued = it.optLong("id"); edit = null }
+                    .invokeOnCompletion { requesting = false }
             }) { Text("Apply on ${radio.label}") } }, dismissButton = {
                 Row {
-                    if (slot.optString("name").isNotEmpty()) TextButton(onClick = {
+                    if (slot.optString("name").isNotEmpty()) TextButton(enabled = !waiting, onClick = {
+                        requesting = true
                         model.write(path, JSONObject().put("action", "remove_channel").put("confirm", true).put("slot", index)) {
                             queued = it.optLong("id"); edit = null
-                        }
+                        }.invokeOnCompletion { requesting = false }
                     }) { Text("Remove") }
                     TextButton(onClick = { edit = null }) { Text("Cancel") }
                 }
@@ -62,63 +77,129 @@ internal fun ChannelsPage(model: MeshViewModel, radio: Radio) {
     }
 }
 
+internal fun validChannelFields(name: String, key: String): Boolean =
+    name.isNotBlank() && '\u0000' !in name && name.toByteArray().size <= 31 &&
+        if (name.startsWith("#")) name.length > 1 && key.isEmpty() else key.matches(Regex("[a-fA-F0-9]{32}"))
+
 @Composable
 internal fun BotsPage(model: MeshViewModel, radio: Radio) {
     val path = "/api/rules/${radio.label}"
-    var rules by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var rules by remember(radio) { mutableStateOf<List<JSONObject>?>(null) }
     var activity by remember(radio) { mutableStateOf<JSONObject?>(null) }
     var channels by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var library by remember(radio) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var editing by remember(radio) { mutableStateOf<JSONObject?>(null) }
     var busy by remember(radio) { mutableStateOf(false) }
     var policy by remember(radio) { mutableStateOf<JSONObject?>(null) }
+    var section by remember(radio) { mutableStateOf("Rules") }
     var remove by remember(radio) { mutableStateOf(false) }
+    var revision by remember(radio) { mutableIntStateOf(0) }
     fun load() {
-        model.load(path) { rules = it.optJSONArray("rules").objects() }
+        val request = ++revision
+        model.load(path) {
+            if (request == revision) rules = it.optJSONArray("rules").objects()
+        }
         model.load("/api/bot-activity/${radio.label}") { activity = it }
         model.load("/api/radio/${radio.label}") { channels = it.optJSONArray("channels").objects() }
-        model.load("/api/bot-library") { library = it.optJSONArray("templates").objects() }
+        model.load("/api/bot-library?radio=${radio.label}") { library = it.optJSONArray("templates").objects() }
     }
     LaunchedEffect(radio) { load() }
     fun save(changed: List<JSONObject>) {
-        val array = JSONArray()
-        changed.forEach { r ->
-            array.put(JSONObject().put("trigger", r.optString("trigger")).put("reply", r.optString("reply"))
-                .put("enabled", r.optBoolean("enabled", r.optInt("enabled") == 1))
-                .put("channel", r.opt("channel") ?: JSONObject.NULL))
-        }
+        revision++
         busy = true
-        model.write(path, JSONObject().put("rules", array)) { editing = null; load() }.invokeOnCompletion { busy = false }
+        model.write(path, JSONObject().put("rules", botRulesPayload(changed))) {
+            rules = changed
+            editing = null
+            load()
+        }.invokeOnCompletion { busy = false }
     }
-    LazyColumn(contentPadding = PaddingValues(12.dp)) {
-        item {
-            Text("${radio.label} automation", style = MaterialTheme.typography.titleMedium)
-            SettingRow("Response limits", "Cooldown, reply limit and private replies") {
-                model.load("/api/bot-policy/${radio.label}") { policy = it }
+    val configured = rules.orEmpty()
+    Column {
+        Segments(listOf("Rules", "Library", "Activity"), section) {
+            section = it
+            load()
+        }
+        LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            item {
+                Text("${radio.label} automation", style = MaterialTheme.typography.titleMedium)
+                Text("Rules run on the paired Pi and use only the selected radio.",
+                    style = MaterialTheme.typography.bodySmall)
             }
-        }
-        items(rules, key = { it.optString("trigger") }) { rule ->
-            ListItem(headlineContent = { Text(rule.optString("trigger")) }, supportingContent = {
-                Text(rule.optInt("channel", -1).let { slot ->
-                    channels.firstOrNull { it.optInt("slot") == slot }?.optString("name") ?: if (slot < 0) "Any channel" else "Slot $slot"
-                })
-            }, modifier = Modifier.clickable { editing = rule }, trailingContent = {
-                Switch(rule.optInt("enabled") == 1, enabled = !busy, onCheckedChange = { enabled ->
-                    save(rules.map { if (it === rule) JSONObject(it.toString()).put("enabled", enabled) else it })
-                })
-            })
-        }
-        item { TextButton(onClick = { editing = JSONObject() }) { Text("Add custom rule") } }
-        item { Text("Templates", Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium) }
-        items(library.filter { it.optBoolean("available") && it.optString("id") != "custom" }) { template ->
-            val id = template.optString("id")
-            SettingRow("!$id", "Install disabled template") {
-                model.write("/api/bot-library/${radio.label}", JSONObject().put("id", id).put("trigger", "!$id")) { load() }
+            when (section) {
+                "Rules" -> {
+                    item {
+                        Group("Rule controls") {
+                            SettingRow("Response limits", "Cooldown, reply limit and private replies") {
+                                model.load("/api/bot-policy/${radio.label}") { policy = it }
+                            }
+                            SettingRow("Add custom rule", "Create a command and a text reply",
+                                if (rules != null && !busy) ({ editing = JSONObject() }) else null)
+                        }
+                    }
+                    if (configured.isEmpty()) item {
+                        SettingRow(if (rules == null) "Rules unavailable" else "No saved rules",
+                            if (rules == null) "Check the Pi connection, then refresh." else "Add a custom rule or install a command from the library.")
+                    }
+                    items(configured, key = { it.optString("trigger") }) { rule ->
+                        val trigger = rule.optString("trigger")
+                        val enabled = botRuleEnabled(rule)
+                        val channel = botChannelLabel(channels, rule.optInt("channel", -1))
+                        ListItem(headlineContent = { Text(trigger) },
+                            supportingContent = { Text("$channel · ${if (enabled) "Enabled" else "Disabled"}") },
+                            modifier = Modifier.clickable(enabled = !busy) { editing = rule }, trailingContent = {
+                                Switch(enabled, enabled = !busy, modifier = Modifier.semantics {
+                                    contentDescription = "Enable $trigger on ${radio.label}"
+                                }, onCheckedChange = { enabledNow ->
+                                    save(configured.map { if (it === rule) JSONObject(it.toString()).put("enabled", enabledNow) else it })
+                                })
+                            })
+                    }
+                }
+                "Library" -> {
+                    item {
+                        Text("Install the commands you want to use. New commands start disabled.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (library.isEmpty()) item { SettingRow("Library unavailable", "Check the Pi connection, then refresh.") }
+                    items(library.filter { it.optString("id") != "custom" }.sortedBy { it.optString("id") },
+                        key = { it.optString("id") }) { template ->
+                        val id = template.optString("id")
+                        val installed = configured.firstOrNull {
+                            it.optString("template_id") == id || it.optString("trigger") == "!$id"
+                        }
+                        val available = template.optBoolean("available")
+                        val caption = listOf(template.optString("reply"), when {
+                            installed != null -> "Installed"
+                            available -> "Install disabled template"
+                            else -> "Requires weather configuration on the Pi"
+                        }).filter { it.isNotBlank() }.joinToString(" · ")
+                        SettingRow("!$id", caption,
+                            if (rules != null && installed == null && available && !busy) ({
+                                busy = true
+                                model.write("/api/bot-library/${radio.label}",
+                                    JSONObject().put("id", id).put("trigger", "!$id")) { load() }
+                                    .invokeOnCompletion { busy = false }
+                            }) else null)
+                    }
+                }
+                else -> {
+                    val recent = activity?.optJSONArray("recent").objects()
+                    if (recent.isEmpty()) item {
+                        SettingRow(if (activity == null) "Activity unavailable" else "No recent replies",
+                            if (activity == null) "Check the Pi connection, then refresh." else "The Pi records recent matching commands here.")
+                    }
+                    items(recent) { event ->
+                        val channel = if (event.isNull("channel")) "Direct reply" else botChannelLabel(channels, event.optInt("channel", -1))
+                        val stamp = event.optDouble("at").takeIf { it.isFinite() && it > 0 }?.let {
+                            java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                                .format(java.util.Date((it * 1000).toLong()))
+                        }
+                        SettingRow(event.optString("trigger"),
+                            listOfNotNull(stamp, channel, event.optString("status").takeIf { it.isNotBlank() }).joinToString(" · "))
+                    }
+                }
             }
-        }
-        item { Text("Recent activity", Modifier.padding(8.dp), style = MaterialTheme.typography.titleMedium) }
-        items(activity?.optJSONArray("recent").objects()) { event ->
-            SettingRow(event.optString("trigger"), event.optString("status"))
+            item { TextButton(onClick = ::load, enabled = !busy) { Text("Refresh") } }
         }
     }
     policy?.let { snapshot ->
@@ -146,13 +227,14 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
         }) { Text("Save") } }, dismissButton = { TextButton(onClick = { policy = null }) { Text("Cancel") } })
     }
     editing?.let { original ->
+        val builtIn = !original.isNull("template_id") && original.optString("template_id").isNotBlank()
         var trigger by remember(original) { mutableStateOf(original.optString("trigger")) }
         var reply by remember(original) { mutableStateOf(original.optString("reply")) }
         var slot by remember(original) { mutableIntStateOf(original.optInt("channel", -1)) }
         var options by remember(original) { mutableStateOf(false) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text("Bot rule") }, text = { Column {
-            OutlinedTextField(trigger, { trigger = it }, label = { Text("Command, e.g. !hello") }, singleLine = true)
-            OutlinedTextField(reply, { reply = it }, label = { Text("Reply") })
+            OutlinedTextField(trigger, { trigger = it }, label = { Text("Command, e.g. !hello") }, singleLine = true, readOnly = builtIn)
+            OutlinedTextField(reply, { reply = it }, label = { Text(if (builtIn) "Built-in reply summary" else "Reply") }, readOnly = builtIn)
             Box {
                 TextButton(onClick = { options = true }) { Text(if (slot < 0) "Any channel" else channels.firstOrNull {
                     it.optInt("slot") == slot
@@ -167,9 +249,18 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
                 }
             }
         } }, confirmButton = { TextButton(enabled = !busy, onClick = {
-            val edited = JSONObject().put("trigger", trigger).put("reply", reply).put("enabled", original.optInt("enabled") == 1)
-                .put("channel", if (slot < 0) JSONObject.NULL else slot)
-            save(rules.filter { it !== original } + edited)
+            val cleanTrigger = trigger.trim()
+            val cleanReply = reply.trim()
+            val existingTrigger = original.optString("trigger")
+            if (!cleanTrigger.matches(Regex("![\\p{L}\\p{N}_-]{1,40}")) ||
+                configured.any { it.optString("trigger") == cleanTrigger && cleanTrigger != existingTrigger } ||
+                cleanReply.isBlank() || cleanReply.startsWith("!") || cleanReply.toByteArray().size > 120) {
+                model.fail("Enter a unique !command and a text reply of up to 120 bytes.")
+            } else {
+                val edited = JSONObject(original.toString()).put("trigger", cleanTrigger).put("reply", cleanReply)
+                    .put("enabled", botRuleEnabled(original)).put("channel", if (slot < 0) JSONObject.NULL else slot)
+                save(configured.filter { it.optString("trigger") != existingTrigger } + edited)
+            }
         }) { Text("Save") } }, dismissButton = {
             Row {
                 if (original.has("trigger")) TextButton(enabled = !busy, onClick = { remove = true }) { Text("Delete rule") }
@@ -177,9 +268,25 @@ internal fun BotsPage(model: MeshViewModel, radio: Radio) {
             }
         })
         if (remove) AlertDialog(onDismissRequest = { remove = false }, title = { Text("Delete ${original.optString("trigger")}?") },
-            confirmButton = { TextButton(onClick = { remove = false; save(rules.filter { it !== original }) }) { Text("Delete") } },
+            confirmButton = { TextButton(onClick = { remove = false; save(configured.filter { it.optString("trigger") != original.optString("trigger") }) }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { remove = false }) { Text("Cancel") } })
     }
+}
+
+internal fun botRuleEnabled(rule: JSONObject): Boolean =
+    rule.optBoolean("enabled", rule.optInt("enabled") == 1)
+
+internal fun botRulesPayload(rules: List<JSONObject>): JSONArray = JSONArray().apply {
+    rules.forEach { rule ->
+        put(JSONObject().put("trigger", rule.optString("trigger")).put("reply", rule.optString("reply"))
+            .put("enabled", botRuleEnabled(rule)).put("channel", rule.opt("channel") ?: JSONObject.NULL))
+    }
+}
+
+internal fun botChannelLabel(channels: List<JSONObject>, slot: Int): String {
+    if (slot < 0) return "Any channel"
+    return channels.firstOrNull { it.optInt("slot", -1) == slot }?.optString("name")
+        ?.takeIf { it.isNotBlank() } ?: "Slot $slot"
 }
 
 @Composable

@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,30 +69,42 @@ class ComposeActivity : ComponentActivity() {
                 }
             }
             val dark = state.theme == "Dark" || state.theme == "System" && isSystemInDarkTheme()
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(
-                primary = Color(0xFF81E69D), onPrimary = Color(0xFF10321C),
-                background = Color(0xFF101211), onBackground = Color(0xFFF0F2F0),
-                surface = Color(0xFF151715), onSurface = Color(0xFFF0F2F0),
-                surfaceVariant = Color(0xFF212522), onSurfaceVariant = Color(0xFFB9C5BC),
-                surfaceContainer = Color(0xFF1A1D1B), surfaceContainerLow = Color(0xFF141714),
-                surfaceContainerHigh = Color(0xFF222622), outline = Color(0xFF77837A),
-                outlineVariant = Color(0xFF333C35), secondaryContainer = Color(0xFF254A30),
-                onSecondaryContainer = Color(0xFFE0F8E5)
-            ) else lightColorScheme(
-                primary = Color(0xFF236940), onPrimary = Color.White,
-                background = Color(0xFFF9FAF8), onBackground = Color(0xFF1B221D),
-                surface = Color(0xFFF9FAF8), onSurface = Color(0xFF1B221D),
-                surfaceVariant = Color(0xFFEAF0EA), onSurfaceVariant = Color(0xFF425247),
-                surfaceContainer = Color(0xFFF0F4EF), surfaceContainerLow = Color(0xFFF2F5F1),
-                surfaceContainerHigh = Color(0xFFE7EEE7), outline = Color(0xFF66766A),
-                outlineVariant = Color(0xFFD3DCD4), secondaryContainer = Color(0xFFD5ECDD),
-                onSecondaryContainer = Color(0xFF123D22)
-            )) {
+            MaterialTheme(colorScheme = hubColors(dark)) {
                 MeshApp(model, state, initial, dark)
             }
         }
     }
 }
+
+internal fun hubColors(dark: Boolean): ColorScheme = if (dark) darkColorScheme(
+    primary = Color(0xFF81E69D), onPrimary = Color(0xFF10321C),
+    primaryContainer = Color(0xFF244A2F), onPrimaryContainer = Color(0xFFDCF5E1),
+    secondary = Color(0xFFB3CDB8), onSecondary = Color(0xFF20372A),
+    tertiary = Color(0xFFABCDBF), onTertiary = Color(0xFF193528),
+    tertiaryContainer = Color(0xFF2A4637), onTertiaryContainer = Color(0xFFCCEBDD),
+    surfaceTint = Color(0xFF81E69D),
+    background = Color(0xFF101211), onBackground = Color(0xFFF0F2F0),
+    surface = Color(0xFF151715), onSurface = Color(0xFFF0F2F0),
+    surfaceVariant = Color(0xFF212522), onSurfaceVariant = Color(0xFFB9C5BC),
+    surfaceContainer = Color(0xFF1A1D1B), surfaceContainerLow = Color(0xFF141714),
+    surfaceContainerHigh = Color(0xFF222622), outline = Color(0xFF77837A),
+    outlineVariant = Color(0xFF333C35), secondaryContainer = Color(0xFF254A30),
+    onSecondaryContainer = Color(0xFFE0F8E5)
+) else lightColorScheme(
+    primary = Color(0xFF236940), onPrimary = Color.White,
+    primaryContainer = Color(0xFFC5EBCF), onPrimaryContainer = Color(0xFF153B23),
+    secondary = Color(0xFF456250), onSecondary = Color.White,
+    tertiary = Color(0xFF416655), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFCEEBDD), onTertiaryContainer = Color(0xFF173E2F),
+    surfaceTint = Color(0xFF236940),
+    background = Color(0xFFF9FAF8), onBackground = Color(0xFF1B221D),
+    surface = Color(0xFFF9FAF8), onSurface = Color(0xFF1B221D),
+    surfaceVariant = Color(0xFFEAF0EA), onSurfaceVariant = Color(0xFF425247),
+    surfaceContainer = Color(0xFFF0F4EF), surfaceContainerLow = Color(0xFFF2F5F1),
+    surfaceContainerHigh = Color(0xFFE7EEE7), outline = Color(0xFF66766A),
+    outlineVariant = Color(0xFFD3DCD4), secondaryContainer = Color(0xFFD5ECDD),
+    onSecondaryContainer = Color(0xFF123D22)
+)
 
 private data class Destination(val route: String, val name: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
 private val destinations = listOf(
@@ -100,7 +114,7 @@ private val destinations = listOf(
 )
 private val networks = listOf("Both", "USA", "Philly")
 private fun Dashboard.visible(radio: Radio) = network == "Both" || network == radio.label
-private fun shortTime(value: Long) = if (value > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) else ""
+internal fun shortTime(value: Long) = if (value > 0) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(value)) else ""
 internal fun JSONObject.field(key: String, unit: String = "") = if (isNull(key)) "Unavailable" else optString(key) + unit
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -188,6 +202,8 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
             composable("radios") { LocalRadios(state, model::network) { controller.navigate("radio/$it") } }
             composable("settings") {
                 LazyColumn(contentPadding = PaddingValues(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    item { Text("Settings", Modifier.padding(horizontal = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.titleLarge) }
                     item { Group("Connection and security") {
                         SettingRow("Pi connection", if (state.paired) "Paired to ${state.origin}" else "Pair a phone", { controller.navigate("pair") })
                         SettingRow("Pi Terminal", "Saved SSH profiles and interactive sessions", {
@@ -249,7 +265,7 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                     val name = state.nodes.firstOrNull { it.radio == radio && it.key == address }?.name ?: Conversations.shortKey(address)
                     ChatRow(ref, Conversations.Thread(false, address, name), false, address.matches(Regex("[0-9a-f]{64}")))
                 }
-                if (row != null) ChatPage(row, model, state.origin) else Text("Conversation unavailable", Modifier.padding(16.dp))
+                if (row != null) ChatPage(row, model, state.origin, state.paired, state.piReachable) { controller.navigate("pair") } else Text("Conversation unavailable", Modifier.padding(16.dp))
             }
             composable("repeater/{radio}/{key}", arguments) { entry ->
                 val radio = Radio.valueOf(entry.arguments?.getString("radio") ?: "USA")
@@ -324,7 +340,8 @@ internal fun Group(title: String, content: @Composable ColumnScope.() -> Unit) {
 @Composable
 internal fun SettingRow(title: String, caption: String, action: (() -> Unit)? = null) {
     ListItem(headlineContent = { Text(title, maxLines = 2) }, supportingContent = { Text(caption) },
-        modifier = if (action == null) Modifier else Modifier.clickable(onClick = action),
+        trailingContent = if (action == null) null else ({ Icon(Icons.Default.KeyboardArrowRight, null) }),
+        modifier = if (action == null) Modifier else Modifier.clickable(role = Role.Button, onClick = action),
         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
 }
 
@@ -346,6 +363,8 @@ internal fun Chips(values: List<String>) {
 private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (String) -> Unit, pair: () -> Unit, open: (ThreadRef) -> Unit) {
     var filter by remember { mutableStateOf("All") }
     var search by remember { mutableStateOf("") }
+    var showSearch by remember { mutableStateOf(false) }
+    val searchFocus = remember { FocusRequester() }
     var options by remember { mutableStateOf<ThreadRef?>(null) }
     val preferencesRevision = state.revision
     val rows = state.chats.filter { row ->
@@ -358,8 +377,18 @@ private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
     }.sortedWith(chatOrder { model.preference(it, "pin") })
     Column {
         Segments(networks, state.network, network)
-        Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it }
-        SearchField(search, { search = it }, "Search conversations")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Segments(listOf("All", "Channels", "Direct", "Rooms"), filter) { filter = it } }
+            IconButton(onClick = {
+                showSearch = !showSearch
+                if (!showSearch) search = ""
+            }) { Icon(if (showSearch) Icons.Default.Close else Icons.Default.Search,
+                if (showSearch) "Close conversation search" else "Search conversations") }
+        }
+        if (showSearch) {
+            SearchField(search, { search = it }, "Search conversations", Modifier.focusRequester(searchFocus))
+            LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+        }
         if (!state.paired) TextButton(pair, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Pair with the Pi to send") }
         if (rows.isEmpty()) {
             Text(if (search.isNotBlank()) "No conversations match your search." else "No conversations in this view.",
@@ -401,15 +430,16 @@ private fun Avatar(text: String) {
 }
 
 @Composable
-private fun SearchField(search: String, edit: (String) -> Unit, label: String) {
+private fun SearchField(search: String, edit: (String) -> Unit, label: String, modifier: Modifier = Modifier) {
     OutlinedTextField(search, edit, singleLine = true, label = { Text(label) },
         leadingIcon = { Icon(Icons.Default.Search, null) },
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
+        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp))
 }
 
 @Composable
-private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
+private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String, paired: Boolean,
+                     reachable: Boolean?, pair: () -> Unit) {
     var text by remember(origin, row.ref) { mutableStateOf(model.draft(row.ref)) }
     val sending by model.sending.collectAsStateWithLifecycle()
     val messages = row.thread.messages.asReversed()
@@ -420,7 +450,8 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("${row.thread.title} · ${row.ref.radio.label}", Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium)
-            TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("Jump to newest") }
+            if (listState.firstVisibleItemIndex > 0)
+                TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("Jump to newest") }
         }
         LazyColumn(state = listState, modifier = Modifier.weight(1f), reverseLayout = true,
             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Bottom)) {
@@ -438,11 +469,16 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
                 }
             }
         }
-        if (!row.writable) Text("This conversation is read-only", Modifier.padding(12.dp))
-        else Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        when {
+            !row.writable -> Text("This conversation is read-only", Modifier.padding(12.dp))
+            !paired -> TextButton(pair, Modifier.padding(horizontal = 8.dp)) { Text("Pair with the Pi to send") }
+            reachable == false -> Text("Pi connection unavailable. Your draft is saved.",
+                Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall)
+        }
+        if (row.writable) Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(text, { text = it; model.draft(row.ref, it) }, modifier = Modifier.weight(1f),
                 label = { Text("Message") }, shape = RoundedCornerShape(22.dp), maxLines = 4, supportingText = { Text("${text.toByteArray().size}/120 bytes") })
-            IconButton(onClick = { model.send(row, text) { text = "" } }, enabled = !sending && text.isNotBlank() && text.trim().toByteArray().size <= 120) {
+            IconButton(onClick = { model.send(row, text) { text = "" } }, enabled = paired && reachable != false && !sending && text.isNotBlank() && text.trim().toByteArray().size <= 120) {
                 Icon(Icons.Default.Send, "Send message")
             }
         }
@@ -475,7 +511,17 @@ private fun NodeDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
             "$label ${if (index == 0) visible.size else visible.count { it.data.optInt("type") == index }}"
         }
         Segments(withCounts, withCounts[types.indexOf(type)]) { type = types[withCounts.indexOf(it)] }
-        LazyColumn {
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Person, null, tint = MaterialTheme.colorScheme.primary)
+                    Text(if (query.isNotBlank()) "No matching nodes" else if (type == "All") "No nodes heard yet" else "No ${type.lowercase()} heard yet",
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(if (query.isNotBlank()) "Try a different name or public key." else "Nodes appear as the Pi receives their adverts.",
+                        style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+            }
+        } else LazyColumn {
             listOf("Favorites", "Live · last 15 minutes", "Recently heard", "Older or unknown").forEach { group ->
                 val entries = groups[group].orEmpty()
                 if (entries.isNotEmpty()) {
@@ -657,7 +703,13 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
                 }
             }) { Text("Export CSV") }
         }
-        LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp)) {
+        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 12.dp)) {
+            if (data.optJSONArray("packets").objects().none { state.network == "Both" || it.optString("radio") == state.network }) {
+                item {
+                    SettingRow("No packets in this view",
+                        if (paused) "Resume to update traffic." else "Try another radio or search. Only packets received by the Pi appear here.")
+                }
+            }
             items(data.optJSONArray("stats").objects().filter { state.network == "Both" || it.optString("radio") == state.network }) { stats ->
                 val radio = stats.optString("radio")
                 val kinds = data.optJSONArray("kinds").objects().filter { it.optString("radio") == radio }

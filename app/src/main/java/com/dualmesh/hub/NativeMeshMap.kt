@@ -6,6 +6,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -81,6 +83,10 @@ internal fun mapStyle(origin: String, dark: Boolean, base: Int): String = when (
     else -> mapStyleUri(dark)
 }
 
+/** MapLibre treats URI and JSON styles differently. Local modes contain style documents. */
+internal fun mapStyleBuilder(style: String): Style.Builder =
+    if (style.startsWith("{")) Style.Builder().fromJson(style) else Style.Builder().fromUri(style)
+
 private fun emptyFeatureCollection(): String =
     JSONObject().put("type", "FeatureCollection").put("features", JSONArray()).toString()
 
@@ -130,7 +136,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     }
     LaunchedEffect(map, dark, state.origin, base) {
         style = null
-        map?.setStyle(mapStyle(state.origin, dark, base)) { loaded ->
+        map?.setStyle(mapStyleBuilder(mapStyle(state.origin, dark, base))) { loaded ->
             loaded.addSource(GeoJsonSource("mesh-points", GeoJsonOptions().withCluster(true).withClusterRadius(42)))
             loaded.addSource(GeoJsonSource("mesh-routes"))
             loaded.addSource(GeoJsonSource("mesh-coverage"))
@@ -152,6 +158,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
             style = loaded
         }
     }
+    LaunchedEffect(state.origin, state.network, query, type) { selected = null }
     LaunchedEffect(style, features, coverage) {
         style?.getSourceAs<GeoJsonSource>("mesh-points")?.setGeoJson(features.points)
         style?.getSourceAs<GeoJsonSource>("mesh-routes")?.setGeoJson(features.routes)
@@ -161,31 +168,37 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     Column {
         Segments(listOf("Both", "USA", "Philly"), state.network, choose)
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(query, { query = it }, label = { Text("Find map node") }, singleLine = true, modifier = Modifier.weight(1f))
-            var expanded by remember { mutableStateOf(false) }
+            OutlinedTextField(query, { query = it }, label = { Text("Find map node") }, singleLine = true,
+                shape = MaterialTheme.shapes.large, modifier = Modifier.weight(1f))
+            var layersExpanded by remember { mutableStateOf(false) }
             val roles = listOf("All types", "Companions", "Repeaters", "Rooms", "Sensors")
-            Box {
-                TextButton(onClick = { expanded = true }) { Text(roles[type]) }
-                DropdownMenu(expanded, { expanded = false }) {
-                    roles.forEachIndexed { index, label ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { type = index; expanded = false })
-                    }
-                }
-            }
-            var baseExpanded by remember { mutableStateOf(false) }
             val bases = listOf("Online", "Pi tiles", "Mesh only", "Satellite", "Light")
             Box {
-                TextButton(onClick = { baseExpanded = true }) { Text("Base: ${bases[base]}") }
-                DropdownMenu(baseExpanded, { baseExpanded = false }) {
+                TextButton(onClick = { layersExpanded = true }) { Text("Layers") }
+                DropdownMenu(layersExpanded, { layersExpanded = false }) {
+                    Text("Node types", Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium)
+                    roles.forEachIndexed { index, label ->
+                        DropdownMenuItem(text = { Text(label) },
+                            trailingIcon = { if (type == index) Text("✓") },
+                            onClick = { type = index; layersExpanded = false })
+                    }
+                    HorizontalDivider()
+                    Text("Base map", Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelMedium)
                     bases.forEachIndexed { index, label ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { base = index; baseExpanded = false })
+                        DropdownMenuItem(text = { Text(label) },
+                            trailingIcon = { if (base == index) Text("✓") },
+                            onClick = { base = index; layersExpanded = false })
                     }
                 }
             }
         }
-        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Switch(coverage, { coverage = it })
-            Text("Coverage halos")
+        Row(Modifier.padding(horizontal = 8.dp).heightIn(min = 48.dp)
+            .toggleable(value = coverage, role = Role.Switch, onValueChange = { coverage = it }),
+            verticalAlignment = Alignment.CenterVertically) {
+            Switch(coverage, onCheckedChange = null)
+            Text("Coverage halos", Modifier.padding(horizontal = 8.dp))
         }
         if (base == 1) Text("Using Pi local tiles", style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 8.dp))

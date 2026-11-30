@@ -25,7 +25,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 fun install(activity: TerminalActivity, terminal: WebView, dark: Boolean, status: State<String>) {
     activity.enableEdgeToEdge()
     activity.setContent {
-        MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        MaterialTheme(colorScheme = hubColors(dark)) {
             Surface(Modifier.fillMaxSize()) {
                 Column(Modifier.systemBarsPadding().imePadding()) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
