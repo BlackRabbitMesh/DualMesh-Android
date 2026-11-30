@@ -1,6 +1,6 @@
 # DualMesh HUB
 
-Active work happens on `dualmesh-hub-development`, the native Android HUB client for the Pi-mediated USA/Philly radio setup. See [PROJECT_STATUS.md](PROJECT_STATUS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md) and [TESTING.md](TESTING.md) for verified state and hardware boundaries. The instructions below describe the historical Build 6 release and are retained for operators of that build; they do not promote a new production release.
+Active work happens on `dualmesh-hub-development`, the native Android HUB client for the Pi-mediated USA/Philly radio setup. See [PROJECT_STATUS.md](PROJECT_STATUS.md), [ARCHITECTURE.md](ARCHITECTURE.md), [ROADMAP.md](ROADMAP.md), [TESTING.md](TESTING.md), [FEATURE-PARITY-REPORT.md](FEATURE-PARITY-REPORT.md) and [PHYSICAL-EVIDENCE.md](PHYSICAL-EVIDENCE.md) for verified state, parity findings and hardware boundaries. The instructions below describe the historical Build 6 release and are retained for operators of that build; they do not promote a new production release.
 
 1. Download the Android APK, Pi archive and SHA-256 manifest from [Build 6](https://github.com/BlackRabbitMesh/DualMesh-Android/releases/tag/dualmesh-hub-build-6).
 2. Verify downloads with `sha256sum -c SHA256SUMS --ignore-missing`. Save your Pi address and previous APK. If Android reports a signing conflict, uninstall the previous app before installing. Uninstall clears phone-only history, settings, credentials and drafts. Pi history remains intact.

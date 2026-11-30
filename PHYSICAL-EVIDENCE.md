@@ -27,6 +27,21 @@ The physical DualMesh inventory captured `chats`, `nodes`, `map`, `radios` and `
 
 The capture labelled `radios` used `My Nodes` as its visible marker, while the compact-width capture lacked the expected `Radios` label. The current comparator resolves the shipped `ComposeActivity`, checks the compact `Radios` label explicitly, and verifies route-specific content instead of trusting a tab label alone.
 
+## Sanitized capture matrix
+
+All seven PNG captures are 1080x2340 and byte-identical to their archive entries. No private address, port, key, node identity, or message body is reproduced below.
+
+| Capture | Visible content | Parity assessment |
+| --- | --- | --- |
+| KiekR `route-00` | Interior chat directory; `All`/`Channels`/`Direct`/`Rooms` filters, search and more menus, muted and unread rows, relative timestamps, channel/public/direct rows, bottom `Chats`/`Nodes`/`Map`/`My node`/`Settings` navigation | Strongest physical evidence for KiekR's chat organization and nested tab affordances. |
+| DualMesh `chats` and `compact-radio-label` | `Both`/`USA`/`Philly` scope, dual reception header, **My Nodes** selected, radio cards with firmware/battery/LoRa readings; compact capture expected `Radios` | Mislabelled captures: they verify radio dashboard content, not conversations. Current compact-label and content assertions correct the ambiguity. |
+| DualMesh `nodes` | Search, `All 6`/`Chats 3`/`Repeaters 2`/`Rooms 0`/`Sensors 0`, recently heard/older groups, favorites, signal/path lines | Node organization is present and richer than KiekR's captured nav label; KiekR node detail was not captured. |
+| DualMesh `map` | MapLibre canvas, `Find map node`, `All types`, attribution, `Fit nodes` and `My location` disabled | Map shell and controls are present; no positions or GPS fix in this capture, so live map behavior remains unverified. |
+| DualMesh `radios` | Two radio cards, offline/public-key-unavailable states, raw HTTPS timeout text | Present enhanced dual-radio dashboard. The current source labels stale values as unavailable instead of presenting them as live telemetry. |
+| DualMesh `radio-settings` | `Active preset unavailable`, frequency/bandwidth/spreading factor/coding rate fields, `Choose preset`, `Review radio change`, `Additional radio controls` | Preset, custom-configuration and control entry points are present; dialogs and second screens were not captured. |
+
+The DualMesh inventory marks 20 routes unavailable, including conversation detail, node detail, repeater, channels, bots, traffic, packet detail, GPS/notifications, coverage, pairing, terminal and preset dialogs. Those are source-and-fixture backed, not physically evidenced by this archive.
+
 ## What this evidence does and does not prove
 
 It proves that the physical Samsung phone reached those screens and that the noted label nesting/stale-state behavior was observed on that device at that time. It does not prove RF delivery, ACKs, USB re-enumeration, field GPS, or live Pi SSH behavior. The archive is historical evidence, not a current hardware acceptance run for the new signer bootstrap.

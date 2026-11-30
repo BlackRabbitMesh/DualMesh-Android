@@ -24,6 +24,11 @@ public class MeshService extends Service {
     @Override public IBinder onBind(Intent intent) { return null; }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
+        String origin = currentOrigin();
+        if (!allowed(origin)) {
+            stop("Background connection stopped");
+            return START_NOT_STICKY;
+        }
         if (running) return START_STICKY;
         notifications = getSystemService(NotificationManager.class);
         notifications.createNotificationChannel(new NotificationChannel("connection", "Mesh connection", NotificationManager.IMPORTANCE_LOW));
@@ -45,8 +50,25 @@ public class MeshService extends Service {
         return HubClient.request(origin, path, "GET", null);
     }
 
+    private String currentOrigin() {
+        return getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
+    }
+
     private boolean originChanged(String origin) {
-        return !origin.equals(getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN));
+        return !origin.equals(currentOrigin());
+    }
+
+    private boolean allowed(String origin) {
+        return getSharedPreferences("hub", 0).getBoolean("mesh_enabled", true)
+                && !HubClient.deviceCredential.apply(origin).isEmpty();
+    }
+
+    boolean allowedForTest() { return allowed(currentOrigin()); }
+
+    private void stop(String status) {
+        running = false;
+        getSharedPreferences("hub", 0).edit().putString("mesh_status", status).apply();
+        stopSelf();
     }
 
     void pollOnceForTest() {
@@ -57,12 +79,17 @@ public class MeshService extends Service {
 
     private void poll() {
         boolean success = true;
-        String origin = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
+        String origin = currentOrigin();
+        if (!allowed(origin)) {
+            stop("Background connection stopped");
+            return;
+        }
+        if (notifications == null) notifications = getSystemService(NotificationManager.class);
         HubStore store = HubStore.get(this);
         boolean checkDiscovery=android.os.SystemClock.elapsedRealtime()>=nextDiscovery;
         if(checkDiscovery)nextDiscovery=android.os.SystemClock.elapsedRealtime()+30_000;
         for (String radio : HubClient.NETWORKS) {
-            if (!running || originChanged(origin)) return;
+            if (!running || originChanged(origin) || !allowed(origin)) return;
             String scope = origin + "|" + radio;
             try {
                 for (int pages = 0; running && pages < 5; pages++) {
@@ -70,7 +97,7 @@ public class MeshService extends Service {
                     String path = "/api/sync/" + radio + "?watch=" + store.pendingIds(scope);
                     if (cursor >= 0) path += "&after=" + cursor;
                     JSONObject response = request(origin, path);
-                    if (!running || originChanged(origin)) return;
+                    if (!running || originChanged(origin) || !allowed(origin)) return;
                     for (JSONObject message : store.apply(scope, response, true)) {
                         if(message.optString("event_type").startsWith("channel")){
                             JSONObject payload=new JSONObject(message.optString("payload","{}"));
@@ -94,7 +121,8 @@ public class MeshService extends Service {
             }
             if (originChanged(origin)) return;
         }
-        if (running && !originChanged(origin)) {
+        if (!running || !allowed(origin)) return;
+        if (!originChanged(origin)) {
             sendBroadcast(new Intent(ACTION_SYNC).setPackage(getPackageName()));
             getSharedPreferences("hub", 0).edit().putString("mesh_status", success ? "Connected to Pi" : "Reconnecting to Pi").apply();
             delay = success ? 3 : Math.min(30, delay * 2);

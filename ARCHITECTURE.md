@@ -18,7 +18,7 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 - `ComposeData.kt` defines `Dashboard`, `MeshRepository`, and `MeshViewModel`. It polls `/api/monitor`, `/api/reception`, `/api/sync/<radio>`, and `/api/admin/session`, and computes `piReachable`. It persists drafts, favorites, mute preferences, and queued message IDs.
 - `ComposeAdministration.kt`, `ComposeDeviceSettings.kt`, `ComposeDiscovery.kt`, `ComposeTerminal.kt`, and `ComposeTools.kt` implement presets, channels, repeater administration, device settings, discovery, SSH terminal, and utilities.
 - `HubClient.java` performs HTTPS requests with timeouts, response-size limits, bearer tokens, and stale GPS rejection. `HubStore.java` and `Conversations.java` maintain local history and identity resolution.
-- `MeshService.java` is a sticky foreground service that polls both radios, raises notifications, and retries with bounded backoff. `TrackingService.java` queues GPS fixes in SQLite and uploads through `HubClient`.
+- `MeshService.java` is a sticky foreground service that polls both radios, raises notifications, and retries with bounded backoff. It stops itself when background messaging is disabled or the Pi credential is missing. `BootReceiver.java` restores the service only after boot or package replacement when a paired credential still exists and messaging is enabled. `TrackingService.java` queues GPS fixes in SQLite and uploads through `HubClient`.
 - `HubApplication.kt` connects stored credentials to `HubClient` and `DevicePairing`. Pairing credentials are stored through Android Keystore helpers in `PiCredentials.java`.
 - `OfficialUpdates.java` and `UpdateApkProvider.java` implement checked, repository-restricted update discovery.
 
@@ -36,12 +36,13 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 - Every request is scoped to a Pi origin and radio name (`USA` or `Philly`). The combined inbox is a view over both scopes, not a merged identity.
 - `piReachable` is true if any of monitor, reception, sync, or authenticated session calls succeeded. It is false only when every transport fails or is unavailable.
 - When the Pi is unreachable, retained radio readings are labelled `Pi connection unavailable` / `Status unavailable`; they are not presented as live telemetry.
-- A revoked or rejected pairing token clears local credentials and stops background messaging. `ComposeActivity` restarts `MeshService` only while a pairing exists and background messaging is enabled.
+- A revoked or rejected pairing token clears local credentials and stops background messaging. `ComposeActivity` and `BootReceiver` restart `MeshService` only while a pairing exists and background messaging is enabled; `MeshService` independently refuses to poll without that state.
 - UI sync uses preview mode only while `mesh_enabled` and a credential exist. Without a service owner it applies events itself, so the chat list cannot remain frozen after revocation or a stop.
 - Changing the Pi origin stops `MeshService`. An in-flight poll aborts before applying, notifying or reporting success once the saved origin changes.
 - Channel messages require a readback-confirmed name for the target slot; slot 0 is the built-in Public channel. A missing private slot is rejected before queueing and again before claim, so a radio reset cannot send into an unconfigured slot.
 - Hidden contacts remain visible for contact settings but cannot open a new private conversation from node detail; retained chats remain writable.
 - GPS fixes older or newer than 29 seconds are dropped before queueing. The queue is cleared when the Pi origin changes, and all posts use the shared HTTPS client.
+- The map has explicit `Online`, `Pi tiles`, and `Mesh only` base layers. Pi tiles use the validated paired origin and the Pi's local `/tiles/{z}/{x}/{y}.png` route; no tile downloader or external upload is performed by the phone.
 - The HTTPS client trusts user-added CAs on Android so the test phone can trust the Pi certificate. This is a deployment choice, not a blanket disablement of certificate validation.
 
 ## Build and release boundaries

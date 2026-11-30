@@ -13,7 +13,7 @@ PYTHONPATH=pi python3 -m unittest discover -s pi/tests -v
 
 GitHub Actions:
 
-- `Verify DualMesh integration` runs on every push to `dualmesh-hub-development`. It runs the comparison selector tests, Pi unit tests, a JavaScript map fixture check, Android unit tests with a checksummed Robolectric SDK, `assembleDebug`, APK signing verification, and emulator captures through the isolated HTTPS/SSH fixture. The Compose launcher is used for this branch.
+- `Verify DualMesh integration` runs on every push to `dualmesh-hub-development`. It runs the comparison selector tests, Pi unit tests, a JavaScript map fixture check, Android unit tests with a checksummed Robolectric SDK, `assembleDebug`, APK signing verification, and emulator captures through the isolated HTTPS/SSH fixture. Android unit tests cover background service shutdown without pairing/enablement, boot restoration, and offline map style selection. The Compose launcher is used for this branch.
 - `Audit KiekR launch and DualMesh offscreen controls` requires a captured KiekR entry screen from the pinned reference APK, uploads that screenshot/hierarchy, and checks the DualMesh radio-control/pairing routes on this branch. The KiekR Community rules consent gate is recorded, never auto-accepted.
 - `Publish DualMesh HUB TEST` builds and signs the `sideBySide` APK, checks package/label/signer digest, verifies coexistence with published production, checks an in-place upgrade from the prior TEST release, performs emulator comparisons, and publishes a prerelease. It publishes only after the digest pinned in `tools/comparison_manifest.json` matches. An operator-approved one-time `test_signer_bootstrap` verifies a clean install instead of the impossible old-signer upgrade and publishes `DEVELOPMENT-TEST-BOOTSTRAP.md`.
 
@@ -46,6 +46,8 @@ Use a staging Pi and a phone with the TEST app installed alongside production. V
 9. Confirm a message to an unread private channel slot is rejected while Public slot 0 still works. Confirm a hidden contact is still listed for contact settings but no longer offers a new private conversation from node detail.
 10. Export presets from the staging Pi, import the same file, and confirm no duplicate custom entries appear; hand-authored presets without an ID still import.
 11. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
+12. Reboot the phone with messaging enabled and the Pi paired; confirm background messaging resumes without opening the app. Disable messaging or unpair, reboot, and confirm it stays stopped.
+13. On the Map tab, choose `Pi tiles` where local tiles are installed and `Mesh only` with no basemap; confirm mesh overlays remain usable and the app does not upload tiles.
 
 Record results manually. Do not mark a hardware item complete from an emulator pass. For the signer bootstrap, also follow `TEST-DATA-MIGRATION.md` before removing the old TEST application.
 

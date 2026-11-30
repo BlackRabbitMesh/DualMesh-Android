@@ -22,6 +22,7 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Validate optional GPS speed/heading values on the Pi with regression coverage.
 - [x] Use preview sync only while a paired service owner exists.
 - [x] Stop `MeshService` on Pi-origin changes and abort stale-origin polls before apply, notification or success status.
+- [x] Stop background polling when messaging is disabled or pairing is absent, and restore it at boot only when still enabled and paired.
 
 ## Phase 3 — Comparison evidence and interface review (in progress)
 
@@ -35,6 +36,7 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Review messaging, contacts and channels against the source inventory; add fixture-backed tests for confirmed private slots, slot 0 Public handling, channel bots and hidden contacts.
 - [ ] Review repeater flows against the source inventory and add any missing fixture-backed tests.
 - [x] Review preset export/import for round-trip idempotency and add a fixture-backed regression.
+- [x] Add explicit map base-layer controls with a Pi-local tile style and mesh-only fallback, verified by style-selection unit tests.
 - [ ] Review bot policies, raw packet monitoring, and Pi terminal flows for regressions.
 - [ ] Add opt-in, disabled-by-default MeshMapper upload code only after the API contract is verified; never enable it from automation.
 

@@ -29,6 +29,39 @@ import org.maplibre.android.style.sources.GeoJsonOptions
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.FeatureCollection
 
+internal fun mapStyleUri(dark: Boolean): String =
+    if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty"
+
+internal fun emptyMapStyle(): String = JSONObject()
+    .put("version", 8)
+    .put("sources", JSONObject())
+    .put("layers", JSONArray())
+    .toString()
+
+/** Style JSON for Pi-served raster tiles. The origin is validated before it reaches the map. */
+internal fun localTileStyle(origin: String): String {
+    val safe = runCatching { HubClient.origin(origin) }.getOrDefault("")
+    if (safe.isEmpty()) return emptyMapStyle()
+    val tile = safe.trimEnd('/') + "/tiles/{z}/{x}/{y}.png"
+    return JSONObject()
+        .put("version", 8)
+        .put("sources", JSONObject().put("local-pi", JSONObject()
+            .put("type", "raster")
+            .put("tiles", JSONArray().put(tile))
+            .put("tileSize", 256)))
+        .put("layers", JSONArray().put(JSONObject()
+            .put("id", "local-pi")
+            .put("type", "raster")
+            .put("source", "local-pi")))
+        .toString()
+}
+
+internal fun mapStyle(origin: String, dark: Boolean, base: Int): String = when (base) {
+    1 -> localTileStyle(origin)
+    2 -> emptyMapStyle()
+    else -> mapStyleUri(dark)
+}
+
 @Composable
 internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> Unit) {
     val context = LocalContext.current
@@ -42,6 +75,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     var query by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf<org.maplibre.geojson.Feature?>(null) }
     var type by remember { mutableStateOf(0) }
+    var base by remember { mutableStateOf(0) }
     val features = remember(state.map, state.network, query, type) { mapFeatures(state.map, state.network, query, type) }
     DisposableEffect(lifecycle, view) {
         val observer = LifecycleEventObserver { _, event ->
@@ -71,9 +105,9 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
         activeMap?.addOnMapClickListener(click)
         onDispose { activeMap?.removeOnMapClickListener(click) }
     }
-    LaunchedEffect(map, dark) {
+    LaunchedEffect(map, dark, state.origin, base) {
         style = null
-        map?.setStyle(if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty") { loaded ->
+        map?.setStyle(mapStyle(state.origin, dark, base)) { loaded ->
             loaded.addSource(GeoJsonSource("mesh-points", GeoJsonOptions().withCluster(true).withClusterRadius(42)))
             loaded.addSource(GeoJsonSource("mesh-routes"))
             loaded.addLayer(LineLayer("mesh-paths", "mesh-routes").withProperties(
@@ -109,7 +143,19 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
                     }
                 }
             }
+            var baseExpanded by remember { mutableStateOf(false) }
+            val bases = listOf("Online", "Pi tiles", "Mesh only")
+            Box {
+                TextButton(onClick = { baseExpanded = true }) { Text("Base: ${bases[base]}") }
+                DropdownMenu(baseExpanded, { baseExpanded = false }) {
+                    bases.forEachIndexed { index, label ->
+                        DropdownMenuItem(text = { Text(label) }, onClick = { base = index; baseExpanded = false })
+                    }
+                }
+            }
         }
+        if (base == 1) Text("Using Pi local tiles", style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 8.dp))
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             selected?.let { feature ->

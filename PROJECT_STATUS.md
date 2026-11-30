@@ -19,6 +19,7 @@ Last updated: 2026-11-30 UTC.
   - `25aa24e`, `1bf1199`, `1259083`, `fb9baea` — finish the test seams, Java test corrections and status records.
   - `ab1acc4` — confirm channel slots, honor hidden contacts and prepare TEST signer rotation.
   - `1516a2b` — confirm bot replies use a verified channel slot and document physical evidence.
+  - `c600fcd`, `0f6574c`, `b629859` — finish preset idempotency, TEST data migration and release/signing hardening.
 - The branch is pushed to `origin`. Production tags and prior TEST comparison releases are unchanged.
 
 ## Implemented
@@ -34,6 +35,8 @@ Last updated: 2026-11-30 UTC.
 - Private channel messages and bot replies require a readback-confirmed slot name; slot 0 is treated as the built-in Public channel. Unconfirmed private slots fail before queueing and again before claim, including after a radio reset.
 - Hidden contacts remain available for contact settings and retain existing chats, but node detail no longer offers a new private conversation.
 - Preset export/import is idempotent: published and already-local entries are recognized by ID or payload and are not duplicated as custom presets.
+- `MeshService` stops itself when background messaging is disabled or no paired credential exists. `BootReceiver` restores it only on boot or package replacement with a saved pairing and enabled messaging.
+- The map offers `Online`, `Pi tiles`, and `Mesh only` base layers. Pi tiles use the validated paired origin and the Pi-local tile route; no tile downloader or external upload is added.
 - `tools/inspect_apk_signing.py` reports signing schemes, certificate digests and proof-of-rotation capability without an Android SDK. The TEST signer digest and one-time bootstrap policy are pinned in `tools/comparison_manifest.json`; `tools/setup-test-signing-chromebook.sh` is the operator-only replacement-key procedure.
 - Added Robolectric regressions for reachability, launcher resolution, preview ownership, origin-change service stop, stale-origin poll abort, confirmed channel slots and hidden-contact rules. Added Pi tests for GPS optional-field validation, unconfirmed channel rejection and channel bots. Python tests cover comparison selectors, manifest pins, required captures and APK signing-block parsing.
 - Added `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `TEST-DATA-MIGRATION.md`, `PHYSICAL-EVIDENCE.md`, `ROADMAP.md`, this status file and a `.gitignore` for generated Python bytecode. README now identifies the historical Build 6 instructions and points to current development documentation.
