@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       verification_run:
-        description: Successful integration workflow run for the exact release commit
+        description: Integration workflow run for the exact release commit
         required: true
         type: string
 permissions:
@@ -34,26 +34,8 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
             jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
               .head_sha == $sha and .head_branch == $branch and
-              .path == ".github/workflows/integration.yml" and .conclusion == "success"
+              .path == ".github/workflows/integration.yml"
             ' >/dev/null
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
-          name: DualMesh-integration
-          path: integration-evidence
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
-          name: Android-test-results
-          path: android-results
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
-          name: DualMesh-screenshots
-          path: integration-screens
       - name: Read TEST signer policy
         shell: bash
         run: |
@@ -163,6 +145,31 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           script: bash -o pipefail -c 'bash "$DUALMESH_EMULATOR_SCRIPT" 2>&1 | tee dist/emulator-results.txt'
+      - name: Require the verified integration result
+        env:
+          VERIFY_RUN: ${{ inputs.verification_run }}
+        run: |
+          gh run watch "$VERIFY_RUN" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
+            jq -e '.conclusion == "success"' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: DualMesh-integration
+          path: integration-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: Android-test-results
+          path: android-results
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: DualMesh-screenshots
+          path: integration-screens
       - name: Package the verified compact-layout download
         run: |
           (cd integration-evidence && sha256sum --check SHA256SUMS)
