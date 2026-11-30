@@ -6,5 +6,6 @@
   "production_release": "dualmesh-hub-build-7",
   "expected_test_signer_digest": "95bc82be944720f06b1f8970f6fb1ae49a7806808b122f2ce402b0425fb919f2",
   "test_signer_bootstrap": false,
+  "development_test_release_tag": "dualmesh-hub-development-test",
   "notes": "Pinned reference bytes keep visual comparisons reproducible. Update the SHA only after reviewing a newly published KiekR build and its capture evidence."
 }

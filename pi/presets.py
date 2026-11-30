@@ -155,7 +155,23 @@ def install(app,connect):
                     values=body.get("presets")
                     if not isinstance(values,list) or len(values)>500:
                         raise ValueError("Import up to 500 preset objects per request")
-                    validated=[validate(v) for v in values]
+                    # A full export includes published and already-local presets. Re-importing
+                    # that file must not duplicate them as new custom entries.
+                    seen={row["id"] for row in db.execute("SELECT id FROM custom_presets")}
+                    seen.update(item["id"] for item in published_catalog(db) if isinstance(item.get("id"),str))
+                    seen.update(json.dumps(json.loads(row["payload"]),sort_keys=True)
+                                for row in db.execute("SELECT payload FROM custom_presets"))
+                    validated=[]
+                    for value in values:
+                        identifier=value.get("id") if isinstance(value,dict) else None
+                        if isinstance(identifier,str) and identifier in seen:
+                            continue
+                        item=validate(value)
+                        fingerprint=json.dumps(item,sort_keys=True)
+                        if fingerprint in seen:
+                            continue
+                        seen.add(fingerprint)
+                        validated.append(item)
                     db.executemany("INSERT INTO custom_presets VALUES(?,?)",
                                    [(uuid.uuid4().hex,json.dumps(v)) for v in validated])
                 elif action=="save":

@@ -156,20 +156,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          development_tag=$(jq -r '.development_test_release_tag // "dualmesh-hub-development-test"' tools/comparison_manifest.json)
+          [[ "$development_tag" =~ ^dualmesh-hub-[a-z0-9-]+$ ]] || { echo "Invalid development_test_release_tag"; exit 1; }
           if [[ "$GITHUB_REF_NAME" == "dualmesh-hub-development" ]]; then
-            tag=dualmesh-hub-development-test
+            tag="$development_tag"
             title='DualMesh HUB TEST development build'
             notes=DEVELOPMENT-TEST.md
+            if [[ "${DUALMESH_TEST_BOOTSTRAP:-false}" == "true" ]]; then
+              title='DualMesh HUB TEST rotated signer bootstrap'
+              notes=DEVELOPMENT-TEST-BOOTSTRAP.md
+            fi
           else
             tag=dualmesh-hub-test-comparison-2
             title='DualMesh HUB TEST'
             notes=COMPARISON.md
           fi
-          if [[ "${DUALMESH_TEST_BOOTSTRAP:-false}" == "true" ]]; then
-            notes=DEVELOPMENT-TEST-BOOTSTRAP.md
-          fi
           files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip)
-          if gh release view "$tag" >/dev/null 2>&1; then
+          if [[ "$GITHUB_REF_NAME" == "dualmesh-hub-development" ]]; then
+            # The operator chose a separate rotated release; never replace published assets or notes.
+            if gh release view "$tag" >/dev/null 2>&1; then
+              echo "Release $tag already exists; bump development_test_release_tag instead of replacing it"; exit 1
+            fi
+            gh release create "$tag" "${files[@]}" \
+              --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes-file "$notes"
+          elif gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
             gh release edit "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
           else

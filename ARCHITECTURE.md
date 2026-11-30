@@ -46,6 +46,6 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 
 ## Build and release boundaries
 
-`app/build.gradle` defines `sideBySide` with application ID suffix `.test`. The TEST build must be signed with the dedicated key and checked against `expected_test_signer_digest` in `tools/comparison_manifest.json`. Production signing is separate and unaffected by TEST rotation. The development workflow publishes to `dualmesh-hub-development-test` as a prerelease; it does not promote production or overwrite earlier comparison releases. A one-time bootstrap mode verifies a clean install when the operator has approved a replacement TEST signer.
+`app/build.gradle` defines `sideBySide` with application ID suffix `.test`. The TEST build must be signed with the dedicated key and checked against `expected_test_signer_digest` in `tools/comparison_manifest.json`. Production signing is separate and unaffected by TEST rotation. The development workflow publishes to the manifest-pinned `development_test_release_tag` as a prerelease; it does not promote production. The operator-approved rotation sets that tag to `dualmesh-hub-development-test-rotated`, creates a new release and refuses to overwrite the older prerelease. A one-time bootstrap mode verifies a clean install when the signer changes.
 
 The legacy Flutter code on `dev` and the MeshMapper queue model there are historical reference only. Any future opt-in MeshMapper contribution must be disabled by default and must not be activated from this repository's automation.

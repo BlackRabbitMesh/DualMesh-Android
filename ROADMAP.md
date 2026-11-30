@@ -27,22 +27,25 @@ The plan preserves working behavior first and adds capability only with reproduc
 
 - [x] Run the pinned KiekR capture and review verified screen inventories from actual captures. Entry is captured at the Community rules consent gate; interior screens are not auto-accepted.
 - [x] Repair proven launcher gaps without changing reference bytes or accepting consent.
-- [ ] Review compact-width layout and stale-state labelling visually; no further radio behavior change is planned from this workstation.
+- [x] Review compact-width layout and stale-state labelling from the historical physical Samsung archive; see `PHYSICAL-EVIDENCE.md`. No further radio behavior change was needed from this workstation.
 - [x] Compare before/after evidence from the fixture and record what remains a visual review item.
 
 ## Phase 4 — HUB completeness (not started)
 
-- [ ] Review messaging, contacts, channels, and repeater flows against the source inventory and add missing fixture-backed tests.
-- [ ] Review bot policies, presets, raw packet monitoring, and Pi terminal flows for regressions.
+- [x] Review messaging, contacts and channels against the source inventory; add fixture-backed tests for confirmed private slots, slot 0 Public handling, channel bots and hidden contacts.
+- [ ] Review repeater flows against the source inventory and add any missing fixture-backed tests.
+- [x] Review preset export/import for round-trip idempotency and add a fixture-backed regression.
+- [ ] Review bot policies, raw packet monitoring, and Pi terminal flows for regressions.
 - [ ] Add opt-in, disabled-by-default MeshMapper upload code only after the API contract is verified; never enable it from automation.
 
-## Phase 5 — Signed development TEST handoff (paused)
+## Phase 5 — Signed development TEST handoff (blocked on operator key setup)
 
-- [ ] Recover the original TEST signing store from an operator backup or configure the repository signing secrets. See `SIGNING-RECOVERY.md`.
-- [ ] Dispatch a fresh publish workflow for the final development commit and supply a valid handoff for that runner if secrets are unavailable.
-- [ ] Confirm the published development TEST APK verifies against the expected signer digest and upgrades the previous TEST build in place.
-- [ ] Publish checksums, signer report, emulator evidence, and the physical testing checklist.
-- [ ] Hand the build to the operator for the hardware checklist in `TESTING.md`.
+- [x] Record that the original TEST signer is unrecoverable and document the operator-approved replacement path. See `SIGNING-RECOVERY.md`.
+- [x] Prepare the Chromebook-only key generation, encrypted backup, TEST-only secret setup, manifest digest pin and one-time clean-install bootstrap.
+- [ ] Operator runs `tools/setup-test-signing-chromebook.sh` and commits/pushes the manifest change containing the new digest and `test_signer_bootstrap: true`.
+- [ ] Dispatch `Publish DualMesh HUB TEST`; confirm the signer digest, checksums, clean install, pairing, production coexistence and bootstrap emulator evidence.
+- [ ] Publish the direct APK link from the separate rotated prerelease, checksums, signer report and physical testing checklist; then set bootstrap to `false` and pin the new baseline for normal upgrade checks.
+- [ ] Hand the build to the operator for the hardware checklist in `TESTING.md`, including approval before removing the old TEST application.
 
 ## Explicit non-goals for this phase
 

@@ -120,9 +120,10 @@ path = Path(sys.argv[1])
 manifest = json.loads(path.read_text(encoding="utf8"))
 manifest["expected_test_signer_digest"] = sys.argv[2]
 manifest["test_signer_bootstrap"] = True
+manifest["development_test_release_tag"] = "dualmesh-hub-development-test-rotated"
 path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf8")
 PY
-  echo "Updated $MANIFEST with the new digest and one-time bootstrap mode"
+  echo "Updated $MANIFEST with the new digest, one-time bootstrap mode and a separate release tag"
 fi
 
 echo
@@ -132,6 +133,8 @@ echo "Repository TEST secrets were set; values were not printed."
 echo "Production secrets and signing configuration were not touched."
 echo
 echo "Next: commit the manifest change, push dualmesh-hub-development, and let the"
-echo "one-time bootstrap publish verify a clean install. Afterwards set"
-echo "test_signer_bootstrap to false and set development_baseline_test_release to"
-echo "dualmesh-hub-development-test in tools/comparison_manifest.json before the next publish."
+echo "one-time bootstrap publish verify a clean install. The rotated build uses the"
+echo "new dualmesh-hub-development-test-rotated tag and preserves the old prerelease."
+echo "Afterwards set test_signer_bootstrap to false and set"
+echo "development_baseline_test_release to dualmesh-hub-development-test-rotated in"
+echo "tools/comparison_manifest.json before the next publish."

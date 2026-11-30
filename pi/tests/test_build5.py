@@ -91,6 +91,17 @@ class Build5(unittest.TestCase):
         result=self.client.post("/api/presets",headers=self.headers,json={"action":"favorite","id":key,"enabled":True})
         self.assertEqual(result.status_code,200)
         self.assertTrue(any(preset["id"]==key and preset["favorite"] for preset in self.client.get("/api/presets").json["presets"]))
+        exported=self.client.get("/api/presets").json["presets"]
+        before=[item["id"] for item in exported if item.get("custom")]
+        self.assertEqual(200,self.client.post("/api/presets",headers=self.headers,
+                                              json={"action":"import","presets":exported}).status_code)
+        after=self.client.get("/api/presets").json["presets"]
+        self.assertEqual(before,[item["id"] for item in after if item.get("custom")])
+        added=self.client.post("/api/presets",headers=self.headers,json={"action":"import","presets":[{
+            "name":"Imported field preset","freq":910.525,"bw":62.5,"sf":7,"cr":5}]})
+        self.assertEqual(200,added.status_code)
+        self.assertEqual(len(before)+1,len([item for item in self.client.get("/api/presets").json["presets"]
+                                            if item.get("custom")]))
 
     def test_repeater_guest_readback_and_no_unauthenticated_changes(self):
         key="ab"*32

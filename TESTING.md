@@ -33,7 +33,7 @@ Automation cannot prove the following, because this environment has no radios, P
 
 ## Physical acceptance checklist
 
-Use a staging Pi and a phone with the TEST app installed alongside production. Verify `signing.txt` from the release against `expected_test_signer_digest` in `tools/comparison_manifest.json` before installing, then install with `adb install -r DualMesh-HUB-TEST.apk` or by opening the APK. On a normal release, confirm saved Pi pairing survives the upgrade. On the one-time signer bootstrap release, do not install over the old TEST app; the operator must first approve removal and record that local pairing/history/settings will be lost. Production remains installed separately in both cases.
+Use a staging Pi and a phone with the TEST app installed alongside production. Verify `signing.txt` from the release against `expected_test_signer_digest` in `tools/comparison_manifest.json` before installing, then install with `adb install -r DualMesh-HUB-TEST.apk` or by opening the APK. On a normal release, confirm saved Pi pairing survives the upgrade. On the one-time signer bootstrap release from `dualmesh-hub-development-test-rotated`, do not install over the old TEST app; the operator must first approve removal and record that local pairing/history/settings will be lost. The older `dualmesh-hub-development-test` prerelease is preserved. Production remains installed separately in both cases.
 
 1. Confirm the expected pairing behavior for that release (survives a normal upgrade; re-pair after an approved bootstrap) and that production remains installed separately.
 2. Confirm Chats, Nodes, Map, Radios, and Settings show their own content at both 320 px and standard widths; the compact tab label is `Radios`.
@@ -43,7 +43,8 @@ Use a staging Pi and a phone with the TEST app installed alongside production. V
 6. Detach and reattach both USB radios; confirm both return to service and historical data remains scoped correctly.
 7. Check the Pi terminal with an authorized key and a deliberately wrong fingerprint; revoke the test authorization afterwards.
 8. Walk or drive with GPS enabled; confirm fresh positions appear on the map and stale positions are dropped.
-9. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
+9. Confirm a message to an unread private channel slot is rejected while Public slot 0 still works. Confirm a hidden contact is still listed for contact settings but no longer offers a new private conversation from node detail.
+10. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
 
 Record results manually. Do not mark a hardware item complete from an emulator pass.
 
