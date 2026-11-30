@@ -49,7 +49,8 @@ The phone sends approved operations and optional GPS fixes to your configured Pi
 ## Changes included
 
 - This candidate resumes in-place upgrades under the permanent TEST signer after the separate bootstrap release.
-- Pi-hosted automation adds check-in, dice and heard templates while retaining existing rules and per-network channel scoping.
+- The Pi hosts all twenty community bot templates and retains existing custom rules. New templates start disabled. Choose a radio and channel, review activity, and enable only what you intend to use.
+- Bot commands verified with isolated data: `!status`, `!battery`, `!help`, `!info`, `!checkin`, `!repeater`, `!sun`, `!moon`, `!weather`, `!dice`, `!trace`, `!ping`, `!uptime`, `!nodes`, `!heard`, `!forecast`, `!alerts`, `!temp`, `!stats`, and `!time`.
 - Reference comparison can open interior KiekR routes after an explicitly authorized consent step in a disposable emulator. Comparison results identify partial coverage and unavailable states.
 
 ## Evidence and physical acceptance

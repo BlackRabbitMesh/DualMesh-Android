@@ -101,3 +101,10 @@ SOFTWARE.
 For current bot weather, configure `DUALMESH_WEATHER_STATION_USA` and/or `DUALMESH_WEATHER_STATION_PHILLY` with your chosen NWS station IDs in both service environments. The collector caches timestamped observations. `!forecast` continues to use the configured grid-point forecast, which `!weather` also uses when no station is configured for that network. [NWS observations documentation](https://www.weather.gov/documentation/services-web-api)
 
 For location arguments, set `DUALMESH_WEATHER_PLACES_USA` and `DUALMESH_WEATHER_PLACES_PHILLY` in both Pi service environments. Each value is a JSON object of local aliases and approved NWS sources. For example, `{"Airport":{"station":"KPHL"}}` allows `!weather Airport` on that network. Add a `forecast` field with the exact NWS grid-point forecast URL to enable `!forecast Airport`. Location lookups run from a bounded background cache. Mesh messages cannot supply URLs or trigger requests.
+
+
+### Optional community bot data sources
+
+Configure only the networks that should use external data. Set the same values in the collector and dashboard services. Use `DUALMESH_BOT_LOCATION_USA` or `DUALMESH_BOT_LOCATION_PHILLY` with a fixed `latitude,longitude` value for `!sun`, `!moon` and `!alerts`. The Pi's background worker requests solar and lunar data from USNO and weather alerts from NWS. The configured coordinates are sent to those providers. Choose a public reference point if the site's exact position is private. A mesh message cannot supply a provider URL or change this location.
+
+Set `DUALMESH_WEATHER_STATION_USA` or `DUALMESH_WEATHER_STATION_PHILLY` for temperature observations. Set `DUALMESH_WEATHER_FORECAST_URL_USA` or `DUALMESH_WEATHER_FORECAST_URL_PHILLY` to override the shared forecast URL per network. Unavailable observations remain explicitly unavailable. Test these sources on the staging Pi before enabling their templates.

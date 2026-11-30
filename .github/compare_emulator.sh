@@ -4,7 +4,7 @@ scratch="$RUNNER_TEMP/dualmesh-comparison"
 mkdir -p "$scratch"/{reference,baseline,candidate}
 
 adb install -g dist/kiekr.apk
-python tools/android_comparison.py --app kiekr --run-label emulator-no-radio --output "$scratch/reference"
+python tools/android_comparison.py --app kiekr --run-label emulator-no-radio --output "$scratch/reference" --accept-reference-rules --reference-limit 10
 
 # Pair the previous TEST build, then update in place to exercise signer and data compatibility.
 mv dist/DualMesh-HUB-TEST.apk "$scratch/candidate.apk"
