@@ -55,7 +55,12 @@ internal fun JSONArray?.objects(): List<JSONObject> =
 internal fun piReachable(monitor: JSONObject?, reception: JSONObject?, syncOk: Boolean, sessionOk: Boolean): Boolean =
     monitor != null || reception != null || syncOk || sessionOk
 
-internal class MeshRepository(app: Application) {
+internal class MeshRepository(
+    app: Application,
+    private val credential: (String) -> String = { DevicePairing(app).credential(it) },
+    private val request: (String, String, String, JSONObject?) -> JSONObject =
+        { origin, path, method, body -> HubClient.request(origin, path, method, body) }
+) {
     val preferences = app.getSharedPreferences("hub", 0)
     val pairing = DevicePairing(app)
     private val store = HubStore.get(app)
@@ -78,7 +83,9 @@ internal class MeshRepository(app: Application) {
     fun sync(origin: String, radio: Radio) {
         val key = scope(origin, radio)
         val path = "/api/sync/${radio.label}?watch=" + store.pendingIds(key)
-        if (preferences.getBoolean("mesh_enabled", true)) {
+        // Preview mode is safe only while MeshService owns forward sync for a paired Pi.
+        // Without a credential the service is stopped, so the UI must persist incoming events itself.
+        if (preferences.getBoolean("mesh_enabled", true) && credential(origin).isNotEmpty()) {
             store.applyPreview(key, get(origin, path))
         } else {
             repeat(5) {
@@ -90,7 +97,7 @@ internal class MeshRepository(app: Application) {
         }
     }
 
-    fun get(origin: String, path: String): JSONObject = HubClient.request(origin, path, "GET", null)
+    fun get(origin: String, path: String): JSONObject = request(origin, path, "GET", null)
 
     fun send(origin: String, ref: ThreadRef, body: String, requestId: String): JSONObject {
         val channel = ref.key.startsWith("channel:")
@@ -103,8 +110,13 @@ internal class MeshRepository(app: Application) {
     }
 }
 
-internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
-    private val repository = MeshRepository(app)
+internal class MeshViewModel private constructor(
+    app: Application,
+    private val repository: MeshRepository,
+    private val stopMessaging: () -> Unit
+) : AndroidViewModel(app) {
+    constructor(app: Application) : this(app, MeshRepository(app), { stopService(app) })
+
     private val preferences = repository.preferences
     private val initialOrigin = preferences.getString("url", HubClient.DEFAULT_ORIGIN) ?: HubClient.DEFAULT_ORIGIN
     private val view = MutableStateFlow(Dashboard(initialOrigin,
@@ -131,8 +143,11 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
     fun connect(address: String): Boolean {
         val origin = runCatching { HubClient.origin(if ("://" in address) address else "https://$address") }
             .getOrElse { fail("Enter a valid Pi hostname or HTTPS address."); return false }
+        val changed = view.value.origin != origin
         preferences.edit().putString("url", origin).apply()
         view.update { Dashboard(origin, it.network, theme = it.theme) }
+        // The old service owner must not keep syncing or notifying on a Pi that is not paired.
+        if (changed) stopBackgroundMessaging()
         refresh()
         return true
     }
@@ -158,10 +173,7 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() = viewModelScope.launch { refreshNow() }
-    private fun stopBackgroundMessaging() {
-        val application = getApplication<Application>()
-        runCatching { application.stopService(android.content.Intent(application, MeshService::class.java)) }
-    }
+    private fun stopBackgroundMessaging() = stopMessaging()
     private suspend fun refreshNow() {
         val origin = view.value.origin
         val result = withContext(Dispatchers.IO) {
@@ -327,4 +339,10 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
 
     fun fail(message: String) = view.update { it.copy(error = message) }
     fun clearError() = view.update { it.copy(error = null) }
+
+    companion object {
+        private fun stopService(app: Application) {
+            runCatching { app.stopService(android.content.Intent(app, MeshService::class.java)) }
+        }
+    }
 }

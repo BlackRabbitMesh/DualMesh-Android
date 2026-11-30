@@ -14,7 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
-public final class MeshService extends Service {
+public class MeshService extends Service {
     static final String ACTION_SYNC = "com.dualmesh.hub.SYNC";
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
     private volatile boolean running;
@@ -41,6 +41,20 @@ public final class MeshService extends Service {
                 .setContentTitle(title).setContentText(text).setContentIntent(open);
     }
 
+    JSONObject request(String origin, String path) throws Exception {
+        return HubClient.request(origin, path, "GET", null);
+    }
+
+    private boolean originChanged(String origin) {
+        return !origin.equals(getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN));
+    }
+
+    void pollOnceForTest() {
+        running = true;
+        nextDiscovery = Long.MAX_VALUE;
+        poll();
+    }
+
     private void poll() {
         boolean success = true;
         String origin = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
@@ -48,15 +62,15 @@ public final class MeshService extends Service {
         boolean checkDiscovery=android.os.SystemClock.elapsedRealtime()>=nextDiscovery;
         if(checkDiscovery)nextDiscovery=android.os.SystemClock.elapsedRealtime()+30_000;
         for (String radio : HubClient.NETWORKS) {
-            if (!running) return;
+            if (!running || originChanged(origin)) return;
             String scope = origin + "|" + radio;
             try {
                 for (int pages = 0; running && pages < 5; pages++) {
                     long cursor = store.cursor(scope);
                     String path = "/api/sync/" + radio + "?watch=" + store.pendingIds(scope);
                     if (cursor >= 0) path += "&after=" + cursor;
-                    JSONObject response = HubClient.request(origin, path, "GET", null);
-                    if (!running || !origin.equals(getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN))) break;
+                    JSONObject response = request(origin, path);
+                    if (!running || originChanged(origin)) return;
                     for (JSONObject message : store.apply(scope, response, true)) {
                         if(message.optString("event_type").startsWith("channel")){
                             JSONObject payload=new JSONObject(message.optString("payload","{}"));
@@ -78,8 +92,9 @@ public final class MeshService extends Service {
                 success = false;
                 android.util.Log.w("DualMesh", "Sync failed for " + radio, error);
             }
+            if (originChanged(origin)) return;
         }
-        if (running) {
+        if (running && !originChanged(origin)) {
             sendBroadcast(new Intent(ACTION_SYNC).setPackage(getPackageName()));
             getSharedPreferences("hub", 0).edit().putString("mesh_status", success ? "Connected to Pi" : "Reconnecting to Pi").apply();
             delay = success ? 3 : Math.min(30, delay * 2);
@@ -93,7 +108,8 @@ public final class MeshService extends Service {
 
     private void discoveredNotifications(String origin,String radio){
         try{
-            org.json.JSONArray channels=HubClient.request(origin,"/api/discovery/"+radio,"GET",null).getJSONArray("channels");
+            org.json.JSONArray channels=request(origin,"/api/discovery/"+radio).getJSONArray("channels");
+            if (originChanged(origin)) return;
             android.content.SharedPreferences state=getSharedPreferences("discovery-notifications",MODE_PRIVATE);
             android.content.SharedPreferences.Editor edit=state.edit();
             for(int i=0;i<channels.length();i++){
