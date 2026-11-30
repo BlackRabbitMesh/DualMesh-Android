@@ -409,7 +409,7 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
                 style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("Jump to newest") }
         }
-        LazyColumn(listState, Modifier.weight(1f), reverseLayout = true,
+        LazyColumn(state = listState, modifier = Modifier.weight(1f), reverseLayout = true,
             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Bottom)) {
             items(messages, key = { "${it.outgoing}:${it.id}" }) { message ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
