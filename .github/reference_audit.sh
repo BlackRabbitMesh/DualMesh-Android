@@ -2,6 +2,7 @@
 set -euo pipefail
 adb install -g dist/kiekr.apk
 python tools/android_comparison.py --app kiekr --run-label emulator-no-radio --output "$RUNNER_TEMP/reference"
+cp -R "$RUNNER_TEMP/reference" evidence/kiekr
 python - "$RUNNER_TEMP/reference/inventory.json" <<'PY' | tee evidence/kiekr-launch.txt
 import json
 import sys
