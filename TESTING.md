@@ -44,9 +44,10 @@ Use a staging Pi and a phone with the TEST app installed alongside production. V
 7. Check the Pi terminal with an authorized key and a deliberately wrong fingerprint; revoke the test authorization afterwards.
 8. Walk or drive with GPS enabled; confirm fresh positions appear on the map and stale positions are dropped.
 9. Confirm a message to an unread private channel slot is rejected while Public slot 0 still works. Confirm a hidden contact is still listed for contact settings but no longer offers a new private conversation from node detail.
-10. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
+10. Export presets from the staging Pi, import the same file, and confirm no duplicate custom entries appear; hand-authored presets without an ID still import.
+11. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
 
-Record results manually. Do not mark a hardware item complete from an emulator pass.
+Record results manually. Do not mark a hardware item complete from an emulator pass. For the signer bootstrap, also follow `TEST-DATA-MIGRATION.md` before removing the old TEST application.
 
 ## Signing
 

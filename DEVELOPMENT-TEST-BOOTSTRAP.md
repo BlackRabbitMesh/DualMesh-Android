@@ -6,7 +6,7 @@ APK download: `https://github.com/BlackRabbitMesh/DualMesh-Android/releases/down
 
 **This APK cannot be installed over the previous TEST application.** Android treats a different signer as a different app. The previous TEST app's local pairing, history, SSH profiles and settings cannot be migrated automatically. Do not uninstall or reinstall anything on a physical device until the operator has approved the data loss and made a separate backup of anything needed.
 
-Production `com.dualmesh.hub` is unaffected and remains installed separately.
+Production `com.dualmesh.hub` is unaffected and remains installed separately. See `TEST-DATA-MIGRATION.md` for the operator's pre-install decision and checklist.
 
 The automated bootstrap run verified:
 

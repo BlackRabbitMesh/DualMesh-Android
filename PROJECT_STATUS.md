@@ -36,7 +36,7 @@ Last updated: 2026-11-30 UTC.
 - Preset export/import is idempotent: published and already-local entries are recognized by ID or payload and are not duplicated as custom presets.
 - `tools/inspect_apk_signing.py` reports signing schemes, certificate digests and proof-of-rotation capability without an Android SDK. The TEST signer digest and one-time bootstrap policy are pinned in `tools/comparison_manifest.json`; `tools/setup-test-signing-chromebook.sh` is the operator-only replacement-key procedure.
 - Added Robolectric regressions for reachability, launcher resolution, preview ownership, origin-change service stop, stale-origin poll abort, confirmed channel slots and hidden-contact rules. Added Pi tests for GPS optional-field validation, unconfirmed channel rejection and channel bots. Python tests cover comparison selectors, manifest pins, required captures and APK signing-block parsing.
-- Added `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `ROADMAP.md`, this status file and a `.gitignore` for generated Python bytecode. README now identifies the historical Build 6 instructions and points to current development documentation.
+- Added `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `TEST-DATA-MIGRATION.md`, `PHYSICAL-EVIDENCE.md`, `ROADMAP.md`, this status file and a `.gitignore` for generated Python bytecode. README now identifies the historical Build 6 instructions and points to current development documentation.
 
 ## Verified automatically
 
