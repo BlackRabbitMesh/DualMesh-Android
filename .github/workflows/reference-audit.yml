@@ -4,10 +4,17 @@ on:
     branches: [dualmesh-consolidated-repair, dualmesh-hub-development]
     paths: [.github/workflows/reference-audit.yml, tools/comparison_manifest.json, tools/android_comparison.py, .github/reference_audit.sh]
   workflow_dispatch:
+    inputs:
+      stage_audit_run:
+        description: Stage the authorized audit as an unpublished draft
+        required: false
+        default: ''
+        type: string
 permissions:
   contents: read
 jobs:
   capture:
+    if: github.event_name != 'workflow_dispatch' || inputs.stage_audit_run == ''
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -55,3 +62,40 @@ jobs:
         with:
           name: focused-comparison-evidence
           path: evidence/
+  stage:
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-hub-development' && github.event_name == 'workflow_dispatch' && inputs.stage_audit_run == '46415969451'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REFERENCE_RUN: ${{ inputs.stage_audit_run }}
+      REFERENCE_ARTIFACT: '15377092193'
+    steps:
+      - name: Verify the exact audited workflow and artifact
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REFERENCE_RUN" | jq -e '
+            .path == ".github/workflows/reference-audit.yml" and
+            .head_branch == "dualmesh-hub-development" and
+            .head_sha == "07418a9baf30b759e7dd8aa51cf101926e41f5a0" and
+            .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REFERENCE_RUN/artifacts" | jq -e             --argjson id "$REFERENCE_ARTIFACT"             '[.artifacts[] | select(.id == $id and .name == "focused-comparison-evidence" and .expired == false)] | length == 1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: focused-comparison-evidence
+          path: evidence
+          run-id: ${{ inputs.stage_audit_run }}
+          github-token: ${{ github.token }}
+      - name: Create an internal draft with the audit files
+        run: |
+          set -euo pipefail
+          tag="internal-reference-evidence-$REFERENCE_RUN"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "A release or draft with this identifier already exists"
+            exit 1
+          fi
+          zip -qr focused-comparison-evidence.zip evidence
+          gh release create "$tag" focused-comparison-evidence.zip             --repo "$GITHUB_REPOSITORY"             --target 07418a9baf30b759e7dd8aa51cf101926e41f5a0             --draft --title "Internal KiekR comparison evidence $REFERENCE_RUN"             --notes "Private review only. Keep this draft unpublished."
+          test "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
