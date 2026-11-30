@@ -48,6 +48,12 @@ jobs:
           run-id: ${{ inputs.verification_run }}
           name: Android-test-results
           path: android-results
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: DualMesh-screenshots
+          path: integration-screens
       - name: Read TEST signer policy
         shell: bash
         run: |
@@ -163,8 +169,9 @@ jobs:
           cp integration-evidence/{dualmesh-pi-update.tar.gz,PI-TEST-RESULTS.txt} dist/
           cp DEVELOPMENT-TEST.md dist/
           zip -qr dist/Android-test-results.zip android-results
+          zip -qr dist/DualMesh-screenshots.zip integration-screens
           cd dist
-          sha256sum DualMesh-HUB-TEST.apk dualmesh-pi-update.tar.gz PI-TEST-RESULTS.txt Android-test-results.zip DEVELOPMENT-TEST.md signing.txt emulator-results.txt comparison.md comparison-evidence.zip > SHA256SUMS
+          sha256sum DualMesh-HUB-TEST.apk dualmesh-pi-update.tar.gz PI-TEST-RESULTS.txt Android-test-results.zip DualMesh-screenshots.zip DEVELOPMENT-TEST.md signing.txt emulator-results.txt comparison.md comparison-evidence.zip > SHA256SUMS
           sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -179,6 +186,7 @@ jobs:
             dist/dualmesh-pi-update.tar.gz
             dist/PI-TEST-RESULTS.txt
             dist/Android-test-results.zip
+            dist/DualMesh-screenshots.zip
             dist/DEVELOPMENT-TEST.md
       - name: Skip publishing on verification-only refs
         if: github.ref != 'refs/heads/dualmesh-hub-development'
@@ -197,7 +205,7 @@ jobs:
             title='DualMesh HUB TEST rotated signer bootstrap'
             notes=DEVELOPMENT-TEST-BOOTSTRAP.md
           fi
-          files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip dist/dualmesh-pi-update.tar.gz dist/PI-TEST-RESULTS.txt dist/Android-test-results.zip dist/DEVELOPMENT-TEST.md)
+          files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip dist/dualmesh-pi-update.tar.gz dist/PI-TEST-RESULTS.txt dist/Android-test-results.zip dist/DualMesh-screenshots.zip dist/DEVELOPMENT-TEST.md)
           # Create only. Never upload, edit, retarget or clobber an existing release.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; bump development_test_release_tag instead of replacing it"; exit 1

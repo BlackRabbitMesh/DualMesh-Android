@@ -67,8 +67,8 @@ jobs:
       - name: Test and assemble Android
         env:
           DUALMESH_TEST_SDK_DIR: ${{ runner.temp }}/dualmesh-robolectric
-          DUALMESH_SIGNING_STORE: ${{ secrets.DUALMESH_SIGNING_STORE }}
-          DUALMESH_SIGNING_PASSWORD: ${{ secrets.DUALMESH_SIGNING_PASSWORD }}
+          DUALMESH_SIGNING_STORE: ${{ github.ref_name != 'dualmesh-hub-development' && secrets.DUALMESH_SIGNING_STORE || '' }}
+          DUALMESH_SIGNING_PASSWORD: ${{ github.ref_name != 'dualmesh-hub-development' && secrets.DUALMESH_SIGNING_PASSWORD || '' }}
         run: |
           gradle --no-daemon testDebugUnitTest assembleDebug
           mkdir -p dist
