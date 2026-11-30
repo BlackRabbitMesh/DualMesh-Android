@@ -1,19 +1,140 @@
 package com.dualmesh.hub;
-import android.app.*;import android.os.*;import android.content.*;import android.location.*;import android.database.*;import android.database.sqlite.*;import org.json.*;import java.net.*;import java.nio.charset.StandardCharsets;import java.util.concurrent.*;
-public class TrackingService extends Service implements LocationListener {
- LocationManager lm; SQLiteDatabase db; ScheduledExecutorService worker; volatile boolean running; String endpoint; int sent=0;
- void status(String s){getSharedPreferences("hub",0).edit().putString("status",s).apply();}
- public IBinder onBind(Intent i){return null;}
- public void onCreate(){super.onCreate();db=openOrCreateDatabase("gpsqueue",0,null);db.execSQL("CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY, body TEXT NOT NULL)");lm=(LocationManager)getSystemService(LOCATION_SERVICE);}
- public int onStartCommand(Intent i,int flags,int id){if(running)return START_NOT_STICKY;NotificationManager nm=getSystemService(NotificationManager.class);nm.createNotificationChannel(new NotificationChannel("gps","Mapping GPS",NotificationManager.IMPORTANCE_LOW));PendingIntent pi=PendingIntent.getActivity(this,0,new Intent(this,ComposeActivity.class),PendingIntent.FLAG_IMMUTABLE);startForeground(1,new Notification.Builder(this,"gps").setContentTitle("DualMesh HUB").setContentText("Background GPS tracking active").setSmallIcon(android.R.drawable.ic_menu_mylocation).setContentIntent(pi).setOngoing(true).build());endpoint=getSharedPreferences("hub",0).getString("url",HubClient.DEFAULT_ORIGIN)+"/api/gps";
- SharedPreferences prefs=getSharedPreferences("hub",0);
- if(!endpoint.equals(prefs.getString("gps_queue_endpoint",endpoint)))db.delete("queue",null,null);
- prefs.edit().putString("gps_queue_endpoint",endpoint).apply();
- running=true;worker=Executors.newSingleThreadScheduledExecutor();try{lm.requestLocationUpdates(LocationManager.GPS_PROVIDER,1000,0,this);status("Waiting for GPS fix");}catch(Exception e){status("GPS unavailable: "+e.getMessage());stopSelf();return START_NOT_STICKY;}worker.scheduleWithFixedDelay(()->flush(),0,1,TimeUnit.SECONDS);return START_NOT_STICKY;}
- public void onLocationChanged(Location l){if(!running)return;try{JSONObject j=new JSONObject();j.put("timestamp",l.getTime());j.put("latitude",l.getLatitude());j.put("longitude",l.getLongitude());j.put("accuracy",l.getAccuracy());if(l.hasSpeed())j.put("speed",l.getSpeed());if(l.hasBearing())j.put("heading",l.getBearing());ContentValues v=new ContentValues();v.put("body",j.toString());db.insertOrThrow("queue",null,v);}catch(Exception e){status("GPS storage error: "+e.getMessage());}}
- void flush(){try{for(int n=0;n<30&&running;n++){long id;String body;try(Cursor c=db.rawQuery("SELECT id,body FROM queue ORDER BY id LIMIT 1",null)){if(!c.moveToFirst())return;id=c.getLong(0);body=c.getString(1);}if(HubClient.staleFix(new JSONObject(body).optLong("timestamp"),System.currentTimeMillis())){
- db.delete("queue","id=?",new String[]{Long.toString(id)});
- continue;
- }HttpURLConnection conn=(HttpURLConnection)new URL(endpoint).openConnection();try{conn.setConnectTimeout(4000);conn.setReadTimeout(4000);conn.setInstanceFollowRedirects(false);conn.setRequestMethod("POST");String token=HubClient.deviceCredential.apply(endpoint.substring(0,endpoint.length()-"/api/gps".length()));if(!token.isEmpty())conn.setRequestProperty("Authorization","Bearer "+token);conn.setDoOutput(true);conn.setRequestProperty("Content-Type","application/json");try(java.io.OutputStream out=conn.getOutputStream()){out.write(body.getBytes(StandardCharsets.UTF_8));}int code=conn.getResponseCode();if(code<200||code>=300)throw new java.io.IOException("HTTP "+code);db.delete("queue","id=?",new String[]{Long.toString(id)});sent++;if(running)status("GPS active · Sent "+sent+" positions");}finally{conn.disconnect();}}}catch(Exception e){if(running)status("GPS buffering · "+e.getClass().getSimpleName()+": "+e.getMessage());}}
- public void onDestroy(){running=false;lm.removeUpdates(this);if(worker!=null){worker.shutdownNow();}status("Tracking stopped");stopForeground(true);super.onDestroy();}
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Intent;
+import android.database.Cursor;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.IBinder;
+
+import org.json.JSONObject;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/** Foreground GPS uploader. Queued fixes are posted through the same hardened client as mesh traffic. */
+public final class TrackingService extends Service implements LocationListener {
+    private LocationManager locationManager;
+    private ScheduledExecutorService worker;
+    private volatile boolean running;
+    private String origin;
+    private String queueEndpoint;
+    private int sent;
+
+    void status(String value) {
+        getSharedPreferences("hub", 0).edit().putString("status", value).apply();
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        openOrCreateDatabase("gpsqueue", 0, null).execSQL(
+                "CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY, body TEXT NOT NULL)");
+        locationManager = (LocationManager) getSystemService(LOCATION_SERVICE);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        if (running) return START_NOT_STICKY;
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(new NotificationChannel(
+                "gps", "Mapping GPS", NotificationManager.IMPORTANCE_LOW));
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, ComposeActivity.class),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        startForeground(1, new Notification.Builder(this, "gps")
+                .setContentTitle("DualMesh HUB")
+                .setContentText("Background GPS tracking active")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentIntent(open).setOngoing(true).build());
+        origin = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
+        queueEndpoint = origin + "/api/gps";
+        android.database.sqlite.SQLiteDatabase db = openOrCreateDatabase("gpsqueue", 0, null);
+        if (!queueEndpoint.equals(getSharedPreferences("hub", 0).getString("gps_queue_endpoint", queueEndpoint))) {
+            db.delete("queue", null, null);
+        }
+        getSharedPreferences("hub", 0).edit().putString("gps_queue_endpoint", queueEndpoint).apply();
+        running = true;
+        worker = Executors.newSingleThreadScheduledExecutor();
+        try {
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
+            status("Waiting for GPS fix");
+        } catch (Exception error) {
+            status("GPS unavailable: " + error.getMessage());
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        worker.scheduleWithFixedDelay(this::flush, 0, 1, TimeUnit.SECONDS);
+        return START_NOT_STICKY;
+    }
+
+    @Override public void onLocationChanged(Location location) {
+        if (!running) return;
+        try {
+            JSONObject fix = new JSONObject()
+                    .put("timestamp", location.getTime())
+                    .put("latitude", location.getLatitude())
+                    .put("longitude", location.getLongitude())
+                    .put("accuracy", location.getAccuracy());
+            if (location.hasSpeed()) fix.put("speed", location.getSpeed());
+            if (location.hasBearing()) fix.put("heading", location.getBearing());
+            android.content.ContentValues row = new android.content.ContentValues();
+            row.put("body", fix.toString());
+            openOrCreateDatabase("gpsqueue", 0, null).insertOrThrow("queue", null, row);
+        } catch (Exception error) {
+            status("GPS storage error: " + error.getMessage());
+        }
+    }
+
+    void flush() {
+        android.database.sqlite.SQLiteDatabase db = openOrCreateDatabase("gpsqueue", 0, null);
+        try {
+            for (int count = 0; count < 30 && running; count++) {
+                long id;
+                String body;
+                try (Cursor cursor = db.rawQuery("SELECT id,body FROM queue ORDER BY id LIMIT 1", null)) {
+                    if (!cursor.moveToFirst()) return;
+                    id = cursor.getLong(0);
+                    body = cursor.getString(1);
+                }
+                if (HubClient.staleFix(new JSONObject(body).optLong("timestamp"), System.currentTimeMillis())) {
+                    db.delete("queue", "id=?", new String[]{Long.toString(id)});
+                    continue;
+                }
+                // Re-read the origin so a Pi address change does not keep posting to a stale host.
+                String current = getSharedPreferences("hub", 0).getString("url", HubClient.DEFAULT_ORIGIN);
+                if (!current.equals(origin)) {
+                    origin = current;
+                    queueEndpoint = origin + "/api/gps";
+                    db.delete("queue", null, null);
+                    getSharedPreferences("hub", 0).edit().putString("gps_queue_endpoint", queueEndpoint).apply();
+                    return;
+                }
+                HubClient.request(origin, "/api/gps", "POST", new JSONObject(body));
+                db.delete("queue", "id=?", new String[]{Long.toString(id)});
+                sent++;
+                if (running) status("GPS active · Sent " + sent + " positions");
+            }
+        } catch (Exception error) {
+            if (running) status("GPS buffering · " + error.getClass().getSimpleName() + ": " + error.getMessage());
+        }
+    }
+
+    @Override public void onDestroy() {
+        running = false;
+        if (locationManager != null) locationManager.removeUpdates(this);
+        if (worker != null) worker.shutdownNow();
+        status("Tracking stopped");
+        stopForeground(true);
+        super.onDestroy();
+    }
+
+    @Override public void onProviderDisabled(String provider) { }
+    @Override public void onProviderEnabled(String provider) { }
+    @Override public void onStatusChanged(String provider, int status, android.os.Bundle extras) { }
 }

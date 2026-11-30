@@ -121,12 +121,15 @@ private fun MeshApp(model: MeshViewModel, state: Dashboard, initial: String, dar
                 Row(Modifier.statusBarsPadding().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Radio.entries.forEach { radio ->
                         val sample = state.reception.optJSONObject(radio.label)?.optJSONObject("latest")
+                        val stale = state.piReachable == false
                         val name = sample?.optJSONObject("transmitter")?.field("name") ?: "No last hop"
+                        val signal = if (stale) "Status unavailable" else sample?.field("snr", " dB") ?: "—"
                         Column(Modifier.weight(1f).heightIn(min = 48.dp).clipCard()
                             .clickable { reception = radio }.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                            Text(radio.label + "  " + (sample?.field("snr", " dB") ?: "—"), style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary)
-                            Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(radio.label + "  " + signal,
+                                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                            Text(if (stale) "Last reported: $name" else name,
+                                style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Spacer(Modifier.width(4.dp))
                     }

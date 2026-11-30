@@ -47,6 +47,14 @@ internal data class Dashboard(
 internal fun JSONArray?.objects(): List<JSONObject> =
     if (this == null) emptyList() else (0 until length()).mapNotNull(::optJSONObject)
 
+/**
+ * A Pi is considered reachable when any authenticated transport completed. A reachability
+ * result must not depend on one endpoint returning a particular payload shape, otherwise a
+ * reachable Pi with an empty monitor response is reported as offline while sync succeeds.
+ */
+internal fun piReachable(monitor: JSONObject?, reception: JSONObject?, syncOk: Boolean, sessionOk: Boolean): Boolean =
+    monitor != null || reception != null || syncOk || sessionOk
+
 internal class MeshRepository(app: Application) {
     val preferences = app.getSharedPreferences("hub", 0)
     val pairing = DevicePairing(app)
@@ -150,6 +158,10 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() = viewModelScope.launch { refreshNow() }
+    private fun stopBackgroundMessaging() {
+        val application = getApplication<Application>()
+        runCatching { application.stopService(android.content.Intent(application, MeshService::class.java)) }
+    }
     private suspend fun refreshNow() {
         val origin = view.value.origin
         val result = withContext(Dispatchers.IO) {
@@ -158,26 +170,35 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
                 val reception = async { runCatching { repository.get(origin, "/api/reception").optJSONObject("radios") }.getOrNull() }
                 val catalog = Radio.entries.map { radio ->
                     async {
-                        runCatching { repository.sync(origin, radio) }
-                        runCatching { repository.read(origin, radio) }.getOrDefault(emptyList<ChatRow>() to emptyList())
+                        val synced = runCatching { repository.sync(origin, radio) }.isSuccess
+                        val rows = runCatching { repository.read(origin, radio) }.getOrDefault(emptyList<ChatRow>() to emptyList())
+                        synced to rows
                     }
                 }.awaitAll()
                 Triple(catalog, radios.await(), reception.await())
             }
         }
-        val paired = withContext(Dispatchers.IO) {
+        val sessionOk = withContext(Dispatchers.IO) {
             val saved = repository.pairing.credential(origin)
             if (saved.isEmpty()) false else {
                 val error = runCatching { repository.get(origin, "/api/admin/session") }.exceptionOrNull()
-                if (error is HubClient.HttpError && error.status == 403) {
-                    repository.pairing.forget(origin)
-                    false
-                } else true
+                when {
+                    error is HubClient.HttpError && error.status == 403 -> {
+                        repository.pairing.forget(origin)
+                        stopBackgroundMessaging()
+                        false
+                    }
+                    error == null -> true
+                    else -> false
+                }
             }
         }
+        val paired = withContext(Dispatchers.IO) { repository.pairing.credential(origin).isNotEmpty() }
+        val reachable = piReachable(result.second, result.third, result.first.any { it.first }, sessionOk)
         view.update {
-            if (it.origin != origin) it else it.copy(chats = result.first.flatMap { result -> result.first },
-                nodes = result.first.flatMap { result -> result.second }, radios = result.second ?: it.radios, piReachable = result.second != null,
+            if (it.origin != origin) it else it.copy(chats = result.first.flatMap { entry -> entry.second.first },
+                nodes = result.first.flatMap { entry -> entry.second.second },
+                radios = result.second ?: it.radios, piReachable = reachable,
                 reception = result.third ?: it.reception, paired = paired)
         }
     }
@@ -198,6 +219,7 @@ internal class MeshViewModel(app: Application) : AndroidViewModel(app) {
         val origin = view.value.origin
         write("/api/device/revoke", JSONObject()) {
             repository.pairing.forget(origin)
+            stopBackgroundMessaging()
             view.update { state -> if (state.origin == origin) state.copy(paired = false, pairing = null) else state }
         }
     }
