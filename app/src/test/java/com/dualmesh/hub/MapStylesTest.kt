@@ -54,8 +54,8 @@ class MapStylesTest {
         val data = JSONObject().put("receptions", JSONArray()
             .put(JSONObject().put("radio", "USA").put("latitude", 40.0).put("longitude", -75.0))
             .put(JSONObject().put("radio", "Philly").put("latitude", 41.0).put("longitude", -75.0)))
-        assertEquals(1, mapFeatures(data, "USA", "", 0).coverage.features().size)
-        assertEquals(2, mapFeatures(data, "Both", "", 0).coverage.features().size)
-        assertEquals(0, mapFeatures(data, "USA", "", 1).coverage.features().size)
+        assertEquals(1, mapFeatures(data, "USA", "", 0).coverage.features().orEmpty().size)
+        assertEquals(2, mapFeatures(data, "Both", "", 0).coverage.features().orEmpty().size)
+        assertEquals(0, mapFeatures(data, "USA", "", 1).coverage.features().orEmpty().size)
     }
 }
