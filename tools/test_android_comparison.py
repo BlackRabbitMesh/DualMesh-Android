@@ -1,11 +1,31 @@
 """Selector regressions distilled from the physical Samsung hierarchy."""
+from contextlib import redirect_stdout
+import io
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from android_comparison import connection_warnings, content_signature, control, hierarchy, labels, launch_command, navigation
+from android_comparison import (connection_warnings, content_signature, control, hierarchy,
+                                labels, launch_command, main, navigation)
 
 PACKAGE = "com.dualmesh.hub.test"
+
+
+class UnavailableDevice:
+    def __init__(self, serial=None):
+        self.serial = serial
+
+    def adb(self, *args):
+        return b""
+
+    def replay(self, package, path):
+        raise RuntimeError("unavailable")
+
+    def snapshot(self, package):
+        raise RuntimeError("unavailable")
 
 
 def screen(body):
@@ -73,6 +93,15 @@ class CaptureTest(unittest.TestCase):
     def test_reference_package_uses_its_manifest_launcher_component(self):
         self.assertEqual(launch_command("app.kiekr"),
                          ["shell", "am", "start", "-n", "app.kiekr/app.kiekr.MainActivity"])
+
+    def test_required_capture_fails_when_screen_is_unavailable(self):
+        argv = ["android_comparison.py", "--app", "dualmesh", "--run-label", "emulator-fixture",
+                "--only", "chats", "--output", "/unused", "--require", "chats"]
+        with tempfile.TemporaryDirectory() as folder:
+            argv[argv.index("/unused")] = folder
+            with patch.object(sys, "argv", argv), patch("android_comparison.Device", UnavailableDevice):
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(main(), 1)
 
     def test_manifest_pins_reference_bytes(self):
         manifest = json.loads((Path(__file__).parent / "comparison_manifest.json").read_text(encoding="utf8"))

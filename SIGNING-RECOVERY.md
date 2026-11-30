@@ -6,8 +6,10 @@ Assessment date: 2026-11-29 UTC. No private key material or credential value is 
 
 - All `Publish DualMesh HUB TEST` workflow runs. The three successful runs were `46313771986`, `46315438950` and `46317863253`.
 - The job logs of those successful runs. Each used an empty `SIGNING_STORE` secret and decrypted an encrypted handoff on the runner with an ephemeral certificate. None of them used a stored signing secret directly.
-- The GitHub Actions artifacts of those runs. Each has a `dualmesh-test-signing-handoff` artifact containing only `dualmesh-test-handoff.pem`, the public certificate. No artifact contains `handoff.key` or `signer.p12`.
+- The GitHub Actions artifacts of all four handoff runs, including the failed run `46317074137`. Every artifact contains only `dualmesh-test-handoff.pem`, the public certificate. No artifact contains `handoff.key` or `signer.p12`.
+- The encrypted handoffs in `.github/signing-handoff/`. Each `.cms` recipient matches one of those published runner certificates by issuer and serial number, but the matching `handoff.key` files existed only on the ephemeral runners.
 - The repository and all Git history for signing files. Only `.github/signing-handoff/*.cms` encrypted blobs have ever been committed; no PKCS#12, JKS or private key file was committed.
+- The successful job logs for private-key material. They show the `openssl req` and `openssl cms -decrypt` commands but never print the private key, the decrypted PKCS#12, or the password.
 - Repository Actions secrets: the list is empty. Organization-level secrets are not available through this repository's API.
 - Local filesystem locations available on this workstation: no HUB TEST PKCS#12 or keystore was found.
 

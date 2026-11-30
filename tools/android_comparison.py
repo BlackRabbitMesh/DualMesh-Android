@@ -371,7 +371,7 @@ def main():
     parser.add_argument("--run-label", choices=("emulator-fixture", "emulator-no-radio", "physical"), required=True)
     parser.add_argument("--reference-limit", type=int, default=16)
     parser.add_argument("--only", nargs="+", choices=DUALMESH, help="Limit DualMesh captures to named scenarios")
-    parser.add_argument("--require", nargs="*", default=[], help="Names of DualMesh scenarios required to pass")
+    parser.add_argument("--require", nargs="*", default=[], help="Names of capture scenarios required to pass")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial)
