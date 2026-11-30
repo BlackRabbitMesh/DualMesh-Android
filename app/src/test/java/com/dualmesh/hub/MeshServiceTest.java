@@ -29,7 +29,7 @@ public class MeshServiceTest {
                 getSharedPreferences("hub", 0).edit()
                         .putString("url", "https://changed-origin.example").apply();
             }
-            return JSONObject()
+            return new JSONObject()
                     .put("events", new JSONArray().put(new JSONObject()
                             .put("id", 7).put("event_type", "text").put("payload", "{}")))
                     .put("outgoing", new JSONArray())
