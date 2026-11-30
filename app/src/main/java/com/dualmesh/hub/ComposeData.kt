@@ -110,7 +110,7 @@ internal class MeshRepository(
     }
 }
 
-internal class MeshViewModel private constructor(
+internal class MeshViewModel internal constructor(
     app: Application,
     private val repository: MeshRepository,
     private val stopMessaging: () -> Unit
