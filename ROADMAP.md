@@ -10,6 +10,7 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Add regression coverage for comparison warnings and manifest integrity.
 - [x] Confirm integration and reference-audit CI runs pass for `1259083`. The signed TEST publishing run is intentionally paused on signer recovery.
 - [x] Document current state with `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `PROJECT_STATUS.md`, and this roadmap.
+- [x] Confirm TEST publishing fails closed without operator secrets and never replaces an existing release.
 
 ## Phase 2 — Correctness and lifecycle (complete)
 

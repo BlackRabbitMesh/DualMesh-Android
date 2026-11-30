@@ -20,6 +20,7 @@ Last updated: 2026-11-30 UTC.
   - `ab1acc4` — confirm channel slots, honor hidden contacts and prepare TEST signer rotation.
   - `1516a2b` — confirm bot replies use a verified channel slot and document physical evidence.
   - `c600fcd`, `0f6574c`, `b629859` — finish preset idempotency, TEST data migration and release/signing hardening.
+  - `d01ceaf` — restore background messaging safely at boot and add Pi-local map base layers.
 - The branch is pushed to `origin`. Production tags and prior TEST comparison releases are unchanged.
 
 ## Implemented
@@ -50,6 +51,16 @@ Commit `1259083`:
 - Python comparison selector, APK signing and signer-policy suites: 20 tests pass locally.
 - Local Python syntax checks pass for modified Pi/comparison files. Pi unit tests and Kotlin/Robolectric tests run in CI because Flask, MeshCore, the JDK and Android SDK are not installed on this workstation.
 - CI reruns for commits `ab1acc4` and `1516a2b` were dispatched after a new Pi channel-slot test exposed a fixture setup gap; the corrected fixture is in `1516a2b`.
+
+Commit `b629859`:
+
+- `Publish DualMesh HUB TEST` run `46341509828`: **failure before signing**, as required while repository TEST secrets are absent. It stopped at `DUALMESH_TEST_SIGNING_STORE is not configured`; no APK, release notes or existing tag was changed.
+- Local signer-policy suite: 24 tests pass, including the development-only publish guard and the ban on release replacement.
+
+Commit `d01ceaf`:
+
+- `Verify DualMesh integration` run `46342086246`: **success**. Android unit-test artifact contains 33 tests across 12 suites, 0 failures/errors/skips, including new boot-restore, service-shutdown, manifest and map-style regressions. `assembleDebug`, APK packaging and the isolated HTTPS/SSH emulator capture all passed.
+- Local Python suites: 24 tests pass.
 
 Intermediate compile failures were corrected before the final commits above; no stale or failed artifact is being offered as evidence.
 
