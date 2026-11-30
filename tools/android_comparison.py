@@ -372,9 +372,32 @@ def main():
     parser.add_argument("--reference-limit", type=int, default=16)
     parser.add_argument("--only", nargs="+", choices=DUALMESH, help="Limit DualMesh captures to named scenarios")
     parser.add_argument("--require", nargs="*", default=[], help="Names of capture scenarios required to pass")
+    parser.add_argument("--accept-reference-rules", action="store_true", help="Operator-authorized consent in isolated KiekR emulator only")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     device = Device(args.serial)
+    if args.accept_reference_rules:
+        if args.app != "kiekr" or args.run_label != "emulator-no-radio":
+            parser.error("Consent is authorized only for the isolated reference emulator")
+        serial = device.adb("get-serialno").decode().strip()
+        if not re.fullmatch(r"emulator-\d+", serial):
+            parser.error("Consent requires a local Android emulator")
+        device.launch(PACKAGES["kiekr"])
+        xml, nodes = device.snapshot(PACKAGES["kiekr"])
+        if match(nodes, "Community rules"):
+            (args.output / "consent-before.xml").write_bytes(xml)
+            (args.output / "consent-before.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+            allowed = {"accept", "i accept", "agree", "i agree", "accept community rules", "agree and continue", "accept and continue"}
+            choices = [n for n in nodes if target(n) and any(v.casefold() in allowed for v in labels(n))]
+            if len(choices) == 1:
+                device.tap(choices[0])
+                xml, nodes = device.snapshot(PACKAGES["kiekr"])
+                (args.output / "consent-after.xml").write_bytes(xml)
+                (args.output / "consent-after.png").write_bytes(device.adb("exec-out", "screencap", "-p"))
+            else:
+                print("Consent control not uniquely identified; retaining gate evidence", flush=True)
+            if match(nodes, "Community rules"):
+                print("Community rules gate remains; interior comparison blocked", flush=True)
     if args.app == "dualmesh":
         results = []
         for name, (path, marker) in DUALMESH.items():
