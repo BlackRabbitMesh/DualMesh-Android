@@ -37,7 +37,8 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Review messaging, contacts and channels against the source inventory; add fixture-backed tests for confirmed private slots, slot 0 Public handling, channel bots and hidden contacts.
 - [ ] Review repeater flows against the source inventory and add any missing fixture-backed tests.
 - [x] Review preset export/import for round-trip idempotency and add a fixture-backed regression.
-- [x] Add explicit map base-layer controls with a Pi-local tile style and mesh-only fallback, verified by style-selection unit tests.
+- [x] Add explicit map base-layer controls with a Pi-local tile style, mesh-only fallback, read-only satellite/light styles and toggleable coverage halos, verified by style and feature-selection tests.
+- [x] Add KiekR-style traffic chips, packet hash, radio noise floor, CSV fields and repeater route SNR/RTT highlights with presentation regressions.
 - [ ] Review bot policies, raw packet monitoring, and Pi terminal flows for regressions.
 - [ ] Add opt-in, disabled-by-default MeshMapper upload code only after the API contract is verified; never enable it from automation.
 

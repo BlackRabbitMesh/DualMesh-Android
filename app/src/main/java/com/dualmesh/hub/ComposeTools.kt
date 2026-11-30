@@ -245,7 +245,7 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
             "Network" -> {
                 item { Group("Routing and signal") {
                     SettingRow("Read path", "Companion firmware readback") { send("route show") }
-                    SettingRow("Discover path", "Measure a path on ${node.radio.label}") { approval = "route discover" }
+                    SettingRow("Discover path", "Measure repeater path SNR and round-trip time") { approval = "route discover" }
                     SettingRow("Direct routing", "Clear the stored hop path") { approval = "route direct" }
                     SettingRow("Flood routing", "Allow forwarding") { approval = "route flood" }
                     SettingRow("Ping", "Measure repeater status and round-trip time") { send("status") }
@@ -280,7 +280,14 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
             }
         }
         response?.let { result ->
-            item { Group(result.optString("state", "Repeater response")) { StructuredResponse(result.opt("result")) } }
+            item { Group(result.optString("state", "Repeater response")) {
+                val highlights = repeaterHighlights(result.opt("result"))
+                if (highlights.isNotEmpty()) {
+                    Text("Trace highlights", Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium)
+                    highlights.forEach { SettingRow(it.first, it.second) }
+                }
+                StructuredResponse(result.opt("result"))
+            } }
         }
         items(history) { entry ->
             Group(entry.optString("kind")) { StructuredResponse(entry.opt("payload")) }
@@ -304,6 +311,23 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
             confirmButton = { TextButton(onClick = { approval = null; send(pending, true) }) { Text("Send once") } },
             dismissButton = { TextButton(onClick = { approval = null }) { Text("Cancel") } })
     }
+}
+
+/** Prominent SNR/RTT readings from route discovery and repeater status. */
+internal fun repeaterHighlights(value: Any?): List<Pair<String, String>> {
+    val result = value as? JSONObject ?: return emptyList()
+    fun reading(keys: List<String>, label: String, unit: String = ""): Pair<String, String>? {
+        val raw = keys.asSequence().map(result::opt).firstOrNull { it != null && it != JSONObject.NULL }
+        val text = raw?.toString()?.trim().takeUnless { it.isNullOrBlank() } ?: return null
+        return label to "$text$unit"
+    }
+    return listOfNotNull(
+        reading(listOf("round_trip_ms", "roundTripMs"), "Round trip", " ms"),
+        reading(listOf("snr", "SNR"), "Path SNR", " dB"),
+        reading(listOf("rssi", "RSSI"), "Path RSSI", " dBm"),
+        reading(listOf("hops", "path_len", "pathLen"), "Hops"),
+        reading(listOf("pubkey_pre", "pubkey_prefix"), "Peer prefix")
+    )
 }
 
 @Composable

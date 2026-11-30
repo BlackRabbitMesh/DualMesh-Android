@@ -42,7 +42,7 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 - Channel messages require a readback-confirmed name for the target slot; slot 0 is the built-in Public channel. A missing private slot is rejected before queueing and again before claim, so a radio reset cannot send into an unconfigured slot.
 - Hidden contacts remain visible for contact settings but cannot open a new private conversation from node detail; retained chats remain writable.
 - GPS fixes older or newer than 29 seconds are dropped before queueing. The queue is cleared when the Pi origin changes, and all posts use the shared HTTPS client.
-- The map has explicit `Online`, `Pi tiles`, and `Mesh only` base layers. Pi tiles use the validated paired origin and the Pi's local `/tiles/{z}/{x}/{y}.png` route; no tile downloader or external upload is performed by the phone.
+- The map has explicit `Online`, `Pi tiles`, `Mesh only`, `Satellite`, and `Light` base layers plus a coverage-halo overlay derived from filtered receptions. Pi tiles use the validated paired origin and the Pi's local `/tiles/{z}/{x}/{y}.png` route; external basemap tiles are read-only and no observation upload is performed by the phone.
 - The HTTPS client trusts user-added CAs on Android so the test phone can trust the Pi certificate. This is a deployment choice, not a blanket disablement of certificate validation.
 
 ## Build and release boundaries

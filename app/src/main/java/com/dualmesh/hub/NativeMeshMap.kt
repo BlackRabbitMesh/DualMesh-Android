@@ -32,6 +32,23 @@ import org.maplibre.geojson.FeatureCollection
 internal fun mapStyleUri(dark: Boolean): String =
     if (dark) "https://tiles.openfreemap.org/styles/dark" else "https://tiles.openfreemap.org/styles/liberty"
 
+internal fun lightMapStyleUri(): String = "https://tiles.openfreemap.org/styles/bright"
+
+/** Read-only satellite raster basemap. The HUB never uploads tiles or observations here. */
+internal fun satelliteTileStyle(): String = JSONObject()
+    .put("version", 8)
+    .put("sources", JSONObject().put("satellite", JSONObject()
+        .put("type", "raster")
+        .put("tiles", JSONArray().put(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"))
+        .put("tileSize", 256)
+        .put("attribution", "Tiles © Esri and contributors")))
+    .put("layers", JSONArray().put(JSONObject()
+        .put("id", "satellite")
+        .put("type", "raster")
+        .put("source", "satellite")))
+    .toString()
+
 internal fun emptyMapStyle(): String = JSONObject()
     .put("version", 8)
     .put("sources", JSONObject())
@@ -59,8 +76,13 @@ internal fun localTileStyle(origin: String): String {
 internal fun mapStyle(origin: String, dark: Boolean, base: Int): String = when (base) {
     1 -> localTileStyle(origin)
     2 -> emptyMapStyle()
+    3 -> satelliteTileStyle()
+    4 -> lightMapStyleUri()
     else -> mapStyleUri(dark)
 }
+
+private fun emptyFeatureCollection(): String =
+    JSONObject().put("type", "FeatureCollection").put("features", JSONArray()).toString()
 
 @Composable
 internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> Unit) {
@@ -76,6 +98,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     var selected by remember { mutableStateOf<org.maplibre.geojson.Feature?>(null) }
     var type by remember { mutableStateOf(0) }
     var base by remember { mutableStateOf(0) }
+    var coverage by remember { mutableStateOf(true) }
     val features = remember(state.map, state.network, query, type) { mapFeatures(state.map, state.network, query, type) }
     DisposableEffect(lifecycle, view) {
         val observer = LifecycleEventObserver { _, event ->
@@ -110,6 +133,10 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
         map?.setStyle(mapStyle(state.origin, dark, base)) { loaded ->
             loaded.addSource(GeoJsonSource("mesh-points", GeoJsonOptions().withCluster(true).withClusterRadius(42)))
             loaded.addSource(GeoJsonSource("mesh-routes"))
+            loaded.addSource(GeoJsonSource("mesh-coverage"))
+            loaded.addLayer(CircleLayer("coverage-halos", "mesh-coverage").withProperties(
+                circleRadius(34f), circleColor("#39AB72"), circleOpacity(0.18f),
+                circleStrokeWidth(1f), circleStrokeColor("#65D99A")))
             loaded.addLayer(LineLayer("mesh-paths", "mesh-routes").withProperties(
                 lineWidth(3f), lineColor(match(get("radio"), literal("#3C9CF5"),
                     stop("Philly", "#E5904B")))))
@@ -125,9 +152,11 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
             style = loaded
         }
     }
-    LaunchedEffect(style, features) {
+    LaunchedEffect(style, features, coverage) {
         style?.getSourceAs<GeoJsonSource>("mesh-points")?.setGeoJson(features.points)
         style?.getSourceAs<GeoJsonSource>("mesh-routes")?.setGeoJson(features.routes)
+        style?.getSourceAs<GeoJsonSource>("mesh-coverage")?.setGeoJson(
+            if (coverage) features.coverage else FeatureCollection.fromJson(emptyFeatureCollection()))
     }
     Column {
         Segments(listOf("Both", "USA", "Philly"), state.network, choose)
@@ -144,7 +173,7 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
                 }
             }
             var baseExpanded by remember { mutableStateOf(false) }
-            val bases = listOf("Online", "Pi tiles", "Mesh only")
+            val bases = listOf("Online", "Pi tiles", "Mesh only", "Satellite", "Light")
             Box {
                 TextButton(onClick = { baseExpanded = true }) { Text("Base: ${bases[base]}") }
                 DropdownMenu(baseExpanded, { baseExpanded = false }) {
@@ -154,8 +183,14 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
                 }
             }
         }
+        Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Switch(coverage, { coverage = it })
+            Text("Coverage halos")
+        }
         if (base == 1) Text("Using Pi local tiles", style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 8.dp))
+        if (base == 3) Text("Satellite tiles are read-only; observations are never uploaded.",
+            style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 8.dp))
         Box(Modifier.fillMaxSize()) {
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
             selected?.let { feature ->
@@ -186,12 +221,13 @@ internal fun NativeMeshMap(state: Dashboard, dark: Boolean, choose: (String) -> 
     }
 }
 
-private data class MapFeatures(val points: FeatureCollection, val routes: FeatureCollection,
-    val positions: List<LatLng>, val gps: LatLng?)
+internal data class MapFeatures(val points: FeatureCollection, val routes: FeatureCollection,
+    val coverage: FeatureCollection, val positions: List<LatLng>, val gps: LatLng?)
 
-private fun mapFeatures(data: JSONObject, network: String, query: String, type: Int): MapFeatures {
+internal fun mapFeatures(data: JSONObject, network: String, query: String, type: Int): MapFeatures {
     val points = JSONArray()
     val routes = JSONArray()
+    val coverage = JSONArray()
     val positions = mutableListOf<LatLng>()
     fun coordinate(value: JSONObject): LatLng? {
         val lat = value.optDouble("latitude")
@@ -219,8 +255,10 @@ private fun mapFeatures(data: JSONObject, network: String, query: String, type: 
     data.optJSONArray("receptions").objects().forEach { observation ->
         val radio = observation.optString("radio")
         if (type == 0 && query.isBlank() && member(radio)) coordinate(observation)?.let {
-            points.put(feature("Point", point(it), radio,
-                observation.optString("name", "Observed last hop") + " · Last hop"))
+            val observationFeature = feature("Point", point(it), radio,
+                observation.optString("name", "Observed last hop") + " · Last hop")
+            points.put(observationFeature)
+            coverage.put(observationFeature)
         }
     }
     data.optJSONArray("routes").objects().forEach { route ->
@@ -242,5 +280,5 @@ private fun mapFeatures(data: JSONObject, network: String, query: String, type: 
     if (gps != null) points.put(feature("Point", point(gps), "GPS"))
     fun collection(array: JSONArray) = FeatureCollection.fromJson(JSONObject()
         .put("type", "FeatureCollection").put("features", array).toString())
-    return MapFeatures(collection(points), collection(routes), positions, gps)
+    return MapFeatures(collection(points), collection(routes), collection(coverage), positions, gps)
 }

@@ -57,6 +57,14 @@ internal fun JSONArray?.objects(): List<JSONObject> =
 internal fun piReachable(monitor: JSONObject?, reception: JSONObject?, syncOk: Boolean, sessionOk: Boolean): Boolean =
     monitor != null || reception != null || syncOk || sessionOk
 
+/** Noise floor is retained radio state, never a substitute for live packet RSSI. */
+internal fun radioNoiseFloor(radios: JSONObject, radio: String): String {
+    val value = radios.optJSONObject(radio)?.optJSONObject("signal")?.opt("noise_floor")
+    return if (value == null || value == JSONObject.NULL || value.toString().isBlank()) {
+        "Unavailable"
+    } else "$value dBm"
+}
+
 internal class MeshRepository(
     app: Application,
     private val credential: (String) -> String = { DevicePairing(app).credential(it) },

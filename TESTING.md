@@ -47,7 +47,7 @@ Use a staging Pi and a phone with the TEST app installed alongside production. V
 10. Export presets from the staging Pi, import the same file, and confirm no duplicate custom entries appear; hand-authored presets without an ID still import.
 11. Exercise repeater diagnostics on an isolated repeater only. Do not change live radio settings.
 12. Reboot the phone with messaging enabled and the Pi paired; confirm background messaging resumes without opening the app. Disable messaging or unpair, reboot, and confirm it stays stopped.
-13. On the Map tab, choose `Pi tiles` where local tiles are installed and `Mesh only` with no basemap; confirm mesh overlays remain usable and the app does not upload tiles.
+13. On the Map tab, choose `Pi tiles` where local tiles are installed, `Mesh only` with no basemap, `Satellite` and `Light`; confirm mesh overlays and the coverage-halo toggle remain usable and the app does not upload tiles.
 
 Record results manually. Do not mark a hardware item complete from an emulator pass. For the signer bootstrap, also follow `TEST-DATA-MIGRATION.md` before removing the old TEST application.
 

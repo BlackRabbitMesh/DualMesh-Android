@@ -328,6 +328,19 @@ internal fun SettingRow(title: String, caption: String, action: (() -> Unit)? = 
         colors = ListItemDefaults.colors(containerColor = Color.Transparent))
 }
 
+@Composable
+internal fun Chips(values: List<String>) {
+    if (values.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        values.forEach { value ->
+            Text(value, Modifier.background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatDirectory(state: Dashboard, model: MeshViewModel, network: (String) -> Unit, pair: () -> Unit, open: (ThreadRef) -> Unit) {
@@ -539,6 +552,7 @@ private fun LocalRadios(state: Dashboard, network: (String) -> Unit, configure: 
                     SettingRow(info.optString("name", radio.label), info.optString("public_key", "Public key unavailable"))
                     SettingRow("Firmware", device.optString("ver", device.optString("fw ver", "Unavailable")))
                     SettingRow("Battery and uptime", "${core.field("battery_mv", " mV")} · ${core.field("uptime_secs", " s")}")
+                    SettingRow("Noise floor", radioNoiseFloor(state.radios, radio.label))
                     SettingRow("LoRa radio", "${info.field("radio_freq", " MHz")} · ${info.field("radio_bw", " kHz")}") { configure(radio.label) }
                 }
             }
@@ -661,8 +675,11 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
             items(data.optJSONArray("packets").objects().filter {
                 state.network == "Both" || it.optString("radio") == state.network
             }, key = { it.optLong("id") }) { packet ->
-                SettingRow("${packet.field("radio")} · ${packet.field("kind")}",
-                    "${packet.field("route")} · ${packet.field("rssi", " dBm")} · ${packet.field("snr", " dB")}") { detail = packet }
+                Column {
+                    SettingRow("${packet.field("radio")} · ${packet.field("kind")}",
+                        "${packet.field("route")} · ${packet.field("rssi", " dBm")} · ${packet.field("snr", " dB")}") { detail = packet }
+                    Chips(trafficChips(packet))
+                }
             }
         }
     }
@@ -670,7 +687,11 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
         ModalBottomSheet(onDismissRequest = { detail = null }) {
             LazyColumn(contentPadding = PaddingValues(12.dp)) {
                 item { SettingRow("Packet ${packet.optLong("id")}", packet.field("kind")) }
+                item { SettingRow("Packet hash", packetHash(packet)) }
                 item { SettingRow("Decoded", packet.field("decoded")) }
+                item { SettingRow("Channel", packet.field("channel")) }
+                item { SettingRow("Hops and size", "${packet.field("hops")} · ${packet.field("bytes", " B")}") }
+                item { SettingRow("Radio noise floor", radioNoiseFloor(state.radios, packet.optString("radio"))) }
                 item { SettingRow("Last hop", packet.optJSONObject("transmitter")?.field("name") ?: "Unavailable") }
                 item { SettingRow("Observed path", packet.field("path")) }
                 item { androidx.compose.foundation.text.selection.SelectionContainer { Text(packet.field("raw"), Modifier.padding(12.dp)) } }
