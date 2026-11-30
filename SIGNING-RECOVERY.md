@@ -35,17 +35,16 @@ Only options 1, 2 or 3 can produce a TEST APK that upgrades the existing install
    ```sh
    tools/setup-test-signing-chromebook.sh \
      --backup-dir "$HOME/DualMesh-key-backup" \
-     --gpg-recipient <YOUR-GPG-FINGERPRINT> \
-     --update-manifest
+     --gpg-recipient <YOUR-VERIFIED-40-HEX-FINGERPRINT>
    ```
 
-   Generate a GPG key there first if needed. The script creates an RSA-3072 PKCS#12 store with alias `dualmesh-test`, stores only a public certificate digest in the manifest, encrypts the store **and** its randomly generated password to the GPG recipient, verifies that the backup decrypts, and sets only `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD`. It never prints the password or private key and never touches the production secrets.
+   Generate a GPG key there first if needed. The script requires a clean `dualmesh-hub-development` checkout, pins the backup to the exact 40-hex fingerprint, creates an RSA-3072 PKCS#12 store with alias `dualmesh-test`, stores only a public certificate digest in the manifest, encrypts the store **and** its randomly generated password to that key, verifies that the backup decrypts, and sets only `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD`. It never prints the password or private key and never touches the production secrets. The manifest update is the default; `--no-update-manifest` exists only for recovery.
 
 2. Commit and push the manifest change. `expected_test_signer_digest` is public verification data and must be reviewed like any other source change. `test_signer_bootstrap` must be `true` only for the rotation release. The script also sets `development_test_release_tag` to `dualmesh-hub-development-test-rotated` so the existing prerelease is preserved.
 
 3. `Publish DualMesh HUB TEST` fails closed unless the built APK matches that digest. In bootstrap mode it skips the impossible old-signer in-place upgrade, verifies clean installation, pairing, production coexistence and required screens on the emulator, and publishes release notes warning the operator that a clean install is required. The development branch creates the new tag only; it refuses to replace an already published release.
 
-4. After that release is verified, set `test_signer_bootstrap` to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test-rotated` in `tools/comparison_manifest.json`. Keep `development_test_release_tag` unchanged. The next publish resumes normal in-place upgrade testing against the new baseline. Preserve the historical digest above only as provenance; it is no longer the expected signer.
+4. After that release is verified, set `test_signer_bootstrap` to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test-rotated` in `tools/comparison_manifest.json`. Bump `development_test_release_tag` to `dualmesh-hub-development-test-rotated-1` before the next publish; the workflow creates releases only and never replaces assets or notes. The next publish resumes normal in-place upgrade testing against the new baseline. Preserve the historical digest above only as provenance; it is no longer the expected signer.
 
 ## Existing TEST application data
 

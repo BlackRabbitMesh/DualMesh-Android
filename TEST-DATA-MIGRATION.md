@@ -28,4 +28,4 @@ The application also sets `android:allowBackup="false"`. Pairing credentials are
 5. Install the APK from `dualmesh-hub-development-test-rotated` and verify `signing.txt` against `expected_test_signer_digest` in `tools/comparison_manifest.json`.
 6. Re-pair with the staging Pi and repeat the physical checklist in `TESTING.md`.
 
-After the bootstrap release is verified, `test_signer_bootstrap` must be set to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test-rotated`. Future releases then resume normal in-place upgrade checks with the replacement signer.
+After the bootstrap release is verified, `test_signer_bootstrap` must be set to `false`, `development_baseline_test_release` to `dualmesh-hub-development-test-rotated`, and `development_test_release_tag` to `dualmesh-hub-development-test-rotated-1`. Future releases then resume normal in-place upgrade checks with the replacement signer under a new tag.

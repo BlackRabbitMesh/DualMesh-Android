@@ -8,6 +8,8 @@ MANIFEST = ROOT / "tools" / "comparison_manifest.json"
 WORKFLOW = ROOT / ".github" / "workflows" / "side-by-side.yml"
 SETUP = ROOT / "tools" / "setup-test-signing-chromebook.sh"
 BOOTSTRAP = ROOT / ".github" / "bootstrap_emulator.sh"
+RECOVERY = ROOT / "SIGNING-RECOVERY.md"
+BOOTSTRAP_NOTES = ROOT / "DEVELOPMENT-TEST-BOOTSTRAP.md"
 
 
 class SigningPolicyTest(unittest.TestCase):
@@ -23,6 +25,17 @@ class SigningPolicyTest(unittest.TestCase):
         self.assertIn("bump development_test_release_tag instead of replacing it", workflow)
         self.assertIn("dualmesh-hub-development-test-rotated", SETUP.read_text(encoding="utf8"))
 
+    def test_publish_is_development_only_and_never_replaces_a_release(self):
+        workflow = WORKFLOW.read_text(encoding="utf8")
+        self.assertIn("concurrency:", workflow)
+        self.assertIn("if: github.repository == 'BlackRabbitMesh/DualMesh-Android'", workflow)
+        self.assertIn("if: github.ref == 'refs/heads/dualmesh-hub-development'", workflow)
+        self.assertIn("if: github.ref != 'refs/heads/dualmesh-hub-development'", workflow)
+        self.assertIn("persist-credentials: false", workflow)
+        self.assertNotIn("--clobber", workflow)
+        self.assertNotIn("tag=dualmesh-hub-test-comparison-2", workflow)
+        self.assertIn("Never upload, edit, retarget or clobber an existing release", workflow)
+
     def test_workflow_reads_digest_from_manifest_and_fails_closed(self):
         workflow = WORKFLOW.read_text(encoding="utf8")
         self.assertIn(".expected_test_signer_digest", workflow)
@@ -32,6 +45,20 @@ class SigningPolicyTest(unittest.TestCase):
         self.assertIn("secrets.DUALMESH_TEST_SIGNING_PASSWORD", workflow)
         self.assertNotIn("secrets.DUALMESH_SIGNING_STORE", workflow)
         self.assertNotIn("secrets.DUALMESH_SIGNING_PASSWORD", workflow)
+        self.assertIn('DUALMESH_STORE_PATH: \'\'', workflow)
+        self.assertIn('DUALMESH_SIGNING_PASSWORD: \'\'', workflow)
+        self.assertIn("DUALMESH_TEST_SIGNING_STORE is not configured", workflow)
+        self.assertIn("DUALMESH_TEST_SIGNING_PASSWORD is not configured", workflow)
+        self.assertNotIn("SIGNING_PASSWORD=changeit", workflow)
+        self.assertNotIn("openssl cms -decrypt", workflow)
+
+    def test_signing_verification_uses_pipefail_and_exactly_one_signer(self):
+        workflow = WORKFLOW.read_text(encoding="utf8")
+        signing_step = workflow.split("      - name: Sign with the dedicated test certificate", 1)[1]
+        signing_step = signing_step.split("      - name:", 1)[0]
+        self.assertIn("set -euo pipefail", signing_step)
+        self.assertIn("grep -c '^Signer #1 certificate SHA-256 digest:' dist/signing.txt", signing_step)
+        self.assertIn('== "1"', signing_step)
 
     def test_chromebook_script_only_configures_test_secrets(self):
         script = SETUP.read_text(encoding="utf8")
@@ -47,6 +74,21 @@ class SigningPolicyTest(unittest.TestCase):
         self.assertIn("--decrypt", script)
         self.assertIn("Backup directory must be outside the Git checkout", script)
 
+    def test_chromebook_script_uses_pinned_fingerprint_and_scoped_password(self):
+        script = SETUP.read_text(encoding="utf8")
+        self.assertIn("update_manifest=1", script)
+        self.assertIn("^[0-9A-Fa-f]{40}$", script)
+        self.assertIn('GPG key $recipient does not match the resolved recipient', script)
+        self.assertIn('--recipient "0x$recipient!"', script)
+        self.assertNotIn("--trust-model always", script)
+        self.assertIn("-storepass:file \"$work/password.txt\"", script)
+        self.assertIn("-keypass:file \"$work/password.txt\"", script)
+        self.assertNotIn("export DUALMESH_P12_PASS", script)
+        self.assertIn("Refusing to overwrite an existing backup", script)
+        self.assertIn("os.replace(tmp_name, path)", script)
+        self.assertIn('GH_HOST=github.com', script)
+        self.assertIn("dualmesh-hub-development checkout", script)
+
     def test_bootstrap_script_checks_clean_install_without_old_signer(self):
         script = BOOTSTRAP.read_text(encoding="utf8")
         self.assertTrue(BOOTSTRAP.stat().st_mode & 0o111, "bootstrap script must be executable")
@@ -58,6 +100,11 @@ class SigningPolicyTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf8")
         self.assertIn("Bootstrap mode requires a new expected_test_signer_digest", workflow)
         self.assertIn("95bc82be944720f06b1f8970f6fb1ae49a7806808b122f2ce402b0425fb919f2", workflow)
+
+    def test_documentation_requires_a_new_tag_after_bootstrap(self):
+        for path in (RECOVERY, BOOTSTRAP_NOTES):
+            text = path.read_text(encoding="utf8")
+            self.assertIn("dualmesh-hub-development-test-rotated-1", text)
 
 
 if __name__ == "__main__":

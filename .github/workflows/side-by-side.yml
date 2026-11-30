@@ -6,14 +6,22 @@ on:
   workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: dualmesh-test-publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   test-apk:
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     env:
       GH_TOKEN: ${{ github.token }}
+      DUALMESH_STORE_PATH: ''
+      DUALMESH_SIGNING_PASSWORD: ''
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Read TEST signer policy
         shell: bash
         run: |
@@ -43,49 +51,34 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
-      - name: Prepare signing handoff for this runner
+      - name: Prepare the dedicated TEST signing store
         env:
           SIGNING_STORE: ${{ secrets.DUALMESH_TEST_SIGNING_STORE }}
+          SIGNING_PASSWORD: ${{ secrets.DUALMESH_TEST_SIGNING_PASSWORD }}
         run: |
+          set -euo pipefail
           umask 077
+          [[ -n "$SIGNING_STORE" ]] || { echo "DUALMESH_TEST_SIGNING_STORE is not configured"; exit 1; }
+          [[ -n "$SIGNING_PASSWORD" ]] || { echo "DUALMESH_TEST_SIGNING_PASSWORD is not configured"; exit 1; }
           mkdir -p "$RUNNER_TEMP/test-signer"
-          cd "$RUNNER_TEMP/test-signer"
-          if [[ -n "$SIGNING_STORE" ]]; then
-            printf '%s' "$SIGNING_STORE" | base64 -d > signer.p12
-          else
-            openssl req -x509 -newkey rsa:3072 -noenc -days 1 -subj "/CN=DualMesh test runner $GITHUB_RUN_ID" -keyout handoff.key -out handoff.pem
-            cp handoff.pem "$RUNNER_TEMP/dualmesh-test-handoff.pem"
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dualmesh-test-signing-handoff
-          path: ${{ runner.temp }}/dualmesh-test-handoff.pem
-          if-no-files-found: ignore
+          printf '%s' "$SIGNING_STORE" | base64 -d > "$RUNNER_TEMP/test-signer/signer.p12"
+          test -s "$RUNNER_TEMP/test-signer/signer.p12"
+          echo "A dedicated TEST signing store is available; no ephemeral or production signer is used."
       - name: Build the test and production variants
         run: gradle --no-daemon assembleSideBySide assembleDebug
       - name: Sign with the dedicated test certificate
         env:
           SIGNING_PASSWORD: ${{ secrets.DUALMESH_TEST_SIGNING_PASSWORD }}
         run: |
+          set -euo pipefail
           umask 077
-          signer="$RUNNER_TEMP/test-signer"
-          if [[ ! -s "$signer/signer.p12" ]]; then
-            for ref in "$GITHUB_REF_NAME" dualmesh-consolidated-repair; do
-              for try in {1..64}; do
-                if gh api "repos/$GITHUB_REPOSITORY/contents/.github/signing-handoff/$GITHUB_RUN_ID.cms?ref=$ref" --jq .content > "$signer/handoff.b64" 2>/dev/null; then
-                  base64 -d "$signer/handoff.b64" | openssl cms -decrypt -inform DER -recip "$signer/handoff.pem" -inkey "$signer/handoff.key" > "$signer/signer.p12"
-                  break 2
-                fi
-                sleep 10
-              done
-            done
-            export SIGNING_PASSWORD=changeit
-          fi
-          test -s "$signer/signer.p12"
+          signer="$RUNNER_TEMP/test-signer/signer.p12"
+          test -s "$signer"
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           mkdir -p dist
-          "$sdk/apksigner" sign --ks "$signer/signer.p12" --ks-key-alias dualmesh-test --ks-pass env:SIGNING_PASSWORD --out dist/DualMesh-HUB-TEST.apk app/build/outputs/apk/sideBySide/*-unsigned.apk
+          "$sdk/apksigner" sign --ks "$signer" --ks-key-alias dualmesh-test --ks-pass env:SIGNING_PASSWORD --out dist/DualMesh-HUB-TEST.apk app/build/outputs/apk/sideBySide/*-unsigned.apk
           "$sdk/apksigner" verify --print-certs dist/DualMesh-HUB-TEST.apk | tee dist/signing.txt
+          [[ "$(grep -c '^Signer #1 certificate SHA-256 digest:' dist/signing.txt)" == "1" ]]
           grep -Fx "Signer #1 certificate SHA-256 digest: $EXPECTED_CERT" dist/signing.txt
           "$sdk/aapt" dump badging dist/DualMesh-HUB-TEST.apk > dist/test-manifest.txt
           grep -F "package: name='com.dualmesh.hub.test'" dist/test-manifest.txt
@@ -152,38 +145,28 @@ jobs:
             dist/emulator-results.txt
             dist/comparison.md
             dist/comparison-evidence.zip
-      - name: Publish the side-by-side prerelease
+      - name: Skip publishing on verification-only refs
+        if: github.ref != 'refs/heads/dualmesh-hub-development'
+        run: echo "Verification completed. Publishing is limited to dualmesh-hub-development; no release assets were changed."
+      - name: Publish the development prerelease
+        if: github.ref == 'refs/heads/dualmesh-hub-development'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          development_tag=$(jq -r '.development_test_release_tag // "dualmesh-hub-development-test"' tools/comparison_manifest.json)
-          [[ "$development_tag" =~ ^dualmesh-hub-[a-z0-9-]+$ ]] || { echo "Invalid development_test_release_tag"; exit 1; }
-          if [[ "$GITHUB_REF_NAME" == "dualmesh-hub-development" ]]; then
-            tag="$development_tag"
-            title='DualMesh HUB TEST development build'
-            notes=DEVELOPMENT-TEST.md
-            if [[ "${DUALMESH_TEST_BOOTSTRAP:-false}" == "true" ]]; then
-              title='DualMesh HUB TEST rotated signer bootstrap'
-              notes=DEVELOPMENT-TEST-BOOTSTRAP.md
-            fi
-          else
-            tag=dualmesh-hub-test-comparison-2
-            title='DualMesh HUB TEST'
-            notes=COMPARISON.md
+          set -euo pipefail
+          tag=$(jq -r '.development_test_release_tag // empty' tools/comparison_manifest.json)
+          [[ "$tag" =~ ^dualmesh-hub-[a-z0-9-]+$ ]] || { echo "Invalid development_test_release_tag"; exit 1; }
+          title='DualMesh HUB TEST development build'
+          notes=DEVELOPMENT-TEST.md
+          if [[ "${DUALMESH_TEST_BOOTSTRAP:-false}" == "true" ]]; then
+            title='DualMesh HUB TEST rotated signer bootstrap'
+            notes=DEVELOPMENT-TEST-BOOTSTRAP.md
           fi
           files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip)
-          if [[ "$GITHUB_REF_NAME" == "dualmesh-hub-development" ]]; then
-            # The operator chose a separate rotated release; never replace published assets or notes.
-            if gh release view "$tag" >/dev/null 2>&1; then
-              echo "Release $tag already exists; bump development_test_release_tag instead of replacing it"; exit 1
-            fi
-            gh release create "$tag" "${files[@]}" \
-              --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes-file "$notes"
-          elif gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${files[@]}" --clobber
-            gh release edit "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
-          else
-            gh release create "$tag" "${files[@]}" \
-              --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes-file "$notes"
+          # Create only. Never upload, edit, retarget or clobber an existing release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists; bump development_test_release_tag instead of replacing it"; exit 1
           fi
+          gh release create "$tag" "${files[@]}" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "$title" --notes-file "$notes"
           echo "Published $tag from $GITHUB_SHA"
