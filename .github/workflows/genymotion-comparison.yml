@@ -27,7 +27,17 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: dualmesh-hub-development
+      - name: Prepare Android platform tools
+        run: |
+          set -euo pipefail
+          if [[ ! -x "$ANDROID_HOME/platform-tools/adb" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools"
+          fi
+          test -x "$ANDROID_HOME/platform-tools/adb"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$ANDROID_HOME/platform-tools/adb" version
       - name: Connect existing device only
+        id: connect
         run: |
           set -euo pipefail
           [[ "$INSTANCE_UUID" =~ ^[0-9a-fA-F-]{36}$ ]]
@@ -42,7 +52,7 @@ jobs:
         run: |
           timeout 420 python tools/android_comparison.py --serial localhost:5557 --app kiekr --run-label emulator-no-radio --reference-limit 24 --output evidence/kiekr
       - name: Capture DualMesh
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.connect.outcome == 'success' }}
         run: |
           timeout 420 python tools/android_comparison.py --serial localhost:5557 --app dualmesh --run-label emulator-no-radio --output evidence/dualmesh
       - name: Upload evidence
