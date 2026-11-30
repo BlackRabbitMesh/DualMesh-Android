@@ -26,6 +26,28 @@ REFERENCE = {
     "filter", "filters", "layers", "map layers", "diagnostics", "radio settings", "channel list",
     "network", "state", "radio", "console", "contact settings", "repeater administration",
 }
+# Known safe reference entry points, headed by an explicit footer tab so capture
+# order does not determine the next route's starting screen.
+REFERENCE_ROUTES = (
+    ("chats", ("Chats",), "Search conversations"),
+    ("chat-channels", ("Chats", "Channels"), "Channels"),
+    ("chat-direct", ("Chats", "Direct"), "Direct"),
+    ("chat-rooms", ("Chats", "Rooms"), "Rooms"),
+    ("chat-public", ("Chats", "Public"), "Public"),
+    ("chat-search", ("Chats", "Search conversations"), None),
+    ("chat-menu", ("Chats", "More options"), None),
+    ("nodes", ("Nodes",), "Filter by name or pub-key"),
+    ("node-rooms", ("Nodes", "Rooms"), "Rooms"),
+    ("node-sensors", ("Nodes", "Sensors"), "Sensors"),
+    ("node-filters", ("Nodes", "Filters"), "Sort by"),
+    ("map", ("Map",), "Fit all pins"),
+    ("map-rooms", ("Map", "Rooms"), "Fit all pins"),
+    ("map-filters", ("Map", "Map filters"), None),
+    ("my-node", ("My node",), "Pair a node"),
+    ("settings", ("Settings",), "Contacts & channels"),
+    ("settings-channels", ("Settings", "Channels"), "Add channel"),
+    ("settings-traffic", ("Settings", "Live traffic"), "Export CSV"),
+)
 PI_FAILURE = re.compile(
     r"pi (?:connection unavailable|unreachable)|status unavailable|"
     r"showing the last reported radio readings|waiting for (?:the )?pi|failed to connect to|"
@@ -212,9 +234,21 @@ class Device:
     def recover(self, package):
         self.launch(package)
         for _ in range(5):
-            _, nodes = self.snapshot(package)
-            if navigation(nodes) or match(nodes, "Community rules"):
+            try:
+                _, nodes = self.snapshot(package)
+            except RuntimeError:
+                self.launch(package)
+                continue
+            # The footer is still exposed underneath some pushed settings pages.
+            # Back out of a verified in-app sheet/page before selecting its tab again.
+            back = control(nodes, "Close sheet") or control(nodes, "Back")
+            if match(nodes, "Community rules"):
                 return nodes
+            if not back and navigation(nodes):
+                return nodes
+            if back:
+                self.tap(back)
+                continue
             self.adb("shell", "input", "keyevent", "4")
             time.sleep(.5)
         raise RuntimeError("Could not recover to the app's bottom navigation")
@@ -247,13 +281,17 @@ class Device:
     def replay(self, package, path):
         nodes = self.recover(package)
         warnings = set(connection_warnings(nodes))
-        for label in path:
+        for index, label in enumerate(path):
             for attempt in range(4):
                 node = control(nodes, label)
                 if node is not None:
                     self.tap(node)
                     _, nodes = self.snapshot(package)
                     warnings.update(connection_warnings(nodes))
+                    # A just-entered footer tab may remember its former scroll position.
+                    # Let the first back/selection settle before resolving nested controls.
+                    if index == 0 and len(path) > 1 and label.casefold() in NAV:
+                        time.sleep(.2)
                     break
                 if attempt == 0 and label == "@node" and (older := control(nodes, "Older or unknown")):
                     self.tap(older)
@@ -301,7 +339,7 @@ def capture(device, package, directory, name, path, marker=None, expected_change
         status = "captured" if verified else "pi-connectivity" if warnings else "marker-missing"
         record.update(status=status, pi_connectivity=warnings,
                       marker=marker, screenshot=screenshot.name, hierarchy=xml_file.name, controls=controls,
-                      signature=hashlib.sha256(json.dumps(sorted({v.casefold() for n in selected for v in labels(n)})).encode()).hexdigest())
+                      signature=hashlib.sha256(json.dumps(sorted(content)).encode()).hexdigest())
         return record, selected
     except LookupError as error:
         reason, warnings, data_missing = error.args
@@ -315,45 +353,49 @@ def capture(device, package, directory, name, path, marker=None, expected_change
 
 def content_signature(nodes):
     footer = {id(n) for n in navigation(nodes)}
-    return {v.casefold() for n in nodes if id(n) not in footer
+    return {v.casefold() + (
+                " [selected]" if any(p.get("selected") == "true" for p in (n, *n["_parents"][:2])) else "")
+            for n in nodes if id(n) not in footer
             for v in labels(n) if not re.search(r"\b(?:ago|dB|minutes?|seconds?)$", v, re.I)}
 
 
 def reference(device, folder, max_screens, checkpoint=lambda results, pending: None):
-    pending = [((), None)]
-    seen_paths = {()}
+    pending = [("startup", (), None, None)]
+    pending.extend((name, path, marker, None) for name, path, marker in REFERENCE_ROUTES)
+    seen_paths = {path for _, path, _, _ in pending}
     signatures = set()
     records = []
     while pending and len(records) < max_screens:
-        path, before = pending.pop(0)
+        name, path, marker, before = pending.pop(0)
         record, nodes = capture(device, PACKAGES["kiekr"], folder, f"route-{len(records):02d}", list(path),
-                                expected_change=before)
+                                marker=marker, expected_change=before)
+        record["scenario"] = name
         records.append(record)
-        checkpoint(records, [list(path) for path, _ in pending])
+        checkpoint(records, [list(path) for _, path, _, _ in pending])
         if record["status"] != "captured" or record.get("signature") in signatures or len(path) >= 4:
             continue
         signatures.add(record.get("signature"))
-        footer = navigation(nodes)
-        options = [v for n in footer for v in labels(n)] if not path else []
-        options += [v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE]
-        if path and path[-1].casefold() in {"settings", "more options", "advanced", "general"}:
-            package = PACKAGES["kiekr"]
+        # Dynamic scans follow the curated routes. Each discovered path stays
+        # anchored to its known tab instead of accidentally inheriting a previous one.
+        if not path:
+            continue
+        before = content_signature(nodes)
+        options = {v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE - NAV}
+        if path[-1].casefold() in {"settings", "more options", "advanced", "general"}:
             for _ in range(2):
-                if not device.scroll(nodes, package):
+                try:
+                    if not device.scroll(nodes, PACKAGES["kiekr"]):
+                        break
+                    _, nodes = device.snapshot(PACKAGES["kiekr"])
+                except (RuntimeError, subprocess.SubprocessError):
                     break
-                _, nodes = device.snapshot(package)
-                options += [v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE]
-        # Open visible conversation/channel rows only on the known conversation list.
-        if match(nodes, "Search conversations"):
-            options += ["@conversation"]
-        if path and path[-1].casefold() in {"nodes", "contacts"}:
-            options += ["@node"]
-        for value in options:
+                options.update(v for n in nodes if target(n) for v in labels(n) if v.casefold() in REFERENCE - NAV)
+        for value in sorted(options, key=str.casefold):
             next_path = (*path, value)
-            if next_path not in seen_paths and value not in path:
+            if next_path not in seen_paths and not any(value.casefold() == step.casefold() for step in path):
                 seen_paths.add(next_path)
-                pending.append((next_path, content_signature(nodes)))
-    return records, [list(path) for path, _ in pending]
+                pending.append(("discovered", next_path, None, before))
+    return records, [list(path) for _, path, _, _ in pending]
 
 
 def write_inventory(args, results, pending):
