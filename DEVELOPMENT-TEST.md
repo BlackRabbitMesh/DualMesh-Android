@@ -1,32 +1,59 @@
-# DualMesh HUB TEST development build
+# DualMesh HUB TEST
 
-Install this APK over the existing **blue TEST** application only. The package is `com.dualmesh.hub.test`; it coexists with production `com.dualmesh.hub` and keeps separate pairing, SSH profiles, history and settings. Do not install it over the production application.
+This prerelease is for controlled testing with a staging Raspberry Pi and the two MeshCore companion radios. Android installs it as **DualMesh HUB TEST** (`com.dualmesh.hub.test`), alongside the production app (`com.dualmesh.hub`). The two apps keep separate local messages, settings, pairing, and SSH profiles.
 
-This build is produced from the `dualmesh-hub-development` branch by the existing HUB TEST signing workflow. It must verify against the TEST certificate pinned by `expected_test_signer_digest` in `tools/comparison_manifest.json` before publication.
+## Install or update Android
 
-The workflow never generates or rotates a signing key. If the certificate check fails, the release job stops and no APK is published. If repository signing secrets are unavailable and a valid encrypted handoff for that runner is absent, the workflow fails rather than shipping a debug-signed TEST APK. An operator-approved rotation uses `tools/setup-test-signing-chromebook.sh`, the one-time bootstrap release described in `DEVELOPMENT-TEST-BOOTSTRAP.md`, and manifest changes that are reviewed in Git.
+1. Download `DualMesh-HUB-TEST.apk`, `SHA256SUMS`, and `signing.txt` from the same GitHub release. Run `sha256sum -c SHA256SUMS --ignore-missing` in the download directory and confirm it reports the APK as **OK**.
+2. Run `apksigner verify --print-certs DualMesh-HUB-TEST.apk` with the Android SDK build-tools. Compare the APK certificate digest to `signing.txt` and `expected_test_signer_digest` in `tools/comparison_manifest.json` at the release commit. For an installed TEST app, verify its certificate too before updating, if there is any doubt about which version is installed.
+3. Install using the phone's package installer or `adb install -r DualMesh-HUB-TEST.apk`. A compatible signed update retains TEST data. If Android reports a signature conflict or version downgrade, leave the app and its data installed. Use a separate test device or emulator. The one-time pre-rotation transition requires an explicit decision about loss of local data. [TEST signer migration](https://github.com/BlackRabbitMesh/DualMesh-Android/blob/dualmesh-hub-development/TEST-DATA-MIGRATION.md)
 
-## What is automated
+Keep the previous signed TEST APK and its manifest. An older APK may be rejected as a downgrade even with the same signer. Avoid uninstalling either app to force a rollback. Pi and Android rollback are separate.
 
-- Pi unit tests and Android unit tests.
-- `assembleDebug` and `assembleSideBySide`; the side-by-side APK is signed with the TEST certificate.
-- `apksigner verify --print-certs`, package name and application-label checks.
-- Coexistence check with the published production APK.
-- One-time device pairing, retained pairing after a forced restart, and authenticated message queueing against the isolated HTTPS Pi fixture.
-- Emulator captures and a KiekR/DualMesh comparison against pinned reference bytes from `tools/comparison_manifest.json`.
-- In-place upgrade check from the prior TEST build recorded in the manifest, except during an operator-approved one-time signer bootstrap.
+## Update the staging Pi
 
-The emulator has no physical radios. Fixture messages, telemetry and GPS are synthetic and visibly labelled TEST. A green workflow proves application behavior with controlled data; it does not prove RF delivery, USB re-enumeration, field GPS, or the operator's Pi SSH configuration.
+If the release includes `dualmesh-pi-update.tar.gz`, download it and the checksum manifest from the same release. Keep the existing deployment owner, TLS credentials, virtual environment, and USB assignments. The updater expects an existing DualMesh installation with `dualmesh.service`, `dualmesh-dashboard.service`, and MeshCore 2.3.19. It restarts both units on the staging Pi.
 
-## Physical testing checklist
+From the directory containing the downloads, run:
 
-Before updating, compare the installed signer with `signing.txt` from this release. Then install with `adb install -r DualMesh-HUB-TEST.apk` or open the APK on the phone. Keep the production app installed for coexistence testing.
+```sh
+(
+expected=$(awk '$2 == "dualmesh-pi-update.tar.gz" { print $1 }' SHA256SUMS)
+case "$expected" in
+  *[!0123456789abcdefABCDEF]*|'') echo "Invalid archive hash"; exit 1 ;;
+esac
+[ "${#expected}" -eq 64 ] &&
+  printf '%s  %s\n' "$expected" dualmesh-pi-update.tar.gz | sha256sum -c - &&
+  stage=$(mktemp -d) &&
+  tar -xzf dualmesh-pi-update.tar.gz -C "$stage" &&
+  cd "$stage" &&
+  printf 'Staging directory: %s\n' "$stage" &&
+  python3 update.py --check &&
+  sudo python3 update.py --apply
+)
+```
 
-1. Open the TEST app and confirm its saved Pi pairing survives the update.
-2. Send a channel message and a direct message on **USA** and **Philly**; verify ACK state in the app and on the authoritative Pi dashboard.
-3. Open Chats, Nodes, Map, Radios and Settings at 320 px and standard widths; confirm the compact **Radios** label is visible and each page's content matches the selected tab.
-4. Disconnect the Pi and confirm retained radio readings are labelled **Pi connection unavailable** / **Status unavailable**, never shown as live.
-5. Pair, revoke and pair again; confirm background messaging stops after revocation.
-6. Exercise the Pi Terminal with the existing authorized SSH key and revoke it from the Pi CLI afterwards.
+Continue only after the Pi archive reports **OK**. Save the staging directory and backup path printed by the updater. To roll back from that staging directory, run `sudo python3 update.py --rollback /home/pi/dualmesh/.dualmesh-backup-<timestamp>`, substituting the exact printed path. This restores the previous code and keeps current SQLite data. Use the backup snapshot only for database recovery. [Pi deployment details](https://github.com/BlackRabbitMesh/DualMesh-Android/blob/dualmesh-hub-development/pi/DEPLOY.md)
 
-Do not use this build to change production radio settings or to transmit on a live community network unless you have explicitly authorized the test.
+## Pair and authorize SSH
+
+1. In **Settings → Pi connection**, enter the HTTPS name or IP covered by the Pi server certificate. Trust only the expected local CA if the Pi uses one. Keep the Pi behind a private LAN or VPN.
+2. Request pairing. On the Pi, run the command shown by the app from the installation directory, using the deployment account. The device ID is a reference to compare, and the phone keeps its credential. Approve only the request visible on your phone.
+3. In **Settings → Pi Terminal**, request SSH authorization if needed. Run the displayed `pairing.py authorize-ssh DEVICE_ID` locally as the intended non-root SSH account. Verify the Pi host key when first connecting. A unique verified profile for that Pi enables one-tap connections.
+4. To revoke both privileges, run `pairing.py revoke DEVICE_ID` using the `./.venv/bin/python` in the deployment directory and the same SSH account. Use `revoke-ssh` to remove the managed SSH key alone. The Pi does not terminate an SSH session that is already open. Close it separately. Independently added SSH keys remain under the account owner's control.
+
+## Privacy during testing
+
+The phone sends approved operations and optional GPS fixes to your configured Pi. Online, Light and Satellite map styles request external tiles, which disclose the client address and viewed tile area to the provider. Choose **Mesh only** or privately hosted **Pi tiles** for tests that need to avoid external basemap requests. Coverage lookup is a separate read operation. Keep community upload features inactive during testing. Keep exported logs, packet captures, screenshots, database backups, and pairing or SSH material private. The Pi's read endpoints are reachable from its network, so pairing does not replace LAN or VPN access controls.
+
+## Changes included
+
+- This candidate resumes in-place upgrades under the permanent TEST signer after the separate bootstrap release.
+- Pi-hosted automation adds check-in, dice and heard templates while retaining existing rules and per-network channel scoping.
+- Reference comparison can open interior KiekR routes after an explicitly authorized consent step in a disposable emulator. Comparison results identify partial coverage and unavailable states.
+
+## Evidence and physical acceptance
+
+The release's emulator results cover isolated HTTPS/SSH and synthetic traffic. Review `emulator-results.txt` and `comparison.md` for the exact scope, including any reference routes that could not be opened. Physical radio, GPS, and field SSH checks remain open until an operator records results.
+
+On a controlled staging setup, verify signed TEST upgrade and production coexistence, HTTPS trust and pairing, per-radio queue and ACK behavior, bot controls, reconnects, and rollback. Run RF and GPS checks only with explicit authorization and with isolated equipment or test channels. [Full physical checklist and verification instructions](https://github.com/BlackRabbitMesh/DualMesh-Android/blob/dualmesh-hub-development/TESTING.md)

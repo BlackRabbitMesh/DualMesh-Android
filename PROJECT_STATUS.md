@@ -23,14 +23,16 @@ Last updated: 2026-11-30 UTC.
   - `d01ceaf` — restore background messaging safely at boot and add Pi-local map base layers.
   - `49c5d47` — encrypt TEST recovery backups to a valid GPG encryption subkey.
   - `43562d8` — pin the replacement TEST signer and rotated bootstrap release.
-  - `5d87052`, `1a2b3b0` — add KiekR traffic/map/repeater presentation parity and correct its test assertions.
+  - `5d87052`, `1a2b3b0` — add and test traffic, map and repeater presentation improvements.
+  - `4cbf4cd` through `07418a9` — enable the authorized KiekR Community Rules step in the emulator audit and broaden the comparison run.
+  - `54b07f4` — add bounded dice, check-in and heard bot templates.
 - The branch is pushed to `origin`. Production tags and prior TEST comparison releases are unchanged.
 
 ## Implemented
 
 - `dualmesh-hub-development` is included in the integration, reference audit and TEST publishing workflows. Emulator captures launch shipped components explicitly.
 - KiekR reference bytes, the prior TEST upgrade baseline and the production coexistence release are pinned in `tools/comparison_manifest.json`.
-- The comparator uses the verified `app.kiekr.MainActivity` and `com.dualmesh.hub.ComposeActivity` components. The reference audit requires a captured KiekR entry screen and uploads its screenshot/hierarchy; it does not accept the app's Community rules or infer interior screens.
+- The comparator uses the verified `app.kiekr.MainActivity` and `com.dualmesh.hub.ComposeActivity` components. The reference audit requires a captured KiekR entry screen and uploads its screenshot/hierarchy; the audit can now take the explicitly authorized Community Rules step on a disposable emulator and records actual interior captures separately from attempted routes.
 - Comparison warning detection recognizes retained-reading labels while treating connected/paired status as healthy.
 - `piReachable` reflects any successful authenticated transport rather than one monitor payload shape. Revoked or rejected pairing clears credentials and stops `MeshService`; the launcher restarts it only while paired and enabled.
 - Preview sync is used only while background messaging is enabled and a paired credential exists. Without a service owner, the UI applies incoming events itself so an unpaired or revoked phone cannot keep a frozen chat list.
@@ -78,11 +80,17 @@ Commit `1a2b3b0`:
 - `Verify DualMesh integration` run `46349148204`: **success**. Android test artifact contains 43 tests across 14 suites, 0 failures/errors/skips, including the new traffic, map, noise-floor and repeater presentation regressions. Python selector/Pi tests, `assembleDebug`, APK packaging and isolated HTTPS/SSH emulator screenshots all passed.
 - Local Python suites: 24 tests pass.
 
+Commit `07418a9`:
+
+- The reference audit completed successfully and recorded partial interior coverage. The reported crawl reached 13 successful captures across 21 attempted routes. This is reference-emulator evidence only. [Reference audit run](https://github.com/BlackRabbitMesh/DualMesh-Android/actions/runs/46415969451)
+
+The next signed TEST candidate uses the rotated bootstrap release as the in-place upgrade baseline. Final candidate verification, the published APK digest and physical checklist results should be recorded once those checks complete. [Community TEST installation guide](DEVELOPMENT-TEST.md)
+
 Intermediate compile failures were corrected before the final commits above; no stale or failed artifact is being offered as evidence.
 
 ## Signing status
 
-The operator-created TEST key is now installed on the Chromebook, its encrypted signing backup and separate passphrase-protected GPG recovery bundle were verified, and only `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD` were configured as repository secrets. No production secret, release, tag or signing key was changed. The signed bootstrap APK is published at `dualmesh-hub-development-test-rotated`; its digest is pinned in `tools/comparison_manifest.json`. The one-time bootstrap remains enabled until the operator completes the physical clean-install and re-pairing checklist in `TEST-DATA-MIGRATION.md`; after that confirmation the manifest can switch back to normal upgrade checks and bump the next release tag.
+The operator-created TEST key is now installed on the Chromebook, its encrypted signing backup and separate passphrase-protected GPG recovery bundle were verified, and only `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD` were configured as repository secrets. No production secret, release, tag or signing key was changed. The signed bootstrap APK is published at `dualmesh-hub-development-test-rotated`; its digest is pinned in `tools/comparison_manifest.json`. The bootstrap release remains available for an operator-approved initial installation. The next candidate is intended for signed in-place upgrades from that rotated baseline. Any physical device still on the pre-rotation signer requires the separate operator decision in [TEST-DATA-MIGRATION.md](TEST-DATA-MIGRATION.md).
 
 ## Hardware status
 

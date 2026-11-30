@@ -27,12 +27,14 @@ The plan preserves working behavior first and adds capability only with reproduc
 
 ## Phase 3 — Comparison evidence and interface review (in progress)
 
-- [x] Run the pinned KiekR capture and review verified screen inventories from actual captures. Entry is captured at the Community rules consent gate; interior screens are not auto-accepted.
-- [x] Repair proven launcher gaps without changing reference bytes or accepting consent.
+- [x] Run the pinned KiekR capture and review verified screen inventories from actual captures. The initial audit recorded the Community Rules consent gate. The later disposable emulator audit ran with the explicitly authorized consent step enabled.
+- [x] Repair launcher gaps while retaining the pinned reference bytes.
+- [x] Record interior KiekR captures from the authorized audit. [Audit run 46415969451](https://github.com/BlackRabbitMesh/DualMesh-Android/actions/runs/46415969451)
+- [ ] Close remaining reference route gaps and review off-screen and error states.
 - [x] Review compact-width layout and stale-state labelling from the historical physical Samsung archive; see `PHYSICAL-EVIDENCE.md`. No further radio behavior change was needed from this workstation.
 - [x] Compare before/after evidence from the fixture and record what remains a visual review item.
 
-## Phase 4 — HUB completeness (not started)
+## Phase 4 — HUB completeness (in progress)
 
 - [x] Review messaging, contacts and channels against the source inventory; add fixture-backed tests for confirmed private slots, slot 0 Public handling, channel bots and hidden contacts.
 - [ ] Review repeater flows against the source inventory and add any missing fixture-backed tests.
@@ -49,7 +51,7 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Operator ran `tools/setup-test-signing-chromebook.sh`; the manifest change with the new digest and `test_signer_bootstrap: true` was committed and pushed.
 - [x] `Publish DualMesh HUB TEST` confirmed the signer digest, checksums, clean install, pairing, production coexistence and bootstrap emulator evidence.
 - [x] Publish the direct APK link from the separate rotated prerelease, checksums, signer report and physical testing checklist.
-- [ ] After operator confirmation, set bootstrap to `false`, pin the rotated release as the baseline and bump the next release tag.
+- [ ] Verify the next signed candidate upgrades the rotated TEST release in place and publishes under a new tag. A physical device on the pre-rotation signer still needs the separate operator decision in [TEST-DATA-MIGRATION.md](TEST-DATA-MIGRATION.md).
 - [ ] Hand the build to the operator for the hardware checklist in `TESTING.md`, including approval before removing the old TEST application.
 
 ## Explicit non-goals for this phase

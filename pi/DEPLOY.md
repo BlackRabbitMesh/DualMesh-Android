@@ -1,4 +1,23 @@
-# DualMesh integration build
+# DualMesh Pi deployment
+
+For the signed community TEST build, start with [TEST installation, pairing, privacy and rollback](../DEVELOPMENT-TEST.md). The numbered instructions below describe the existing deployment and compatibility checks. The Build 4 to Build 7 sections retain context for operators running those versions.
+
+## Current HTTPS trust and device access
+
+Use a staging deployment with a certificate whose subject alternative name covers the server name or IP configured in the app. Keep the server on a private LAN or VPN. Standard pairing protects authorized writes and management operations, while some read endpoints remain available to LAN/VPN clients.
+
+Run pairing operations from the deployed directory, such as `/home/pi/dualmesh`, as the deployment account. Confirm the request ID from the phone before approving. For SSH authorization and revocation, use the account that owns the SSH keys.
+
+```sh
+./.venv/bin/python pairing.py list
+./.venv/bin/python pairing.py approve DEVICE_ID
+# Run only after requesting SSH access from the paired TEST app.
+./.venv/bin/python pairing.py authorize-ssh DEVICE_ID
+# Remove managed SSH authorization and revoke the device.
+./.venv/bin/python pairing.py revoke DEVICE_ID
+```
+
+The current TEST app uses a paired device credential for Pi commands. Keep the existing server encryption file protected and in place across updates. Avoid sharing application data, exported packet captures, or logs containing operational details. Use the original production APK and its compatible Pi software if you need to return to that configuration.
 
 ## Raspberry Pi
 
