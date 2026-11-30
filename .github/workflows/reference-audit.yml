@@ -2,14 +2,14 @@ name: Audit KiekR launch and DualMesh offscreen controls
 on:
   push:
     branches: [dualmesh-consolidated-repair, dualmesh-hub-development]
-    paths: [.github/workflows/reference-audit.yml, tools/comparison_manifest.json]
+    paths: [.github/workflows/reference-audit.yml, tools/comparison_manifest.json, tools/android_comparison.py, .github/reference_audit.sh]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   capture:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
