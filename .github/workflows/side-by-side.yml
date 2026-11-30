@@ -1,17 +1,20 @@
 name: Publish DualMesh HUB TEST
 on:
-  push:
-    branches: [dualmesh-consolidated-repair, dualmesh-hub-development]
-    paths: [.github/workflows/side-by-side.yml, tools/comparison_manifest.json]
   workflow_dispatch:
+    inputs:
+      verification_run:
+        description: Successful integration workflow run for the exact release commit
+        required: true
+        type: string
 permissions:
   contents: write
+  actions: read
 concurrency:
   group: dualmesh-test-publish-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   test-apk:
-    if: github.repository == 'BlackRabbitMesh/DualMesh-Android'
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android' && github.ref == 'refs/heads/dualmesh-hub-development'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     env:
@@ -22,6 +25,29 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify the integration run
+        env:
+          VERIFY_RUN: ${{ inputs.verification_run }}
+        run: |
+          set -euo pipefail
+          [[ "$VERIFY_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
+            jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
+              .head_sha == $sha and .head_branch == $branch and
+              .path == ".github/workflows/integration.yml" and .conclusion == "success"
+            ' >/dev/null
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: DualMesh-integration
+          path: integration-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.verification_run }}
+          name: Android-test-results
+          path: android-results
       - name: Read TEST signer policy
         shell: bash
         run: |
@@ -133,8 +159,13 @@ jobs:
           script: bash -o pipefail -c 'bash "$DUALMESH_EMULATOR_SCRIPT" 2>&1 | tee dist/emulator-results.txt'
       - name: Package the verified compact-layout download
         run: |
+          (cd integration-evidence && sha256sum --check SHA256SUMS)
+          cp integration-evidence/{dualmesh-pi-update.tar.gz,PI-TEST-RESULTS.txt} dist/
+          cp DEVELOPMENT-TEST.md dist/
+          zip -qr dist/Android-test-results.zip android-results
           cd dist
-          sha256sum DualMesh-HUB-TEST.apk > SHA256SUMS
+          sha256sum DualMesh-HUB-TEST.apk dualmesh-pi-update.tar.gz PI-TEST-RESULTS.txt Android-test-results.zip DEVELOPMENT-TEST.md signing.txt emulator-results.txt comparison.md comparison-evidence.zip > SHA256SUMS
+          sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: DualMesh-HUB-TEST
@@ -145,6 +176,10 @@ jobs:
             dist/emulator-results.txt
             dist/comparison.md
             dist/comparison-evidence.zip
+            dist/dualmesh-pi-update.tar.gz
+            dist/PI-TEST-RESULTS.txt
+            dist/Android-test-results.zip
+            dist/DEVELOPMENT-TEST.md
       - name: Skip publishing on verification-only refs
         if: github.ref != 'refs/heads/dualmesh-hub-development'
         run: echo "Verification completed. Publishing is limited to dualmesh-hub-development; no release assets were changed."
@@ -162,7 +197,7 @@ jobs:
             title='DualMesh HUB TEST rotated signer bootstrap'
             notes=DEVELOPMENT-TEST-BOOTSTRAP.md
           fi
-          files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip)
+          files=(dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/emulator-results.txt dist/comparison.md dist/comparison-evidence.zip dist/dualmesh-pi-update.tar.gz dist/PI-TEST-RESULTS.txt dist/Android-test-results.zip dist/DEVELOPMENT-TEST.md)
           # Create only. Never upload, edit, retarget or clobber an existing release.
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release $tag already exists; bump development_test_release_tag instead of replacing it"; exit 1

@@ -2,10 +2,10 @@
   "kiekr_download": "https://kiekr.app/download/android/latest",
   "kiekr_sha256": "a69d3ea5f40a3e065d1efa311e3a78b69af4df29c3b9988a914207de1495be8c",
   "baseline_test_release": "dualmesh-hub-test-comparison-1",
-  "development_baseline_test_release": "dualmesh-hub-test-comparison-2",
+  "development_baseline_test_release": "dualmesh-hub-development-test-rotated",
   "production_release": "dualmesh-hub-build-7",
   "expected_test_signer_digest": "93bcb68dce762d0fd7278b3f0f9ec45cfd9ac25d3e9b217aab9dc01b05506086",
-  "test_signer_bootstrap": true,
-  "development_test_release_tag": "dualmesh-hub-development-test-rotated",
+  "test_signer_bootstrap": false,
+  "development_test_release_tag": "dualmesh-hub-development-test-rotated-1",
   "notes": "Pinned reference bytes keep visual comparisons reproducible. Update the SHA only after reviewing a newly published KiekR build and its capture evidence."
 }

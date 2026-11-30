@@ -19,6 +19,18 @@ adb shell pm path com.dualmesh.hub.test
 python tools/android_comparison.py --app dualmesh --run-label emulator-fixture --output "$scratch/candidate" \
   --only chats compact-radio-label radios radio-controls pairing \
   --require chats compact-radio-label radios radio-controls pairing
+# Confirm the candidate can still authenticate with the original approved fixture credential.
+adb shell am force-stop com.dualmesh.hub.test
+adb shell am start -W -n com.dualmesh.hub.test/com.dualmesh.hub.ComposeActivity
+python - <<'PYTEST'
+import sys
+sys.path.insert(0, ".github")
+from capture_android import find, tap
+tap("Settings")
+tap("Pi connection")
+find("Forget pairing on this phone")
+print("Saved pairing retained after the signed TEST upgrade.")
+PYTEST
 python tools/comparison_report.py "$scratch/reference" "$scratch/baseline" "$scratch/candidate" dist/comparison.md
 # Keep KiekR captures off the public artifact. Its derived measurements remain in the report.
 repo="$PWD"
