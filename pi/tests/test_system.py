@@ -120,6 +120,8 @@ class DualMeshTest(unittest.TestCase):
     def test_channel_bots_and_contacts(self):
         result = self.client.post("/api/rules/USA", json={"rules":[{"enabled":True,"trigger":"!ping","reply":"pong","channel":2}]})
         self.assertEqual(result.status_code, 200)
+        with messaging.connect() as db:
+            db.execute("INSERT INTO radio_channels(radio,slot,name) VALUES('USA',2,'#bot')")
         ping = lambda index: Event(EventType.CHANNEL_MSG_RECV, {"text":"Sender: !ping","channel_idx":index,"sender_timestamp":42})
         collector.record("USA", ping(0))
         collector.record("USA", ping(2))
