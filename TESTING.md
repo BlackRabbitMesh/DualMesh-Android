@@ -14,14 +14,14 @@ PYTHONPATH=pi python3 -m unittest discover -s pi/tests -v
 GitHub Actions:
 
 - `Verify DualMesh integration` runs on every push to `dualmesh-hub-development`. It runs the comparison selector tests, Pi unit tests, a JavaScript map fixture check, Android unit tests with a checksummed Robolectric SDK, `assembleDebug`, APK signing verification, and emulator captures through the isolated HTTPS/SSH fixture. The Compose launcher is used for this branch.
-- `Audit KiekR launch and DualMesh offscreen controls` checks the pinned KiekR reference APK and the DualMesh radio-control/pairing routes on this branch.
+- `Audit KiekR launch and DualMesh offscreen controls` requires a captured KiekR entry screen from the pinned reference APK, uploads that screenshot/hierarchy, and checks the DualMesh radio-control/pairing routes on this branch. The KiekR Community rules consent gate is recorded, never auto-accepted.
 - `Publish DualMesh HUB TEST` builds and signs the `sideBySide` APK, checks package/label/signer digest, verifies coexistence with published production, checks an in-place upgrade from the prior TEST release, performs emulator comparisons, and publishes a prerelease. It publishes only after the signer digest matches.
 
 `tools/comparison_manifest.json` pins the KiekR download and checksum so reference bytes do not change silently. The manifest also records the prior TEST release used for upgrade testing and the production release used for coexistence auditing.
 
 ## What automation proves
 
-Automated runs can prove source compilation, unit-level behavior, fixture-backed sync and pairing, APK identity/signature, signed in-place upgrade, coexistence with production, and reproducible screen inventory comparisons. Emulator fixture messages and GPS positions are synthetic and labelled TEST.
+Automated runs can prove source compilation, unit-level behavior, sync ownership after revocation and Pi-origin changes, fixture-backed sync and pairing, APK identity/signature, signed in-place upgrade, coexistence with production, and reproducible screen inventory comparisons. Emulator fixture messages and GPS positions are synthetic and labelled TEST.
 
 Automation cannot prove the following, because this environment has no radios, Pi, GPS, or phone:
 

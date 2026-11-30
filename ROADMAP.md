@@ -2,33 +2,35 @@
 
 The plan preserves working behavior first and adds capability only with reproducible evidence. Each phase stays on `dualmesh-hub-development` and produces a separate development TEST prerelease. Nothing here promotes a production build or changes physical hardware without explicit approval.
 
-## Phase 1 — Stabilize the baseline (in progress)
+## Phase 1 — Stabilize the baseline (complete)
 
 - [x] Verify `24796d3` as the native HUB baseline and branch from it.
 - [x] Pin KiekR reference bytes and previous TEST/production releases.
 - [x] Enable integration, reference audit, and TEST publishing on the development branch.
 - [x] Add regression coverage for comparison warnings and manifest integrity.
-- [x] Confirm integration and reference-audit CI runs pass for `2ad830e`. The signed TEST publishing run is intentionally paused on signer recovery.
+- [x] Confirm integration and reference-audit CI runs pass for `1259083`. The signed TEST publishing run is intentionally paused on signer recovery.
 - [x] Document current state with `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `PROJECT_STATUS.md`, and this roadmap.
 
-## Phase 2 — Correctness and lifecycle (in progress)
+## Phase 2 — Correctness and lifecycle (complete)
 
 - [x] Make Pi reachability depend on any successful authenticated transport.
 - [x] Stop background messaging after pairing revocation or 403.
 - [x] Route GPS uploads through the shared HTTPS client and drop stale fixes.
 - [x] Add unit tests for reachability and the shipped preset matcher.
-- [x] Add a launcher-resolution test for the shipped `ComposeActivity`.
-- [x] Fix the comparator launcher intent to use the shipped component and verify emulator captures in CI.
+- [x] Add launcher-resolution tests for the shipped `ComposeActivity` and KiekR manifest component.
+- [x] Fix comparator launcher intents and require/upload KiekR entry evidence in CI.
 - [x] Validate optional GPS speed/heading values on the Pi with regression coverage.
+- [x] Use preview sync only while a paired service owner exists.
+- [x] Stop `MeshService` on Pi-origin changes and abort stale-origin polls before apply, notification or success status.
 
-## Phase 3 — Comparison evidence and interface repair
+## Phase 3 — Comparison evidence and interface review (in progress)
 
-- [ ] Run the pinned KiekR capture and review verified screen inventories from actual captures.
-- [ ] Repair remaining selector/navigation gaps only where a capture proves the gap.
-- [ ] Improve compact-width layout and stale-state labelling without changing radio behavior.
-- [ ] Compare before/after evidence from the fixture and record what remains a visual review item.
+- [x] Run the pinned KiekR capture and review verified screen inventories from actual captures. Entry is captured at the Community rules consent gate; interior screens are not auto-accepted.
+- [x] Repair proven launcher gaps without changing reference bytes or accepting consent.
+- [ ] Review compact-width layout and stale-state labelling visually; no further radio behavior change is planned from this workstation.
+- [x] Compare before/after evidence from the fixture and record what remains a visual review item.
 
-## Phase 4 — HUB completeness
+## Phase 4 — HUB completeness (not started)
 
 - [ ] Review messaging, contacts, channels, and repeater flows against the source inventory and add missing fixture-backed tests.
 - [ ] Review bot policies, presets, raw packet monitoring, and Pi terminal flows for regressions.

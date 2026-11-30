@@ -37,6 +37,8 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 - `piReachable` is true if any of monitor, reception, sync, or authenticated session calls succeeded. It is false only when every transport fails or is unavailable.
 - When the Pi is unreachable, retained radio readings are labelled `Pi connection unavailable` / `Status unavailable`; they are not presented as live telemetry.
 - A revoked or rejected pairing token clears local credentials and stops background messaging. `ComposeActivity` restarts `MeshService` only while a pairing exists and background messaging is enabled.
+- UI sync uses preview mode only while `mesh_enabled` and a credential exist. Without a service owner it applies events itself, so the chat list cannot remain frozen after revocation or a stop.
+- Changing the Pi origin stops `MeshService`. An in-flight poll aborts before applying, notifying or reporting success once the saved origin changes.
 - GPS fixes older or newer than 29 seconds are dropped before queueing. The queue is cleared when the Pi origin changes, and all posts use the shared HTTPS client.
 - The HTTPS client trusts user-added CAs on Android so the test phone can trust the Pi certificate. This is a deployment choice, not a blanket disablement of certificate validation.
 
