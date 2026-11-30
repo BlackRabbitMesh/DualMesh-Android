@@ -255,6 +255,10 @@ internal fun RepeaterPage(model: MeshViewModel, node: MeshNode, origin: String) 
                     SettingRow("Discover neighbours", "Run the firmware discovery command") { approval = "discover.neighbors" }
                     SettingRow("Regions", "Read the firmware region tree") { send("region") }
                 } }
+                item { Group("Access groups") {
+                    SettingRow("ACL group A", "Read the first access list") { send("get acl a") }
+                    SettingRow("ACL group B", "Read the second access list") { send("get acl b") }
+                } }
             }
             "State" -> item { Group("Telemetry and firmware") {
                 SettingRow("Firmware", "Read version") { send("ver") }

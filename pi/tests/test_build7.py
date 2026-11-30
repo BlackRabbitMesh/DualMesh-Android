@@ -333,6 +333,12 @@ class Build7RepeaterRouting(unittest.TestCase):
         self.assertEqual((state,route["path"]),("route verified","abcd"))
         commands.change_contact_path.assert_awaited_once_with(before.payload,"abcd",path_hash_mode=1)
 
+    def test_acl_group_reads_are_unconfirmed_diagnostics(self):
+        import repeater
+        for command in ("get acl", "get acl a", "get acl b"):
+            repeater.validate(command, False)
+            self.assertFalse(repeater.changes(command))
+
     def test_permission_write_and_region_configuration_are_admin_changes(self):
         import repeater
         for command in ("setperm "+"ab"*32+" 1","setperm "+"ab"*32,"region home #field","region save"):

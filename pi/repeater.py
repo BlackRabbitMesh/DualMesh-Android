@@ -23,7 +23,7 @@ SETTINGS={
     "flood.advert.interval":"flood.advert.interval", "advert.interval":"advert.interval",
     "owner.info":"owner.info"
 }
-READS={"get "+key for key in SETTINGS}|{"ver","board","time","clock","neighbors","region","region home","region default","region get *"}
+READS={"get "+key for key in SETTINGS}|{"ver","board","time","clock","neighbors","region","region home","region default","region get *","get acl","get acl a","get acl b"}
 
 
 def read_radio(text):

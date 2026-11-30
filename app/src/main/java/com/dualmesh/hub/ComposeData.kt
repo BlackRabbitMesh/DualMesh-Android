@@ -333,11 +333,17 @@ internal class MeshViewModel internal constructor(
         }.onFailure { fail(it.message ?: "Could not read the preset file.") }
     }
 
-    fun exportJson(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) = viewModelScope.launch {
+    private fun exportText(resolver: android.content.ContentResolver, target: android.net.Uri, body: String) = viewModelScope.launch {
         runCatching { withContext(Dispatchers.IO) {
-            requireNotNull(resolver.openOutputStream(target)).use { it.write(snapshot.toString(2).toByteArray()) }
+            requireNotNull(resolver.openOutputStream(target)).use { it.write(body.toByteArray()) }
         } }.onFailure { fail("Could not export the file.") }
     }
+
+    fun exportJson(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) =
+        exportText(resolver, target, snapshot.toString(2))
+
+    fun exportCsv(resolver: android.content.ContentResolver, target: android.net.Uri, snapshot: JSONObject) =
+        exportText(resolver, target, trafficCsv(snapshot))
 
     fun fail(message: String) = view.update { it.copy(error = message) }
     fun clearError() = view.update { it.copy(error = null) }

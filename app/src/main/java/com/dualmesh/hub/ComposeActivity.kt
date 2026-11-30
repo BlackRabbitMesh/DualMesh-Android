@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -399,11 +400,16 @@ private fun ChatPage(row: ChatRow, model: MeshViewModel, origin: String) {
     var text by remember(origin, row.ref) { mutableStateOf(model.draft(row.ref)) }
     val sending by model.sending.collectAsStateWithLifecycle()
     val messages = row.thread.messages.asReversed()
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(row.ref, row.thread.unread.size) { if (row.thread.unread.isNotEmpty()) model.markRead(row) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        Text("${row.thread.title} · ${row.ref.radio.label}", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            style = MaterialTheme.typography.titleMedium)
-        LazyColumn(Modifier.weight(1f), reverseLayout = true,
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${row.thread.title} · ${row.ref.radio.label}", Modifier.weight(1f),
+                style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) { Text("Jump to newest") }
+        }
+        LazyColumn(listState, Modifier.weight(1f), reverseLayout = true,
             contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp, Alignment.Bottom)) {
             items(messages, key = { "${it.outgoing}:${it.id}" }) { message ->
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = if (message.outgoing) Alignment.End else Alignment.Start) {
@@ -600,10 +606,16 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
     var detail by remember(state.origin, state.network) { mutableStateOf<JSONObject?>(null) }
     val context = LocalContext.current
     var export by remember { mutableStateOf<JSONObject?>(null) }
+    var csvExport by remember { mutableStateOf<JSONObject?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { target ->
         val snapshot = export
         export = null
         if (target != null && snapshot != null) model.exportJson(context.contentResolver, target, snapshot)
+    }
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { target ->
+        val snapshot = csvExport
+        csvExport = null
+        if (target != null && snapshot != null) model.exportCsv(context.contentResolver, target, snapshot)
     }
     LaunchedEffect(state.origin, state.network, query, paused) {
         if (!paused) while (true) { model.traffic(state.network, query); delay(4_000) }
@@ -613,14 +625,23 @@ private fun TrafficPage(state: Dashboard, model: MeshViewModel) {
         SearchField(query, { query = it }, "Search packets")
         Row {
             TextButton(onClick = { paused = !paused }) { Text(if (paused) "Resume" else "Pause") }
-            TextButton(onClick = {
+            fun exportPath(): String {
                 val radio = if (state.network == "Both") "All" else state.network
                 val filter = java.net.URLEncoder.encode(query, "UTF-8")
-                model.load("/api/traffic?radio=$radio&limit=5000&q=$filter") {
+                return "/api/traffic?radio=$radio&limit=5000&q=$filter"
+            }
+            TextButton(onClick = {
+                model.load(exportPath()) {
                     export = it
                     launcher.launch("dualmesh-traffic.json")
                 }
-            }) { Text("Export") }
+            }) { Text("Export JSON") }
+            TextButton(onClick = {
+                model.load(exportPath()) {
+                    csvExport = it
+                    csvLauncher.launch("dualmesh-traffic.csv")
+                }
+            }) { Text("Export CSV") }
         }
         LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp)) {
             items(data.optJSONArray("stats").objects().filter { state.network == "Both" || it.optString("radio") == state.network }) { stats ->
