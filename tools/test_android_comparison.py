@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import unittest
 
-from android_comparison import connection_warnings, content_signature, control, hierarchy, labels, navigation
+from android_comparison import connection_warnings, content_signature, control, hierarchy, labels, launch_command, navigation
 
 PACKAGE = "com.dualmesh.hub.test"
 
@@ -65,6 +65,13 @@ class CaptureTest(unittest.TestCase):
     def test_connected_status_is_not_a_failure(self):
         self.assertEqual(connection_warnings(screen(node(text="Connected to Pi") +
                                                     node(text="Paired to https://10.109.146.5:8080"))), [])
+
+    def test_shipped_hub_launcher_is_started_by_component(self):
+        self.assertEqual(launch_command(PACKAGE),
+                         ["shell", "am", "start", "-n", PACKAGE + "/.ComposeActivity"])
+
+    def test_reference_package_keeps_its_launcher_intent(self):
+        self.assertEqual(launch_command("app.kiekr")[-2:], ["-p", "app.kiekr"])
 
     def test_manifest_pins_reference_bytes(self):
         manifest = json.loads((Path(__file__).parent / "comparison_manifest.json").read_text(encoding="utf8"))

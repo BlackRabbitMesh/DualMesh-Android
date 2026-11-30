@@ -11,7 +11,11 @@ class ComposeAdministrationTest {
             .put("radio_sf", 10).put("radio_cr", 5)
         val preset = JSONObject().put("freq", 906.875).put("bw", 250).put("sf", 10).put("cr", 5)
         assertTrue(matchesPreset(reading, preset))
-        assertFalse(matchesPreset(reading, JSONObject(preset.toString()).put("cr", 6)))
-        assertFalse(matchesPreset(JSONObject(reading.toString()).remove("radio_bw"), preset))
+        val changed = JSONObject(preset.toString())
+        changed.put("cr", 6)
+        assertFalse(matchesPreset(reading, changed))
+        val incomplete = JSONObject(reading.toString())
+        incomplete.remove("radio_bw")
+        assertFalse(matchesPreset(incomplete, preset))
     }
 }

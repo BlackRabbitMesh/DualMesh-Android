@@ -9,6 +9,10 @@ import time
 import xml.etree.ElementTree as ET
 
 PACKAGES = {"kiekr": "app.kiekr", "dualmesh": "com.dualmesh.hub.test"}
+# The shipped HUB launcher is ComposeActivity; the generic launcher intent cannot
+# resolve it in the side-by-side package. Keep the physical reference package on
+# its own main intent so an unavailable KiekR app is reported, never assumed.
+LAUNCHERS = {PACKAGES["dualmesh"]: ["/.ComposeActivity"]}
 # Only read-only navigation. Live connections, submission, reset and destructive actions are excluded.
 NAV = {"chats", "chat", "messages", "nodes", "contacts", "map", "my nodes", "my node", "radios", "settings"}
 REFERENCE = {
@@ -166,6 +170,14 @@ def connection_warnings(nodes):
     return sorted({v for n in nodes for v in labels(n) if PI_FAILURE.search(v)})
 
 
+def launch_command(package):
+    """Return the adb `am start` arguments for a known shipped launcher."""
+    component = LAUNCHERS.get(package)
+    if component:
+        return ["shell", "am", "start", "-n", package + component[0]]
+    return ["shell", "am", "start", "-a", "android.intent.action.MAIN",
+            "-c", "android.intent.category.LAUNCHER", "-p", package]
+
 
 class Device:
     def __init__(self, serial):
@@ -176,8 +188,7 @@ class Device:
 
     def launch(self, package):
         # Start/resume explicitly. Avoid monkey and force-stop so Bluetooth can stay active.
-        self.adb("shell", "am", "start", "-a", "android.intent.action.MAIN",
-                 "-c", "android.intent.category.LAUNCHER", "-p", package)
+        self.adb(*launch_command(package))
         time.sleep(.6)
 
     def snapshot(self, package):
