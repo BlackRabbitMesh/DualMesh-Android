@@ -18,4 +18,6 @@ The automated bootstrap run verified:
 
 Emulator messages, telemetry and GPS are synthetic. This is not proof of RF, USB, field GPS, live SSH, or real Pi behavior.
 
-After this release is published, the manifest must set `test_signer_bootstrap` to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test-rotated` so subsequent builds resume normal in-place upgrade testing with the new signer. Bump `development_test_release_tag` to `dualmesh-hub-development-test-rotated-1`; the workflow creates a new release only and never replaces assets or notes.
+Published APK SHA-256: `9f9aefa928b2c51eed6dc03dfc24e40e5c471938187db0b316f0fcb6b91cee6c`, matching `SHA256SUMS`. `signing.txt` and the APK signing block both report certificate digest `93bcb68dce762d0fd7278b3f0f9ec45cfd9ac25d3e9b217aab9dc01b05506086`.
+
+After the operator confirms the physical clean install and re-pairing, set `test_signer_bootstrap` to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test-rotated` so subsequent builds resume normal in-place upgrade testing with the new signer. Bump `development_test_release_tag` to `dualmesh-hub-development-test-rotated-1`; the workflow creates a new release only and never replaces assets or notes.

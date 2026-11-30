@@ -42,13 +42,14 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [ ] Review bot policies, raw packet monitoring, and Pi terminal flows for regressions.
 - [ ] Add opt-in, disabled-by-default MeshMapper upload code only after the API contract is verified; never enable it from automation.
 
-## Phase 5 — Signed development TEST handoff (blocked on operator key setup)
+## Phase 5 — Signed development TEST handoff
 
 - [x] Record that the original TEST signer is unrecoverable and document the operator-approved replacement path. See `SIGNING-RECOVERY.md`.
 - [x] Prepare the Chromebook-only key generation, encrypted backup, TEST-only secret setup, manifest digest pin and one-time clean-install bootstrap.
-- [ ] Operator runs `tools/setup-test-signing-chromebook.sh` and commits/pushes the manifest change containing the new digest and `test_signer_bootstrap: true`.
-- [ ] Dispatch `Publish DualMesh HUB TEST`; confirm the signer digest, checksums, clean install, pairing, production coexistence and bootstrap emulator evidence.
-- [ ] Publish the direct APK link from the separate rotated prerelease, checksums, signer report and physical testing checklist; then set bootstrap to `false` and pin the new baseline for normal upgrade checks.
+- [x] Operator ran `tools/setup-test-signing-chromebook.sh`; the manifest change with the new digest and `test_signer_bootstrap: true` was committed and pushed.
+- [x] `Publish DualMesh HUB TEST` confirmed the signer digest, checksums, clean install, pairing, production coexistence and bootstrap emulator evidence.
+- [x] Publish the direct APK link from the separate rotated prerelease, checksums, signer report and physical testing checklist.
+- [ ] After operator confirmation, set bootstrap to `false`, pin the rotated release as the baseline and bump the next release tag.
 - [ ] Hand the build to the operator for the hardware checklist in `TESTING.md`, including approval before removing the old TEST application.
 
 ## Explicit non-goals for this phase

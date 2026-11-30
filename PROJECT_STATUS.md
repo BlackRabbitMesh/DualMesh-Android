@@ -21,6 +21,9 @@ Last updated: 2026-11-30 UTC.
   - `1516a2b` — confirm bot replies use a verified channel slot and document physical evidence.
   - `c600fcd`, `0f6574c`, `b629859` — finish preset idempotency, TEST data migration and release/signing hardening.
   - `d01ceaf` — restore background messaging safely at boot and add Pi-local map base layers.
+  - `49c5d47` — encrypt TEST recovery backups to a valid GPG encryption subkey.
+  - `43562d8` — pin the replacement TEST signer and rotated bootstrap release.
+  - `5d87052`, `1a2b3b0` — add KiekR traffic/map/repeater presentation parity and correct its test assertions.
 - The branch is pushed to `origin`. Production tags and prior TEST comparison releases are unchanged.
 
 ## Implemented
@@ -40,7 +43,7 @@ Last updated: 2026-11-30 UTC.
 - The map offers `Online`, `Pi tiles`, `Mesh only`, `Satellite`, and `Light` base layers plus a toggleable coverage-halo overlay built from filtered receptions. Pi tiles use the validated paired origin and the Pi-local tile route; no tile uploader is added.
 - Live Traffic shows channel/route/hop/size chips, a short packet hash, channel and noise-floor details, and exports the full Pi packet signature, channel, hops, byte count and duplicate flag to CSV. Repeater route-discovery responses promote SNR, RSSI, hops, round-trip time and peer prefix above the raw structured response.
 - `tools/inspect_apk_signing.py` reports signing schemes, certificate digests and proof-of-rotation capability without an Android SDK. The TEST signer digest and one-time bootstrap policy are pinned in `tools/comparison_manifest.json`; `tools/setup-test-signing-chromebook.sh` is the operator-only replacement-key procedure.
-- Added Robolectric regressions for reachability, launcher resolution, preview ownership, origin-change service stop, stale-origin poll abort, confirmed channel slots and hidden-contact rules. Added Pi tests for GPS optional-field validation, unconfirmed channel rejection and channel bots. Python tests cover comparison selectors, manifest pins, required captures and APK signing-block parsing.
+- Added Robolectric and JVM regressions for reachability, launcher resolution, preview ownership, origin-change service stop, stale-origin poll abort, confirmed channel slots, hidden-contact rules, traffic chips/hash, noise-floor rendering, map styles/coverage filtering and repeater trace highlights. Added Pi tests for GPS optional-field validation, unconfirmed channel rejection and channel bots. Python tests cover comparison selectors, manifest pins, required captures and APK signing-block parsing.
 - Added `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `TEST-DATA-MIGRATION.md`, `PHYSICAL-EVIDENCE.md`, `ROADMAP.md`, this status file and a `.gitignore` for generated Python bytecode. README now identifies the historical Build 6 instructions and points to current development documentation.
 
 ## Verified automatically
@@ -63,11 +66,23 @@ Commit `d01ceaf`:
 - `Verify DualMesh integration` run `46342086246`: **success**. Android unit-test artifact contains 33 tests across 12 suites, 0 failures/errors/skips, including new boot-restore, service-shutdown, manifest and map-style regressions. `assembleDebug`, APK packaging and the isolated HTTPS/SSH emulator capture all passed.
 - Local Python suites: 24 tests pass.
 
+Commit `43562d8`:
+
+- `Publish DualMesh HUB TEST` run `46347361083`: **success** after one transient emulator `adb root` retry. Signing, APK identity checks, production coexistence, one-time clean-install bootstrap, paired HTTPS fixture, screen inventory and create-only publish all passed.
+- Released `dualmesh-hub-development-test-rotated` as a prerelease with `DualMesh-HUB-TEST.apk`, `SHA256SUMS`, `signing.txt`, `comparison.md`, `comparison-evidence.zip` and `emulator-results.txt`. The older `dualmesh-hub-development-test` prerelease and production release were not modified.
+- APK SHA-256: `9f9aefa928b2c51eed6dc03dfc24e40e5c471938187db0b316f0fcb6b91cee6c`, matching the published `SHA256SUMS`.
+- `tools/inspect_apk_signing.py` and `signing.txt` agree on v2/v3 signer digest `93bcb68dce762d0fd7278b3f0f9ec45cfd9ac25d3e9b217aab9dc01b05506086`, matching `expected_test_signer_digest` in the manifest. There is no v3.1 proof of rotation, as expected for this clean-install bootstrap.
+
+Commit `1a2b3b0`:
+
+- `Verify DualMesh integration` run `46349148204`: **success**. Android test artifact contains 43 tests across 14 suites, 0 failures/errors/skips, including the new traffic, map, noise-floor and repeater presentation regressions. Python selector/Pi tests, `assembleDebug`, APK packaging and isolated HTTPS/SSH emulator screenshots all passed.
+- Local Python suites: 24 tests pass.
+
 Intermediate compile failures were corrected before the final commits above; no stale or failed artifact is being offered as evidence.
 
 ## Signing status
 
-Signed HUB TEST publishing remains blocked on operator key setup. Investigation recorded in `SIGNING-RECOVERY.md` shows the original signer cannot be recovered from repository history, GitHub Actions artifacts, logs or the published APK. The successful historical runs used an encrypted handoff whose private key was never uploaded. No replacement key was generated on this workstation and no credential was exposed. The operator has approved a replacement TEST key; the prepared Chromebook script generates it outside this checkout, encrypts its backup and configures only the TEST secrets. The new digest must be committed to the manifest before the publish workflow can succeed. Existing TEST application data cannot be preserved across that signer change, so the first rotated build uses a one-time clean-install bootstrap.
+The operator-created TEST key is now installed on the Chromebook, its encrypted signing backup and separate passphrase-protected GPG recovery bundle were verified, and only `DUALMESH_TEST_SIGNING_STORE` and `DUALMESH_TEST_SIGNING_PASSWORD` were configured as repository secrets. No production secret, release, tag or signing key was changed. The signed bootstrap APK is published at `dualmesh-hub-development-test-rotated`; its digest is pinned in `tools/comparison_manifest.json`. The one-time bootstrap remains enabled until the operator completes the physical clean-install and re-pairing checklist in `TEST-DATA-MIGRATION.md`; after that confirmation the manifest can switch back to normal upgrade checks and bump the next release tag.
 
 ## Hardware status
 
