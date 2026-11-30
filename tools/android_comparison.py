@@ -33,7 +33,7 @@ REFERENCE_ROUTES = (
     ("chat-channels", ("Chats", "Channels"), "Channels"),
     ("chat-direct", ("Chats", "Direct"), "Direct"),
     ("chat-rooms", ("Chats", "Rooms"), "Rooms"),
-    ("chat-public", ("Chats", "Public"), "Public"),
+    ("chat-public", ("Chats", "Public"), None),
     ("chat-search", ("Chats", "Search conversations"), None),
     ("chat-menu", ("Chats", "More options"), None),
     ("nodes", ("Nodes",), "Filter by name or pub-key"),
@@ -364,12 +364,16 @@ def reference(device, folder, max_screens, checkpoint=lambda results, pending: N
     pending.extend((name, path, marker, None) for name, path, marker in REFERENCE_ROUTES)
     seen_paths = {path for _, path, _, _ in pending}
     signatures = set()
+    screen_contents = {}
     records = []
     while pending and len(records) < max_screens:
         name, path, marker, before = pending.pop(0)
+        prior = before if before is not None else screen_contents.get(path[:-1]) if len(path) > 1 else None
         record, nodes = capture(device, PACKAGES["kiekr"], folder, f"route-{len(records):02d}", list(path),
-                                marker=marker, expected_change=before)
+                                marker=marker, expected_change=prior)
         record["scenario"] = name
+        if record["status"] == "captured":
+            screen_contents[path] = content_signature(nodes)
         records.append(record)
         checkpoint(records, [list(path) for _, path, _, _ in pending])
         if record["status"] != "captured" or record.get("signature") in signatures or len(path) >= 4:

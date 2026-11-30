@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from android_comparison import (connection_warnings, content_signature, control, hierarchy,
+from android_comparison import (Device, REFERENCE_ROUTES, connection_warnings, content_signature, control, hierarchy,
                                 labels, launch_command, main, navigation)
 
 PACKAGE = "com.dualmesh.hub.test"
@@ -55,6 +55,44 @@ class CaptureTest(unittest.TestCase):
     def test_footer_cannot_prove_changed_screen(self):
         self.assertEqual(content_signature(screen(node(text="Search conversations") + footer("Radios"))),
                          content_signature(screen(node(text="Search conversations") + footer("My Nodes"))))
+
+    def test_kiekr_thread_filter_selection_is_screen_evidence(self):
+        # Run 46415969451 route-00 exposes the four filters with selected state.
+        all_tab = node(text="All", clickable=True, selected=True)
+        channels = node(text="Channels", clickable=True)
+        all_screen = screen(all_tab + channels + node(text="Public") + footer("My node"))
+        channel_screen = screen(node(text="All", clickable=True) +
+                                node(text="Channels", clickable=True, selected=True) +
+                                node(text="Public") + footer("My node"))
+        self.assertIn("all [selected]", content_signature(all_screen))
+        self.assertIn("channels [selected]", content_signature(channel_screen))
+        self.assertNotEqual(content_signature(all_screen), content_signature(channel_screen))
+
+    def test_recovery_leaves_nested_page_even_if_footer_remains(self):
+        # Run 46415969451 route-16 exposes Back and the entire footer together.
+        inner = screen(node(desc="Back", clickable=True) + node(text="Add channel") + footer("My node"))
+        root = screen(node(text="Contacts &amp; channels") + footer("My node"))
+        device = Device(None)
+        with patch.object(device, "launch"), patch.object(device, "tap") as tap, \
+             patch.object(device, "snapshot", side_effect=[(b"", inner), (b"", root)]):
+            self.assertEqual(device.recover(PACKAGE), root)
+        self.assertEqual(labels(tap.call_args.args[0]), ["Back"])
+
+    def test_recovery_prefers_verified_sheet_close(self):
+        # Run 46415969451 route-13 exposes Close sheet before the filters.
+        inner = screen(node(desc="Close sheet", clickable=True) + node(text="Sort by"))
+        root = screen(node(text="No rooms heard yet") + footer("My node"))
+        device = Device(None)
+        with patch.object(device, "launch"), patch.object(device, "tap") as tap, \
+             patch.object(device, "snapshot", side_effect=[(b"", inner), (b"", root)]):
+            self.assertEqual(device.recover(PACKAGE), root)
+        self.assertEqual(labels(tap.call_args.args[0]), ["Close sheet"])
+
+    def test_reference_nested_paths_explicitly_anchor_to_footer(self):
+        routes = {name: path for name, path, _ in REFERENCE_ROUTES}
+        self.assertEqual(routes["chat-search"], ("Chats", "Search conversations"))
+        self.assertEqual(routes["settings-channels"], ("Settings", "Channels"))
+        self.assertEqual(routes["map-filters"], ("Map", "Map filters"))
 
     def test_discovers_contact_from_row_without_tapping_favorite(self):
         rows = node(node(text="Philly"), clickable=True) + node(
