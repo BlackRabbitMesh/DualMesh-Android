@@ -70,8 +70,9 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(launch_command(PACKAGE),
                          ["shell", "am", "start", "-n", PACKAGE + "/com.dualmesh.hub.ComposeActivity"])
 
-    def test_reference_package_keeps_its_launcher_intent(self):
-        self.assertEqual(launch_command("app.kiekr")[-2:], ["-p", "app.kiekr"])
+    def test_reference_package_uses_its_manifest_launcher_component(self):
+        self.assertEqual(launch_command("app.kiekr"),
+                         ["shell", "am", "start", "-n", "app.kiekr/app.kiekr.MainActivity"])
 
     def test_manifest_pins_reference_bytes(self):
         manifest = json.loads((Path(__file__).parent / "comparison_manifest.json").read_text(encoding="utf8"))
