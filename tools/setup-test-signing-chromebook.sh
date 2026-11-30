@@ -90,6 +90,20 @@ if [[ -n "$expiry" && "$expiry" != "0" && "$expiry" -le "$(date -u +%s)" ]]; the
   die "GPG recipient key has expired"
 fi
 
+# A primary key may be SC-only; encrypt to a valid encryption-capable subkey.
+encryption_recipient="$(awk -F: -v now="$(date -u +%s)" '
+  $1 == "sub" {
+    want = 0
+    valid = ($2 != "r" && $2 != "e" && $2 != "d")
+    expires = $7
+    if (expires != "" && expires != "0" && expires + 0 <= now + 0) valid = 0
+    if (valid && index(tolower($12), "e") > 0) want = 1
+    next
+  }
+  $1 == "fpr" && want { print "0x" $10 "!"; want = 0 }
+' "$work/gpg-keys.txt")"
+[[ -n "$encryption_recipient" ]] || die "GPG key $recipient has no usable encryption subkey"
+
 if [[ "$update_manifest" == "1" ]]; then
   python3 - "$MANIFEST" "$HISTORICAL_DIGEST" <<'PY'
 import json
@@ -137,7 +151,7 @@ digest="$(openssl x509 -in "$work/cert.pem" -outform DER | sha256sum | cut -d' '
 tar -C "$work" -czf "$work/backup.tar.gz" signer.p12 password.txt
 backup_file="$backup_dir/dualmesh-test-signing-$(date -u +%Y%m%dT%H%M%SZ)-$$-$RANDOM.tar.gz.gpg"
 [[ ! -e "$backup_file" ]] || die "Refusing to overwrite an existing backup"
-gpg --batch --recipient "0x$recipient!" --output "$backup_file" --encrypt "$work/backup.tar.gz"
+gpg --batch --recipient "$encryption_recipient" --output "$backup_file" --encrypt "$work/backup.tar.gz"
 chmod 600 "$backup_file"
 # Prove the operator can decrypt the backup before old secrets are replaced.
 gpg --batch --decrypt "$backup_file" >/dev/null || die "Encrypted backup could not be decrypted"
