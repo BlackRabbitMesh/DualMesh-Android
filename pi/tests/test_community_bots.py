@@ -47,7 +47,7 @@ class CommunityBots(unittest.TestCase):
         expected = {
             "status": "USB online",
             "battery": "battery_mv 4200",
-            "help": "Commands: !alerts",
+            "help": "!alerts",
             "info": "USA: TEST radio",
             "checkin": "check-in received",
             "repeater": "TEST repeater",
@@ -116,6 +116,20 @@ class CommunityBots(unittest.TestCase):
                         self.assertLessEqual(len(row["body"].encode()), 120)
         entries = self.client.get("/api/rules/USA").json["rules"]
         self.assertEqual({row["template_id"] for row in entries}, set(expected))
+
+    def test_help_lists_every_enabled_command_without_packet_truncation(self):
+        with messaging.connect() as db:
+            db.executemany("INSERT INTO bot_templates VALUES('USA',?,?)",
+                           (("!" + command, command) for command in bot_library.COMMUNITY_COMMANDS))
+            db.executemany("INSERT INTO bot_rules VALUES('USA',?,'Fixture',1)",
+                           (("!" + command,) for command in bot_library.COMMUNITY_COMMANDS))
+            pages = [bot_library.render(db, "USA", "!help", "", self.now, argument=str(page)) for page in (1, 2)]
+            self.assertIn("Commands 1/2", pages[0])
+            self.assertIn("Commands 2/2", pages[1])
+            self.assertTrue(all(len(page.encode()) <= 120 for page in pages))
+            listed = set("\n".join(pages).replace(",", "").split())
+            self.assertTrue({"!" + cmd for cmd in bot_library.COMMUNITY_COMMANDS}.issubset(listed))
+            self.assertIn("Acknowledge a check-in", bot_library.render(db, "USA", "!help", "", self.now, argument="checkin"))
 
     def test_location_provider_parsing_and_per_network_cache_validation(self):
         point = bot_library.location("USA")

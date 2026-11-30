@@ -220,6 +220,29 @@ def pi_uptime():
         return int(float(uptime.read(128).split()[0]))
 
 
+def help_page(db, radio, page):
+    names = [row[0] for row in db.execute(
+        "SELECT trigger FROM bot_rules WHERE radio=? AND enabled=1 ORDER BY trigger", (radio,))]
+    joined = ", ".join(names)
+    if len(f"Commands: {joined}".encode()) <= 120:
+        return "Commands: " + (joined or "none enabled") if page == 1 else "Use help page 1."
+    pages = []
+    group = []
+    for name in names:
+        candidate = ", ".join(group + [name])
+        if group and len(candidate.encode()) > 90:
+            pages.append(", ".join(group))
+            group = []
+        group.append(name)
+    if group:
+        pages.append(", ".join(group))
+    total = len(pages)
+    if not 1 <= page <= total:
+        return f"Use help pages 1–{total}."
+    next_page = f" · page {page+1} next" if page < total else ""
+    return f"Commands {page}/{total}: {pages[page-1]}{next_page}"
+
+
 def render(db,radio,trigger,reply,now,packet=None,argument=""):
     template=db.execute("SELECT id FROM bot_templates WHERE radio=? AND trigger=?",(radio,trigger)).fetchone()
     packet=packet or {}
@@ -245,12 +268,15 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
         return f"{spec}: "+", ".join(map(str,rolls))+f" = {sum(rolls)}"
     if argument:
         if kind=="help":
+            if re.fullmatch(r"[1-9][0-9]?", argument):
+                return help_page(db, radio, int(argument))
             requested="!"+argument.removeprefix("!").casefold()
             rule=db.execute("""SELECT t.id FROM bot_rules r LEFT JOIN bot_templates t USING(radio,trigger)
                                WHERE r.radio=? AND r.trigger=? AND r.enabled=1""",(radio,requested)).fetchone()
             if not rule:
                 return f"Unknown command. Use {trigger} to list enabled commands."
-            syntax=" [location]" if rule[0] in ("weather","wx","forecast") else (" [20 or 2d6]" if rule[0]=="dice" else "")
+            syntax = {"weather":" [location]", "wx":" [location]", "forecast":" [location]",
+                      "dice":" [20 or 2d6]", "help":" [page or command]"}.get(rule[0], "")
             return requested+syntax+" · "+TEMPLATES.get(rule[0],"Custom reply")
         if kind not in ("weather","wx","forecast"):
             return f"Usage: {trigger}"
@@ -309,8 +335,7 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
         count=db.execute("SELECT COUNT(*) FROM contacts WHERE radio=?",(radio,)).fetchone()[0]
         return f"{radio}: {count} known nodes"
     if kind=="help":
-        names=[row[0] for row in db.execute("SELECT trigger FROM bot_rules WHERE radio=? AND enabled=1 ORDER BY trigger",(radio,))]
-        return "Commands: "+", ".join(names)
+        return help_page(db, radio, 1)
     if kind in ("status","health","healthcheck"):
         row=db.execute("SELECT online,updated FROM radio_state WHERE radio=?",(radio,)).fetchone()
         if not row or row[1] is None or not 0<=now-row[1]<30:
