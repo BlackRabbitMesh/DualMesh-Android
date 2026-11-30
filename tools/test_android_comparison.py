@@ -1,4 +1,6 @@
 """Selector regressions distilled from the physical Samsung hierarchy."""
+import json
+from pathlib import Path
 import unittest
 
 from android_comparison import connection_warnings, content_signature, control, hierarchy, labels, navigation
@@ -52,6 +54,24 @@ class CaptureTest(unittest.TestCase):
     def test_reports_network_failures(self):
         message = "failed to connect to Pi after 5000ms"
         self.assertEqual(connection_warnings(screen(node(text=message))), [message])
+
+    def test_reports_retained_readings_from_the_repair_branch(self):
+        stale = screen(node(text="Pi connection unavailable") +
+                       node(text="Showing the last reported radio readings") +
+                       node(text="Status unavailable"))
+        self.assertEqual(connection_warnings(stale), [
+            "Pi connection unavailable", "Showing the last reported radio readings", "Status unavailable"])
+
+    def test_connected_status_is_not_a_failure(self):
+        self.assertEqual(connection_warnings(screen(node(text="Connected to Pi") +
+                                                    node(text="Paired to https://10.109.146.5:8080"))), [])
+
+    def test_manifest_pins_reference_bytes(self):
+        manifest = json.loads((Path(__file__).parent / "comparison_manifest.json").read_text(encoding="utf8"))
+        self.assertRegex(manifest["kiekr_sha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(manifest["baseline_test_release"].startswith("dualmesh-hub-"))
+        self.assertTrue(manifest["development_baseline_test_release"].startswith("dualmesh-hub-"))
+        self.assertTrue(manifest["production_release"].startswith("dualmesh-hub-"))
 
 
 if __name__ == "__main__":

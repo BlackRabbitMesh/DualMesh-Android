@@ -1,8 +1,8 @@
 name: Audit KiekR launch and DualMesh offscreen controls
 on:
   push:
-    branches: [dualmesh-consolidated-repair]
-    paths: [.github/workflows/reference-audit.yml]
+    branches: [dualmesh-consolidated-repair, dualmesh-hub-development]
+    paths: [.github/workflows/reference-audit.yml, tools/comparison_manifest.json]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,10 +29,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p dist evidence
-          curl -fLsS --retry 3 https://kiekr.app/download/android/latest -o dist/kiekr.apk
-          echo 'a69d3ea5f40a3e065d1efa311e3a78b69af4df29c3b9988a914207de1495be8c  dist/kiekr.apk' | sha256sum -c -
-          gh release download dualmesh-hub-build-7 -p DualMesh-HUB.apk -O dist/production.apk
-          gh release download dualmesh-hub-test-comparison-1 -p DualMesh-HUB-TEST.apk -O dist/DualMesh-HUB-TEST.apk
+          kiek_sha=$(jq -r .kiekr_sha256 tools/comparison_manifest.json)
+          baseline=$(jq -r .baseline_test_release tools/comparison_manifest.json)
+          production=$(jq -r .production_release tools/comparison_manifest.json)
+          echo "KiekR pin: $kiek_sha; baseline: $baseline; production: $production"
+          curl -fLsS --retry 3 "$(jq -r .kiekr_download tools/comparison_manifest.json)" -o dist/kiekr.apk
+          echo "$kiek_sha  dist/kiekr.apk" | sha256sum -c -
+          gh release download "$production" -p DualMesh-HUB.apk -O dist/production.apk
+          gh release download "$baseline" -p DualMesh-HUB-TEST.apk -O dist/DualMesh-HUB-TEST.apk
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

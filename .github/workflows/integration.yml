@@ -1,7 +1,7 @@
 name: Verify DualMesh integration
 on:
   push:
-    branches: [dualmesh-connect-integration, dualmesh-build-7, dualmesh-native-interface, dualmesh-compose, dualmesh-consolidated-repair]
+    branches: [dualmesh-connect-integration, dualmesh-build-7, dualmesh-native-interface, dualmesh-compose, dualmesh-consolidated-repair, dualmesh-hub-development]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -141,7 +141,7 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          script: bash -o pipefail -c 'mkdir -p screenshots && python3 .github/${{ contains(fromJSON('["dualmesh-compose","dualmesh-consolidated-repair"]'), github.ref_name) && 'capture_compose.py' || 'capture_android.py' }} 2>&1 | tee screenshots/EMULATOR-TEST-RESULTS.txt'
+          script: bash -o pipefail -c 'mkdir -p screenshots && python3 .github/${{ contains(fromJSON('["dualmesh-compose","dualmesh-consolidated-repair","dualmesh-hub-development"]'), github.ref_name) && 'capture_compose.py' || 'capture_android.py' }} 2>&1 | tee screenshots/EMULATOR-TEST-RESULTS.txt'
       - uses: actions/upload-artifact@v4
         if: always()
         with:

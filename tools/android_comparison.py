@@ -20,7 +20,8 @@ REFERENCE = {
     "network", "state", "radio", "console", "contact settings", "repeater administration",
 }
 PI_FAILURE = re.compile(
-    r"pi (?:connection unavailable|unreachable)|waiting for (?:the )?pi|failed to connect to|"
+    r"pi (?:connection unavailable|unreachable)|status unavailable|"
+    r"showing the last reported radio readings|waiting for (?:the )?pi|failed to connect to|"
     r"connection refused|no route to host|network is unreachable|"
     r"certificate (?:verify|validation)|ssl handshake|timed? out|unable to resolve host",
     re.I,
