@@ -66,8 +66,9 @@ def enqueue(db,radio,kind,target,body):
 
 OUTBOX_FIELDS = ("id,kind,target,body,CASE WHEN status='awaiting ACK' AND deadline<CAST(strftime('%s','now') AS INTEGER) "
                  "THEN 'ACK timed out' ELSE status END AS status,detail,created,channel_generation,channel_name,(SELECT trigger FROM bot_activity WHERE outbox_id=outbox.id) AS bot_trigger")
-RULES_QUERY = """SELECT r.radio,r.trigger,r.reply,r.enabled,c.channel FROM bot_rules r
-    LEFT JOIN bot_channels c USING(radio,trigger) WHERE r.radio=? ORDER BY r.trigger"""
+RULES_QUERY = """SELECT r.radio,r.trigger,r.reply,r.enabled,c.channel,t.id AS template_id FROM bot_rules r
+    LEFT JOIN bot_channels c USING(radio,trigger) LEFT JOIN bot_templates t USING(radio,trigger)
+    WHERE r.radio=? ORDER BY r.trigger"""
 MESSAGE_TYPES = ("contact_message", "channel_message", "contact_msg_recv", "channel_msg_recv")
 
 
