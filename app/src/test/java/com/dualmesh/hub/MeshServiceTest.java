@@ -23,7 +23,7 @@ public class MeshServiceTest {
         int requests;
 
         @Override
-        JSONObject request(String origin, String path) {
+        JSONObject request(String origin, String path) throws org.json.JSONException {
             requests++;
             if (requests == 1) {
                 getSharedPreferences("hub", 0).edit()
