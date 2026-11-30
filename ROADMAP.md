@@ -8,8 +8,8 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Pin KiekR reference bytes and previous TEST/production releases.
 - [x] Enable integration, reference audit, and TEST publishing on the development branch.
 - [x] Add regression coverage for comparison warnings and manifest integrity.
-- [ ] Confirm all three CI runs for the current development commit finish successfully, or repair the failures.
-- [x] Document current state with `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `PROJECT_STATUS.md`, and this roadmap.
+- [x] Confirm integration and reference-audit CI runs pass for `2ad830e`. The signed TEST publishing run is intentionally paused on signer recovery.
+- [x] Document current state with `AGENTS.md`, `ARCHITECTURE.md`, `TESTING.md`, `SIGNING-RECOVERY.md`, `PROJECT_STATUS.md`, and this roadmap.
 
 ## Phase 2 — Correctness and lifecycle (in progress)
 
@@ -18,7 +18,8 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [x] Route GPS uploads through the shared HTTPS client and drop stale fixes.
 - [x] Add unit tests for reachability and the shipped preset matcher.
 - [x] Add a launcher-resolution test for the shipped `ComposeActivity`.
-- [ ] Fix the comparator launcher intent to use the shipped component and verify emulator captures in CI.
+- [x] Fix the comparator launcher intent to use the shipped component and verify emulator captures in CI.
+- [x] Validate optional GPS speed/heading values on the Pi with regression coverage.
 
 ## Phase 3 — Comparison evidence and interface repair
 
@@ -33,9 +34,10 @@ The plan preserves working behavior first and adds capability only with reproduc
 - [ ] Review bot policies, presets, raw packet monitoring, and Pi terminal flows for regressions.
 - [ ] Add opt-in, disabled-by-default MeshMapper upload code only after the API contract is verified; never enable it from automation.
 
-## Phase 5 — Signed development TEST handoff
+## Phase 5 — Signed development TEST handoff (paused)
 
-- [ ] Obtain an encrypted handoff for the current runner from the operator's existing TEST signing store, or configure the repository signing secrets.
+- [ ] Recover the original TEST signing store from an operator backup or configure the repository signing secrets. See `SIGNING-RECOVERY.md`.
+- [ ] Dispatch a fresh publish workflow for the final development commit and supply a valid handoff for that runner if secrets are unavailable.
 - [ ] Confirm the published development TEST APK verifies against the expected signer digest and upgrades the previous TEST build in place.
 - [ ] Publish checksums, signer report, emulator evidence, and the physical testing checklist.
 - [ ] Hand the build to the operator for the hardware checklist in `TESTING.md`.

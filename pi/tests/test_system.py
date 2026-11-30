@@ -195,6 +195,19 @@ class DualMeshTest(unittest.TestCase):
             db.execute("INSERT INTO bot_rules VALUES('USA','!old','reply',1)")
         self.assertEqual(self.client.get("/api/rules/USA").json["rules"][0]["trigger"], "!old")
 
+    def test_gps_rejects_malformed_optional_fields(self):
+        with messaging.connect() as db:
+            db.execute("""CREATE TABLE gps_positions(timestamp REAL, latitude REAL, longitude REAL,
+                accuracy REAL, speed REAL, heading REAL)""")
+        fix = dict(timestamp=time.time() * 1000, latitude=39, longitude=-75, accuracy=10)
+        self.assertEqual(self.client.post("/api/gps", json={**fix, "speed": "fast"}).status_code, 400)
+        self.assertEqual(self.client.post("/api/gps", json={**fix, "heading": 420}).status_code, 400)
+        self.assertEqual(self.client.post("/api/gps", json={**fix, "speed": -1}).status_code, 400)
+        self.assertEqual(self.client.post("/api/gps", json={**fix, "speed": 4.5, "heading": 180}).status_code, 200)
+        with messaging.connect() as db:
+            row = db.execute("SELECT speed, heading FROM gps_positions").fetchone()
+        self.assertEqual(tuple(row), (4.5, 180))
+
     def test_live_map_gps_and_history_paging(self):
         with messaging.connect() as db:
             db.executescript("""CREATE TABLE gps_positions(timestamp REAL, latitude REAL, longitude REAL, accuracy REAL, speed REAL, heading REAL);

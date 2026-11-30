@@ -219,6 +219,14 @@ def save_gps():
             raise ValueError()
         if acc < 0 or abs(time.time() - ts) > 30:
             raise ValueError()
+        speed = None if d.get("speed") is None else float(d["speed"])
+        heading = None if d.get("heading") is None else float(d["heading"])
+        if not all(value is None or math.isfinite(value) for value in (speed, heading)):
+            raise ValueError()
+        if speed is not None and not 0 <= speed <= 1000:
+            raise ValueError()
+        if heading is not None and not 0 <= heading <= 360:
+            raise ValueError()
     except (ValueError, TypeError, KeyError):
         return jsonify(ok=False), 400
 
@@ -228,8 +236,7 @@ def save_gps():
             (timestamp, latitude, longitude,
             accuracy, speed, heading)
             VALUES (?, ?, ?, ?, ?, ?)""",
-            (ts, lat, lon, acc,
-             d.get("speed"), d.get("heading"))
+            (ts, lat, lon, acc, speed, heading)
         )
     return jsonify(ok=True)
 
