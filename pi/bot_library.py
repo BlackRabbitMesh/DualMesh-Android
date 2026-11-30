@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import secrets
 import time
 import urllib.request
 from datetime import datetime,timezone
@@ -35,6 +36,7 @@ TEMPLATES={
     "weather":"Current conditions or local forecast", "forecast":"Weather forecast", "wx":"Current conditions or local forecast", "custom":"Enter a custom response",
     "version":"DualMesh HUB Build 7", "info":"DualMesh HUB Pi companion",
     "healthcheck":"Live USB and collector health", "solar":"Observed NOAA 10.7 cm solar flux",
+    "checkin":"Acknowledge a check-in", "dice":"Roll dice (d20 or 2d6)", "heard":"Recently observed radio neighbors",
     "battery":"Reported battery voltage", "status":"Live collector status", "path":"Observed incoming hop count", "trace":"Observed incoming route",
 }
 SOLAR_URL="https://services.swpc.noaa.gov/products/summary/10cm-flux.json"
@@ -189,6 +191,20 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
                      .replace("{snr}",str(packet.get("SNR",packet.get("snr","unavailable")))))
 
     kind=template[0]
+    if kind=="dice":
+        spec=argument.strip().lower() or "1d6"
+        if spec.isdigit():
+            spec="1d"+spec
+        elif spec.startswith("d"):
+            spec="1"+spec
+        match=re.fullmatch(r"([1-9][0-9]?)d([1-9][0-9]{0,3})",spec)
+        if not match:
+            return f"Usage: {trigger} [20 or 2d6]"
+        count,sides=map(int,match.groups())
+        if count>10 or not 2<=sides<=1000:
+            return "Use 1–10 dice with 2–1000 sides"
+        rolls=[secrets.randbelow(sides)+1 for _ in range(count)]
+        return f"{spec}: "+", ".join(map(str,rolls))+f" = {sum(rolls)}"
     if argument:
         if kind=="help":
             requested="!"+argument.removeprefix("!").casefold()
@@ -196,7 +212,7 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
                                WHERE r.radio=? AND r.trigger=? AND r.enabled=1""",(radio,requested)).fetchone()
             if not rule:
                 return f"Unknown command. Use {trigger} to list enabled commands."
-            syntax=" [location]" if rule[0] in ("weather","wx","forecast") else ""
+            syntax=" [location]" if rule[0] in ("weather","wx","forecast") else (" [20 or 2d6]" if rule[0]=="dice" else "")
             return requested+syntax+" · "+TEMPLATES.get(rule[0],"Custom reply")
         if kind not in ("weather","wx","forecast"):
             return f"Usage: {trigger}"
@@ -220,7 +236,9 @@ def render(db,radio,trigger,reply,now,packet=None,argument=""):
         days,remaining=divmod(seconds,86400)
         hours,remaining=divmod(remaining,3600)
         return f"Pi uptime: {days}d {hours}h {remaining//60}m"
-    if kind=="neighbors":
+    if kind=="checkin":
+        return f"{radio}: check-in received"
+    if kind in ("neighbors","heard"):
         from traffic import enrich, identities
         known=identities(db,(radio,))[radio]
         rows=db.execute("SELECT * FROM rx_packets WHERE radio=? AND at BETWEEN ? AND ? ORDER BY id DESC LIMIT 200",
