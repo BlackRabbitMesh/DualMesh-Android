@@ -68,7 +68,7 @@ class CaptureTest(unittest.TestCase):
 
     def test_shipped_hub_launcher_is_started_by_component(self):
         self.assertEqual(launch_command(PACKAGE),
-                         ["shell", "am", "start", "-n", PACKAGE + "/.ComposeActivity"])
+                         ["shell", "am", "start", "-n", PACKAGE + "/com.dualmesh.hub.ComposeActivity"])
 
     def test_reference_package_keeps_its_launcher_intent(self):
         self.assertEqual(launch_command("app.kiekr")[-2:], ["-p", "app.kiekr"])

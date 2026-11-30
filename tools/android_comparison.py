@@ -12,7 +12,7 @@ PACKAGES = {"kiekr": "app.kiekr", "dualmesh": "com.dualmesh.hub.test"}
 # The shipped HUB launcher is ComposeActivity; the generic launcher intent cannot
 # resolve it in the side-by-side package. Keep the physical reference package on
 # its own main intent so an unavailable KiekR app is reported, never assumed.
-LAUNCHERS = {PACKAGES["dualmesh"]: ["/.ComposeActivity"]}
+LAUNCHERS = {PACKAGES["dualmesh"]: ["/com.dualmesh.hub.ComposeActivity"]}
 # Only read-only navigation. Live connections, submission, reset and destructive actions are excluded.
 NAV = {"chats", "chat", "messages", "nodes", "contacts", "map", "my nodes", "my node", "radios", "settings"}
 REFERENCE = {

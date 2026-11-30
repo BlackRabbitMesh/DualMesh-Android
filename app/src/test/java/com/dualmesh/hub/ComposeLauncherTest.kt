@@ -8,7 +8,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = 35)
+@Config(sdk = [35])
 class ComposeLauncherTest {
     @Test fun shippedLauncherResolvesToComposeActivity() {
         val context = RuntimeEnvironment.getApplication()
