@@ -9,7 +9,7 @@ Never do the following without explicit user approval:
 - Change physical radio settings, pair radios, or transmit test traffic.
 - Deploy or restart software on the production Raspberry Pi.
 - Upload coverage or messages to MeshMapper or any other external service.
-- Rotate or regenerate the production or HUB TEST signing keys.
+- Rotate or regenerate the production signing key. A HUB TEST key rotation requires explicit operator approval and the one-time bootstrap procedure in `SIGNING-RECOVERY.md`.
 - Replace a release artifact, tag, or release notes for an existing published version.
 - Expose private keys, bearer credentials, pairing tokens, SSH material, or Pi configuration secrets in commits, logs, or reports.
 
@@ -20,7 +20,7 @@ Automated tests use an isolated HTTPS/SSH fixture and synthetic data. A passing 
 1. Keep `dualmesh-hub-development` as the only development branch for this work.
 2. Preserve existing features, release branches, tags, and unrelated histories. Prefer small, verified commits.
 3. Read `ARCHITECTURE.md` before changing cross-layer behavior, and `TESTING.md` before claiming verification.
-4. Keep the TEST package `com.dualmesh.hub.test`, label `DualMesh HUB TEST`, and its existing signer digest `95bc82be944720f06b1f8970f6fb1ae49a7806808b122f2ce402b0425fb919f2`.
+4. Keep the TEST package `com.dualmesh.hub.test` and label `DualMesh HUB TEST`. The expected signer is pinned in `tools/comparison_manifest.json`; the historical digest `95bc82be944720f06b1f8970f6fb1ae49a7806808b122f2ce402b0425fb919f2` identifies the pre-rotation TEST app only.
 5. Add or update a regression test with every behavior change. Python tooling tests run locally; Kotlin/Java tests and APK builds run in GitHub Actions.
 6. Report automated evidence and hardware-only acceptance separately. Never turn a green emulator run into a hardware claim.
 7. Update `PROJECT_STATUS.md` and `ROADMAP.md` when verification status changes.
@@ -28,7 +28,7 @@ Automated tests use an isolated HTTPS/SSH fixture and synthetic data. A passing 
 ## Local checks available without an Android SDK
 
 ```sh
-python3 -m unittest discover -s tools -p test_android_comparison.py -v
+python3 -m unittest discover -s tools -p 'test_*.py' -v
 PYTHONPATH=pi python3 -m unittest discover -s pi/tests -v
 ```
 

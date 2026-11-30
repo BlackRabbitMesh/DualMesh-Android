@@ -109,6 +109,8 @@ class CaptureTest(unittest.TestCase):
         self.assertTrue(manifest["baseline_test_release"].startswith("dualmesh-hub-"))
         self.assertTrue(manifest["development_baseline_test_release"].startswith("dualmesh-hub-"))
         self.assertTrue(manifest["production_release"].startswith("dualmesh-hub-"))
+        self.assertRegex(manifest["expected_test_signer_digest"], r"^[0-9a-f]{64}$")
+        self.assertIsInstance(manifest["test_signer_bootstrap"], bool)
 
 
 if __name__ == "__main__":

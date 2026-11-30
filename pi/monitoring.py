@@ -42,7 +42,10 @@ def details(db, radio, key):
 def channel_snapshot(db,radio,slot):
     item=db.execute("SELECT c.name,COALESCE(g.generation,0) generation FROM radio_channels c "
                     "LEFT JOIN channel_generation g USING(radio,slot) WHERE c.radio=? AND c.slot=?",(radio,slot)).fetchone()
-    return (item["name"],item["generation"]) if item else (None,0)
+    if item: return (item["name"],item["generation"])
+    # Slot 0 is always the built-in Public channel, even before the first readback.
+    # A missing private slot stays unconfirmed so callers cannot send into it.
+    return ("Public",0) if slot==0 else (None,0)
 
 
 def channel_list(db,radio):

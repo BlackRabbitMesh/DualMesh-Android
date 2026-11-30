@@ -169,7 +169,7 @@ def install(app):
             if kind=='channel':
                 name,generation=monitoring.channel_snapshot(db,radio,int(target))
                 expected=d.get('channel_generation')
-                if name=="" or (expected is not None and (type(expected) is not int or expected!=generation)):
+                if not name or (expected is not None and (type(expected) is not int or expected!=generation)):
                     return jsonify(error='Channel slot changed or is empty'),409
             ident = enqueue(db,radio,kind,target,body)
             db.execute('UPDATE outbox SET request_id=? WHERE id=?',(req,ident))

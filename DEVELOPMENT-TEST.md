@@ -2,13 +2,9 @@
 
 Install this APK over the existing **blue TEST** application only. The package is `com.dualmesh.hub.test`; it coexists with production `com.dualmesh.hub` and keeps separate pairing, SSH profiles, history and settings. Do not install it over the production application.
 
-This build is produced from the `dualmesh-hub-development` branch by the existing HUB TEST signing workflow. It must verify against the dedicated TEST certificate before publication:
+This build is produced from the `dualmesh-hub-development` branch by the existing HUB TEST signing workflow. It must verify against the TEST certificate pinned by `expected_test_signer_digest` in `tools/comparison_manifest.json` before publication.
 
-```text
-Signer #1 certificate SHA-256 digest: 95bc82be944720f06b1f8970f6fb1ae49a7806808b122f2ce402b0425fb919f2
-```
-
-The signer is never regenerated or rotated by the workflow. If the certificate check fails, the release job stops and no APK is published. If repository signing secrets are unavailable and a valid encrypted handoff for that runner is absent, the workflow fails rather than shipping a debug-signed TEST APK.
+The workflow never generates or rotates a signing key. If the certificate check fails, the release job stops and no APK is published. If repository signing secrets are unavailable and a valid encrypted handoff for that runner is absent, the workflow fails rather than shipping a debug-signed TEST APK. An operator-approved rotation uses `tools/setup-test-signing-chromebook.sh`, the one-time bootstrap release described in `DEVELOPMENT-TEST-BOOTSTRAP.md`, and manifest changes that are reviewed in Git.
 
 ## What is automated
 
@@ -18,7 +14,7 @@ The signer is never regenerated or rotated by the workflow. If the certificate c
 - Coexistence check with the published production APK.
 - One-time device pairing, retained pairing after a forced restart, and authenticated message queueing against the isolated HTTPS Pi fixture.
 - Emulator captures and a KiekR/DualMesh comparison against pinned reference bytes from `tools/comparison_manifest.json`.
-- In-place upgrade check from the prior TEST build recorded in the manifest.
+- In-place upgrade check from the prior TEST build recorded in the manifest, except during an operator-approved one-time signer bootstrap.
 
 The emulator has no physical radios. Fixture messages, telemetry and GPS are synthetic and visibly labelled TEST. A green workflow proves application behavior with controlled data; it does not prove RF delivery, USB re-enumeration, field GPS, or the operator's Pi SSH configuration.
 

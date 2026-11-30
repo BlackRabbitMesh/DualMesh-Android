@@ -44,6 +44,16 @@ class DualMeshTest(unittest.TestCase):
     def sync(self, radio="USA", query=""):
         return self.client.get("/api/sync/" + radio + query).get_json()
 
+    def test_private_channel_requires_a_confirmed_slot(self):
+        self.assertEqual(409, self.send(target="1").status_code)
+        with messaging.connect() as db:
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM outbox").fetchone()[0])
+            db.execute("INSERT INTO radio_channels(radio,slot,name) VALUES('USA',1,'#test')")
+        response = self.send(target="1", request_id="confirmed-slot")
+        self.assertEqual(200, response.status_code)
+        self.assertEqual("queued", response.json["status"])
+        self.assertEqual(200, self.send(target="0", request_id="public-slot").status_code)
+
     def test_migration_idempotency_and_network_isolation(self):
         old = self.db.with_name("legacy.db")
         with sqlite3.connect(old) as db:

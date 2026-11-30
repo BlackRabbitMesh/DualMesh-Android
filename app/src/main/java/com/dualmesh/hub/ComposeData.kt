@@ -28,6 +28,8 @@ internal data class MeshNode(val radio: Radio, val data: JSONObject) {
     val key get() = data.optString("key")
     val name get() = Conversations.contactName(data)
 }
+internal fun canStartConversation(node: MeshNode): Boolean = node.data.optInt("hidden") != 1
+internal fun hiddenSuffix(node: MeshNode): String = if (canStartConversation(node)) "" else " · Hidden"
 internal data class Dashboard(
     val origin: String,
     val network: String,

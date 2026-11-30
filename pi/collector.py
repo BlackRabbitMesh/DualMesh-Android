@@ -127,7 +127,7 @@ def claim(radio):
         job = db.execute("SELECT * FROM outbox WHERE radio=? AND status='queued' ORDER BY id LIMIT 1", (radio,)).fetchone()
         if job and job["kind"]=="channel":
             name,generation=channel_snapshot(db,radio,int(job["target"]))
-            if name=="" or generation!=(job["channel_generation"] or 0):
+            if not name or generation!=(job["channel_generation"] or 0):
                 db.execute("UPDATE outbox SET status='failed',detail='Channel slot changed' WHERE id=?",(job["id"],))
                 return None
         if job:

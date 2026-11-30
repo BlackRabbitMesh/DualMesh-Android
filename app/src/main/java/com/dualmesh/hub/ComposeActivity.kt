@@ -470,7 +470,7 @@ private fun NodeDirectory(state: Dashboard, model: MeshViewModel, network: (Stri
                             supportingContent = {
                                 val signal = node.data.optDouble("observed_snr")
                                 val bars = if (!signal.isFinite()) "" else if (signal >= 8) "▂▄▆ " else if (signal >= 2) "▂▄ " else "▂ "
-                                Text("${node.radio.label} · $route · $bars${node.data.field("observed_snr", " dB")}")
+                                Text("${node.radio.label} · $route · $bars${node.data.field("observed_snr", " dB")}${hiddenSuffix(node)}")
                             },
                             trailingContent = {
                                 Column(horizontalAlignment = Alignment.End) {
@@ -499,7 +499,7 @@ private fun NodeDetail(node: MeshNode, model: MeshViewModel, origin: String, mes
             SettingRow("Last heard", shortTime(node.data.optLong("last_advert") * 1000).ifBlank { "Unavailable" })
             SettingRow("Observed signal", node.data.field("observed_snr", " dB"))
             SettingRow("Advertisement", "${node.data.field("adv_lat")} / ${node.data.field("adv_lon")}")
-            SettingRow("Message", "Open a private conversation", message)
+            if (canStartConversation(node)) SettingRow("Message", "Open a private conversation", message)
             SettingRow("Contact settings", "Edit alias and visibility") { editing = true }
             if (node.data.optInt("type") == 2) SettingRow("Repeater administration", "", repeater)
         } }

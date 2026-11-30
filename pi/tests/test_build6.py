@@ -34,6 +34,16 @@ class Build6(unittest.TestCase):
                 row=db.execute("SELECT status,channel_name FROM outbox WHERE id=?",(original_id,)).fetchone()
                 self.assertEqual(tuple(row),("failed","#test"))
 
+    def test_unconfirmed_channel_job_fails_before_claim(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(messaging,"DB",Path(folder)/"dualmesh.db"):
+            messaging.initialize()
+            with messaging.connect() as db:
+                ident=messaging.enqueue(db,"USA","channel","1","old")
+            self.assertIsNone(collector.claim("USA"))
+            with messaging.connect() as db:
+                row=db.execute("SELECT status,detail,channel_name FROM outbox WHERE id=?",(ident,)).fetchone()
+                self.assertEqual(tuple(row),("failed","Channel slot changed",None))
+
     def test_last_hop_uses_only_ordered_flood_path(self):
         known={"ab11":"Original","ff11":"Relay A","ff22":"Relay B"}
         flood=dict(raw="1502abff",route="FLOOD",path="abff",hops=2,decoded="Someone: Hi")

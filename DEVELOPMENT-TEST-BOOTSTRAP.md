@@ -1,0 +1,19 @@
+# DualMesh HUB TEST signer bootstrap
+
+This is a one-time development TEST build signed with the replacement certificate recorded in `tools/comparison_manifest.json`. Verify the digest shown in `signing.txt` before installing.
+
+**This APK cannot be installed over the previous TEST application.** Android treats a different signer as a different app. The previous TEST app's local pairing, history, SSH profiles and settings cannot be migrated automatically. Do not uninstall or reinstall anything on a physical device until the operator has approved the data loss and made a separate backup of anything needed.
+
+Production `com.dualmesh.hub` is unaffected and remains installed separately.
+
+The automated bootstrap run verified:
+
+- package `com.dualmesh.hub.test` and label `DualMesh HUB TEST`;
+- the new TEST signer digest pinned in `tools/comparison_manifest.json`;
+- clean installation alongside production;
+- one-time pairing and authenticated sync against the isolated HTTPS Pi fixture;
+- required DualMesh screens and pinned KiekR entry evidence.
+
+Emulator messages, telemetry and GPS are synthetic. This is not proof of RF, USB, field GPS, live SSH, or real Pi behavior.
+
+After this release is published, the manifest must set `test_signer_bootstrap` to `false` and `development_baseline_test_release` to `dualmesh-hub-development-test` so subsequent builds resume normal in-place upgrade testing with the new signer.

@@ -39,11 +39,13 @@ Heltec V4 USA + Heltec V4 Philly (USB)
 - A revoked or rejected pairing token clears local credentials and stops background messaging. `ComposeActivity` restarts `MeshService` only while a pairing exists and background messaging is enabled.
 - UI sync uses preview mode only while `mesh_enabled` and a credential exist. Without a service owner it applies events itself, so the chat list cannot remain frozen after revocation or a stop.
 - Changing the Pi origin stops `MeshService`. An in-flight poll aborts before applying, notifying or reporting success once the saved origin changes.
+- Channel messages require a readback-confirmed name for the target slot; slot 0 is the built-in Public channel. A missing private slot is rejected before queueing and again before claim, so a radio reset cannot send into an unconfigured slot.
+- Hidden contacts remain visible for contact settings but cannot open a new private conversation from node detail; retained chats remain writable.
 - GPS fixes older or newer than 29 seconds are dropped before queueing. The queue is cleared when the Pi origin changes, and all posts use the shared HTTPS client.
 - The HTTPS client trusts user-added CAs on Android so the test phone can trust the Pi certificate. This is a deployment choice, not a blanket disablement of certificate validation.
 
 ## Build and release boundaries
 
-`app/build.gradle` defines `sideBySide` with application ID suffix `.test`. The TEST build must be signed with the existing dedicated key and checked against the expected digest in `.github/workflows/side-by-side.yml`. Production signing is separate. The development workflow publishes to `dualmesh-hub-development-test` as a prerelease; it does not promote production or overwrite earlier comparison releases.
+`app/build.gradle` defines `sideBySide` with application ID suffix `.test`. The TEST build must be signed with the dedicated key and checked against `expected_test_signer_digest` in `tools/comparison_manifest.json`. Production signing is separate and unaffected by TEST rotation. The development workflow publishes to `dualmesh-hub-development-test` as a prerelease; it does not promote production or overwrite earlier comparison releases. A one-time bootstrap mode verifies a clean install when the operator has approved a replacement TEST signer.
 
 The legacy Flutter code on `dev` and the MeshMapper queue model there are historical reference only. Any future opt-in MeshMapper contribution must be disabled by default and must not be activated from this repository's automation.
