@@ -1,0 +1,44 @@
+name: Publish verified hotspot APK
+on:
+  push:
+    branches: [dualmesh-hub-development]
+    paths: [.github/workflows/publish-hotspot-verified.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'BlackRabbitMesh/DualMesh-Android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Retrieve only the verified hotspot bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sha=f90f1cb1538b01ab2463f4b7444c871e32c01d4c
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/dualmesh-hotspot-tested" --jq .commit.sha)" = "$sha"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47382798465" | jq -e --arg sha "$sha" '.head_sha == $sha and .conclusion == "success"'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47382798447" | jq -e --arg sha "$sha" '.head_sha == $sha'
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47382798447/jobs" |
+            jq -e 'any(.jobs[].steps[]; .name == "Require the verified integration result" and .conclusion == "success")'
+          gh run download 47382798447 -R "$GITHUB_REPOSITORY" -n DualMesh-HUB-TEST -D dist
+          cd dist
+          sha256sum --check SHA256SUMS
+          grep -F "93bcb68dce762d0fd7278b3f0f9ec45cfd9ac25d3e9b217aab9dc01b05506086" signing.txt
+      - name: Publish the signed hotspot APK from the verified branch
+        env:
+          GH_TOKEN: ${{ secrets.DUALMESH_RELEASE_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          Android-only hotspot update. **No Pi update is needed for the hotspot feature.**
+          Open Settings → Pi connection → Configure hotspot. Leave the saved Pi HTTPS identity in place.
+          See DEVELOPMENT-TEST.md for Android restrictions, rollback, and the Samsung hardware checklist.
+          NOTES
+          gh release create dualmesh-hub-hotspot-test -R "$GITHUB_REPOSITORY" --target dualmesh-hotspot-tested \
+            --prerelease --latest=false --title "DualMesh HUB TEST · Automatic Pi hotspot" --notes-file notes.md \
+            dist/DualMesh-HUB-TEST.apk dist/SHA256SUMS dist/signing.txt dist/DEVELOPMENT-TEST.md \
+            dist/Android-test-results.zip dist/emulator-results.txt dist/PI-TEST-RESULTS.txt dist/DualMesh-screenshots.zip \
+            dist/comparison.md dist/comparison-evidence.zip dist/dualmesh-pi-update.tar.gz
