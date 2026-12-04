@@ -54,7 +54,8 @@ class PiHotspotRoutingTest {
             }
             server.enqueue(MockResponse().setBody("{}"))
             fetch("192.168.25.1")
-            assertEquals("192.168.25.1:${server.port}", server.takeRequest().getHeader("Host"))
+            val observed = server.takeRequest()
+            assertEquals("192.168.25.1:${server.port}", observed.getHeader(":authority") ?: observed.getHeader("Host"))
             assertThrows(SSLPeerUnverifiedException::class.java) { fetch("192.168.25.2") }
         }
     }
