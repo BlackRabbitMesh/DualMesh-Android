@@ -4,8 +4,12 @@ import android.app.Application
 import android.content.Context
 
 class HubApplication : Application() {
+    lateinit var hotspot: PiHotspot
+        private set
     override fun onCreate() {
         super.onCreate()
+        hotspot = PiHotspot(this)
+        HubClient.localClient = java.util.function.Function(hotspot::httpsClient)
         val vault = DevicePairing(this)
         HubClient.deviceCredential = java.util.function.Function { origin -> vault.credential(origin) }
     }

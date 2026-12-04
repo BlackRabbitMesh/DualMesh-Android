@@ -131,6 +131,16 @@ public final class TerminalActivity extends androidx.activity.ComponentActivity 
     private ClipboardManager clipboard(){return getSystemService(ClipboardManager.class);}
     private void toast(String text){android.widget.Toast.makeText(this,text,android.widget.Toast.LENGTH_LONG).show();}
 
+    @Override protected void onStart(){
+        super.onStart();
+        ((HubApplication)getApplication()).getHotspot().terminal(true);
+    }
+
+    @Override protected void onStop(){
+        ((HubApplication)getApplication()).getHotspot().terminal(false);
+        super.onStop();
+    }
+
     @Override protected void onDestroy(){
         for(Connection connection:connections.values()) connection.close();
         writes.shutdownNow();io.shutdownNow();
@@ -463,6 +473,9 @@ public final class TerminalActivity extends androidx.activity.ComponentActivity 
                 if(!pem.isEmpty())client.addIdentity("DualMesh",pem.getBytes(StandardCharsets.UTF_8),null,
                         password.isEmpty()?null:password.getBytes(StandardCharsets.UTF_8));
                 Session session=client.getSession(user,host,port);
+                com.jcraft.jsch.SocketFactory scoped = ((HubApplication)getApplication()).getHotspot()
+                        .sshSocket(getIntent().getStringExtra("origin"), host);
+                if(scoped!=null)session.setSocketFactory(scoped);
                 connection.session=session;
                 session.setConfig("StrictHostKeyChecking","yes");
                 if(paired)session.setConfig("server_host_key","rsa-sha2-512,rsa-sha2-256");

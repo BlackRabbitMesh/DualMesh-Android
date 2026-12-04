@@ -1,5 +1,8 @@
 name: Publish DualMesh HUB TEST
 on:
+  push:
+    branches: [dualmesh-hub-development]
+    paths: ['.github/workflows/side-by-side.yml']
   workflow_dispatch:
     inputs:
       verification_run:
@@ -25,17 +28,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify the integration run
+      - name: Locate and validate the exact integration run
         env:
-          VERIFY_RUN: ${{ inputs.verification_run }}
+          REQUESTED_RUN: ${{ inputs.verification_run }}
         run: |
           set -euo pipefail
-          [[ "$VERIFY_RUN" =~ ^[0-9]+$ ]]
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
+          id="$REQUESTED_RUN"
+          if [[ -z "$id" && "$GITHUB_EVENT_NAME" == push ]]; then
+            for attempt in {1..18}; do
+              id=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/integration.yml/runs?event=push&head_sha=$GITHUB_SHA"                 --jq '.workflow_runs[0].id // empty')
+              [[ -n "$id" ]] && break
+              sleep 5
+            done
+          fi
+          [[ "$id" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id" |
             jq -e --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
               .head_sha == $sha and .head_branch == $branch and
               .path == ".github/workflows/integration.yml"
             ' >/dev/null
+          echo "INTEGRATION_RUN=$id" >> "$GITHUB_ENV"
       - name: Read TEST signer policy
         shell: bash
         run: |
@@ -147,7 +159,7 @@ jobs:
           script: bash -o pipefail -c 'bash "$DUALMESH_EMULATOR_SCRIPT" 2>&1 | tee dist/emulator-results.txt'
       - name: Require the verified integration result
         env:
-          VERIFY_RUN: ${{ inputs.verification_run }}
+          VERIFY_RUN: ${{ env.INTEGRATION_RUN }}
         run: |
           gh run watch "$VERIFY_RUN" --repo "$GITHUB_REPOSITORY" --exit-status --interval 10
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$VERIFY_RUN" |
@@ -155,19 +167,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
+          run-id: ${{ env.INTEGRATION_RUN }}
           name: DualMesh-integration
           path: integration-evidence
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
+          run-id: ${{ env.INTEGRATION_RUN }}
           name: Android-test-results
           path: android-results
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.verification_run }}
+          run-id: ${{ env.INTEGRATION_RUN }}
           name: DualMesh-screenshots
           path: integration-screens
       - name: Package the verified compact-layout download

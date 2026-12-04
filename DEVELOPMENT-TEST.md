@@ -58,3 +58,23 @@ The phone sends approved operations and optional GPS fixes to your configured Pi
 The release's emulator results cover isolated HTTPS/SSH and synthetic traffic. Review `emulator-results.txt` and `comparison.md` for the exact scope, including any reference routes that could not be opened. Physical radio, GPS, and field SSH checks remain open until an operator records results.
 
 On a controlled staging setup, verify signed TEST upgrade and production coexistence, HTTPS trust and pairing, per-radio queue and ACK behavior, bot controls, reconnects, and rollback. Run RF and GPS checks only with explicit authorization and with isolated equipment or test channels. [Full physical checklist and verification instructions](https://github.com/BlackRabbitMesh/DualMesh-Android/blob/dualmesh-hub-development/TESTING.md)
+
+## Automatic Pi hotspot
+
+Open **Settings → Pi connection → Configure hotspot**. Enter the exact WPA2 hotspot name and password, save, and approve Android's connection prompt. Keep the checkbox selected only when the Pi itself provides DHCP for that hotspot. The app finds the Pi at the hotspot's DHCP server address, with the IPv4 gateway as a fallback. When unchecked, Pi traffic uses the selected network's DNS and the configured HTTPS address. The saved Pi identity, HTTPS port, TLS verification, pairing, and SSH host-key verification still apply.
+
+The Pi-hotspot network is local-only. Pi HTTPS, GPS uploads, and SSH to the configured Pi host use that network's sockets. Android retains control of its default route for internet traffic. The status panel shows hotspot association, Pi HTTPS reachability, the two radios, and Android's validated default internet route separately. **Pi HTTPS** is the test of whether the Pi is available, since Wi-Fi association alone does not establish it.
+
+Android 10 or newer is required for the automatic request. Android 13 and newer ask for Nearby Wi-Fi permission. Earlier Android versions may also require precise location permission and enabled Location. Android controls the first approval dialog and whether a previously authorized access point needs approval again. Requests start from the visible app. An accepted request stays active while DualMesh is open or an existing foreground mesh/GPS service is running. Android manages reassociation while the request stays registered. After a denied or timed-out request, use **Retry hotspot**. After a reboot, force-stop, or loss of the process, reopen the app to start a new request. Some phones cannot maintain two Wi-Fi associations concurrently. Cellular data must be enabled for cellular internet fallback.
+
+No Pi update is required for this hotspot feature. It uses the existing Pi hotspot, HTTPS, and SSH services and does not rewrite radio assignments or network configuration. To roll back the connection behavior, choose **Turn off automatic hotspot**. Use the prior LAN, phone-hotspot, or manual Pi Wi-Fi connection. Avoid uninstalling the app to preserve its local data.
+
+### Samsung and Pi acceptance
+
+1. With mobile data on and the phone on its usual network, connect from the app. Verify **Hotspot** and **Pi HTTPS**, then check USA and Philly status.
+2. In a place with no other validated Wi-Fi, confirm **Internet via cellular**, load a public site in the browser, and check online maps and the update page while receiving mesh traffic. Verify SSH to the saved Pi host and GPS upload, if enabled.
+3. Turn the Pi access point off and back on. Check reassociation with the app open and with background messaging enabled under screen lock. If Android retires the request, reopen and tap **Retry hotspot**.
+4. A changed DHCP lease on the phone should not require editing the Pi address. If testing with another Pi IP, preserve the original certificate identity and pairing, then verify TLS still rejects an incorrect certificate.
+5. Turn automatic hotspot off and confirm the prior connection method works.
+
+The emulator can verify the normal LAN path and in-place TEST upgrade. The HTTPS regression uses a local TLS server to verify a discovered transport destination with the saved TLS identity. These checks do not establish physical Wi-Fi or simultaneous Samsung cellular connectivity.

@@ -49,6 +49,17 @@ import java.text.DateFormat
 import java.util.Date
 
 class ComposeActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        (application as HubApplication).hotspot.foreground(true)
+    }
+
+    override fun onStop() {
+        (application as HubApplication).hotspot.foreground(false)
+        super.onStop()
+    }
+
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -650,6 +661,7 @@ private fun PairingPage(state: Dashboard, model: MeshViewModel) {
                 Text("Request pairing")
             } else TextButton(onClick = { confirmForget = true }) { Text("Forget pairing on this phone") }
         } }
+        item { HotspotSettings(state, model) }
     }
     if (confirmForget) AlertDialog(onDismissRequest = { confirmForget = false }, title = { Text("Forget this pairing?") },
         text = { Text("Revoke the device on your Pi to invalidate its credential server-side.") },

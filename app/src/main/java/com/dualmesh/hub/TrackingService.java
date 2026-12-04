@@ -60,6 +60,7 @@ public final class TrackingService extends Service implements LocationListener {
         }
         getSharedPreferences("hub", 0).edit().putString("gps_queue_endpoint", queueEndpoint).apply();
         running = true;
+        ((HubApplication)getApplication()).getHotspot().tracking(true);
         worker = Executors.newSingleThreadScheduledExecutor();
         try {
             locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this);
@@ -126,6 +127,7 @@ public final class TrackingService extends Service implements LocationListener {
     }
 
     @Override public void onDestroy() {
+        ((HubApplication)getApplication()).getHotspot().tracking(false);
         running = false;
         if (locationManager != null) locationManager.removeUpdates(this);
         if (worker != null) worker.shutdownNow();

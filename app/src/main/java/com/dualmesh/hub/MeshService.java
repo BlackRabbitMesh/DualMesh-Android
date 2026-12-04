@@ -35,6 +35,7 @@ public class MeshService extends Service {
         notifications.createNotificationChannel(new NotificationChannel("messages", "Mesh messages", NotificationManager.IMPORTANCE_DEFAULT));
         startForeground(2, notification("connection", "DualMesh HUB", "Listening for mesh messages").setOngoing(true).build());
         running = true;
+        ((HubApplication)getApplication()).getHotspot().background(true);
         worker.execute(this::poll);
         return START_STICKY;
     }
@@ -158,6 +159,7 @@ public class MeshService extends Service {
     }
 
     @Override public void onDestroy() {
+        ((HubApplication)getApplication()).getHotspot().background(false);
         running = false;
         worker.shutdownNow();
         getSharedPreferences("hub", 0).edit().putString("mesh_status", "Background connection stopped").apply();

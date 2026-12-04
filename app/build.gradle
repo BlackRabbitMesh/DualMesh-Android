@@ -47,7 +47,7 @@ android { namespace 'com.dualmesh.hub'; compileSdk 35
 }
 androidComponents {
     onVariants(selector().withBuildType('sideBySide')) { variant ->
-        variant.outputs.each { output -> output.versionCode.set(11) }
+        variant.outputs.each { output -> output.versionCode.set(12) }
     }
 }
 dependencies {
@@ -60,7 +60,10 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
     implementation 'org.maplibre.gl:android-sdk:11.7.1'
     implementation 'com.github.mwiede:jsch:2.28.8'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+    testImplementation 'com.squareup.okhttp3:okhttp-tls:4.12.0'
     testImplementation 'org.robolectric:robolectric:4.15.1'
     testImplementation 'org.json:json:20240303'
 }
